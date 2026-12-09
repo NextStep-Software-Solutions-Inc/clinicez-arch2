@@ -84,6 +84,17 @@ public sealed class GetPatientMeQueryHandler : IRequestHandler<GetPatientMeQuery
                 a.Reaction, a.OnsetDate, a.Notes, a.UpdatedAt))
             .ToList().AsReadOnly();
 
+        var clinicMemberships = (patient.ClinicMemberships ?? [])
+            .Where(m => !m.IsDeleted && (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
+            .Select(m => MapMembership(m, patient, isSelf: true))
+            .Concat((patient.ManagedDependents ?? [])
+                .Where(d => !d.IsDeleted)
+                .SelectMany(d => (d.ClinicMemberships ?? [])
+                    .Where(m => !m.IsDeleted && (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
+                    .Select(m => MapMembership(m, d, isSelf: false))))
+            .ToList()
+            .AsReadOnly();
+
         return new PatientMeDto(
             Id: patient.Id,
             ClinicEzId: patient.ClinicEzId,
@@ -102,9 +113,25 @@ public sealed class GetPatientMeQueryHandler : IRequestHandler<GetPatientMeQuery
             PhilHealthPin: philHealthPin,
             GovernmentIds: governmentIds,
             Allergies: allergies,
-            IsLegacyAccountReclaimed: reclaimedNow || string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal)
+            IsLegacyAccountReclaimed: reclaimedNow || string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal),
+            ClinicMemberships: clinicMemberships
         );
     }
+
+    private static PatientClinicMembershipSummaryDto MapMembership(
+        ClinicMembership m,
+        Domain.Entities.Patient owner,
+        bool isSelf) => new(
+            ClinicId: m.ClinicId,
+            ClinicSlug: m.Clinic?.Slug,
+            ClinicName: m.Clinic?.Name,
+            Status: m.Status.ToString(),
+            IsSelf: isSelf,
+            PatientId: owner.Id,
+            PatientFirstName: owner.FirstName,
+            PatientLastName: owner.LastName,
+            PatientDateOfBirth: owner.DateOfBirth,
+            ClinicEzId: owner.ClinicEzId);
 
     private static string? FormatAddress(PatientAddress? address)
     {

@@ -190,6 +190,110 @@ public sealed class CommsEligibilityPublisher : ICommsEligibilityPublisher
         }
     }
 
+    public async Task RevokeAllEligibilityForPatientAsync(
+        string? tenantId,
+        Guid clinicId,
+        Guid clinicPatientId,
+        Guid cloudPatientId,
+        string reason,
+        DateTime revokedAtUtc,
+        CancellationToken ct = default)
+    {
+        if (clinicId == Guid.Empty || cloudPatientId == Guid.Empty)
+        {
+            return;
+        }
+
+        var effectiveTenantId = await ResolveTenantIdAsync(tenantId, clinicId, ct);
+        if (string.IsNullOrWhiteSpace(effectiveTenantId))
+        {
+            _logger.LogDebug(
+                "[CommsEligibilityPublisher] Skipping bulk revocation for clinic {ClinicId} patient {CloudPatientId}: tenant ID is missing.",
+                clinicId, cloudPatientId);
+            return;
+        }
+
+        var version = CommsEligibilityVersions.ForRevoke(revokedAtUtc);
+        var recentCutoff = revokedAtUtc.AddDays(-90);
+
+        if (clinicPatientId != Guid.Empty)
+        {
+            var appointmentIds = await _db.Appointments
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(a => !a.IsDeleted && a.ClinicId == clinicId && a.PatientId == clinicPatientId && a.ScheduledAt >= recentCutoff)
+                .Select(a => a.Id)
+                .ToListAsync(ct);
+
+            foreach (var apptId in appointmentIds)
+            {
+                CommsEligibilityOutboxHelper.EnqueueRevoke(
+                    _publisher,
+                    effectiveTenantId,
+                    clinicId,
+                    cloudPatientId,
+                    "Appointment",
+                    apptId.ToString(),
+                    reason,
+                    revokedAtUtc,
+                    version);
+            }
+
+            var queueItemIds = await _db.QueueItems
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(q => !q.IsDeleted && q.ClinicId == clinicId && q.PatientId == clinicPatientId && q.CheckInTime >= recentCutoff)
+                .Select(q => q.Id)
+                .ToListAsync(ct);
+
+            foreach (var queueItemId in queueItemIds)
+            {
+                CommsEligibilityOutboxHelper.EnqueueRevoke(
+                    _publisher,
+                    effectiveTenantId,
+                    clinicId,
+                    cloudPatientId,
+                    "QueueVisit",
+                    queueItemId.ToString(),
+                    reason,
+                    revokedAtUtc,
+                    version);
+            }
+
+            var consultationIds = await _db.Consultations
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(c => !c.IsDeleted && c.ClinicId == clinicId && c.PatientId == clinicPatientId && c.EncounterDate >= recentCutoff)
+                .Select(c => c.Id)
+                .ToListAsync(ct);
+
+            foreach (var consultationId in consultationIds)
+            {
+                CommsEligibilityOutboxHelper.EnqueueRevoke(
+                    _publisher,
+                    effectiveTenantId,
+                    clinicId,
+                    cloudPatientId,
+                    "Encounter",
+                    consultationId.ToString(),
+                    reason,
+                    revokedAtUtc,
+                    version);
+            }
+        }
+
+        // Always emit a relationship-level revocation (GrantId = Guid.Empty) so comms-api revokes
+        // every active grant for (TenantId, FacilityId, CloudPatientId) regardless of context type or age.
+        CommsEligibilityOutboxHelper.EnqueueRevokeAll(
+            _publisher,
+            effectiveTenantId,
+            clinicId,
+            cloudPatientId,
+            reason,
+            revokedAtUtc,
+            version);
+    }
+
     private async Task<string?> ResolveTenantIdAsync(string? tenantId, Guid clinicId, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(tenantId))

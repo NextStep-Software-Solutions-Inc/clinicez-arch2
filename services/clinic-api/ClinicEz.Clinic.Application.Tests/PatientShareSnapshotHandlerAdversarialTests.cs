@@ -56,7 +56,7 @@ public class PatientShareSnapshotHandlerTestsAdversarial
             GrantId = Guid.NewGuid(),
             PatientId = _patientPlaneId,
             ClinicEzId = clinicEzId,
-            Scopes = SharingScopes.Demographics,
+            Scopes = SharingScopes.Demographics | SharingScopes.GovernmentIds | SharingScopes.Addresses | SharingScopes.EmergencyContacts,
             ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
             Demographics = demographics,
             Items = new List<ShareItemDto>()
@@ -1006,7 +1006,7 @@ public class PatientShareSnapshotHandlerTestsAdversarial
             GrantId = Guid.NewGuid(),
             PatientId = _patientPlaneId,
             ClinicEzId = "CE-ISSUE-336",
-            Scopes = SharingScopes.Demographics | SharingScopes.Allergies | SharingScopes.Conditions,
+            Scopes = SharingScopes.Demographics | SharingScopes.Allergies | SharingScopes.Conditions | SharingScopes.ReproductiveHealth,
             ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
             RedemptionNumber = 1,
             MaxRedemptions = 5,
@@ -1178,7 +1178,7 @@ public class PatientShareSnapshotHandlerTestsAdversarial
             GrantId = Guid.NewGuid(),
             PatientId = _patientPlaneId,
             ClinicEzId = "CE-LEG-336",
-            Scopes = SharingScopes.Allergies | SharingScopes.Conditions,
+            Scopes = SharingScopes.Allergies | SharingScopes.Conditions | SharingScopes.ReproductiveHealth,
             ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
             Items =
             [
@@ -1221,5 +1221,50 @@ public class PatientShareSnapshotHandlerTestsAdversarial
         repro.DysmenorrheaSeverity.Should().Be("None");
         repro.HasDysmenorrhea.Should().BeFalse();
         repro.Remarks.Should().Be("Custom note");
+    }
+
+    [Fact]
+    public async Task GranularPersonalAndClinicalScopes_StrictlyGateGovIdsAddressesAndSupplementalItems()
+    {
+        var existingPatient = Phase3TestKit.NewPatient(_clinicId, Tenant, _patientPlaneId);
+        existingPatient.ClinicEzId = "CE-GRAN-1";
+        existingPatient.PhilHealthNumber = null;
+        MessagingTestKit.SeedClinic(_db, _clinicId, Tenant);
+        _db.Patients.Add(existingPatient);
+        await _db.SaveChangesAsync();
+
+        // Only Demographics + Consultations granted (NOT GovernmentIds, NOT Addresses, NOT ImagingResults)
+        var import = SeedImport();
+        var payload = new PatientShareSnapshotPayload
+        {
+            Granted = true,
+            GrantId = Guid.NewGuid(),
+            PatientId = _patientPlaneId,
+            ClinicEzId = "CE-GRAN-1",
+            Scopes = SharingScopes.Demographics | SharingScopes.Consultations,
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(2),
+            Demographics = new ShareDemographicsDto
+            {
+                FirstName = "Clara",
+                LastName = "Mendoza",
+                PhilHealthPin = "12-999999999-0",
+                Address = "Should Not Import"
+            },
+            Items =
+            [
+                new ShareItemDto { Kind = "consultation", Name = "Follow-up Visit", Detail = "Controlled BP" },
+                new ShareItemDto { Kind = "imagingResult", Name = "Chest X-Ray", Detail = "Should be filtered out" }
+            ]
+        };
+
+        await Deliver(import, payload);
+
+        var reloadedPatient = await _db.Patients.IgnoreQueryFilters().SingleAsync(p => p.Id == existingPatient.Id);
+        reloadedPatient.PhilHealthNumber.Should().BeNull("GovernmentIds scope was not granted");
+        reloadedPatient.CustomFields.Should().NotContainKey("primary_address_line");
+
+        var savedImport = await Reload(import);
+        savedImport.ItemsJson.Should().Contain("Follow-up Visit");
+        savedImport.ItemsJson.Should().NotContain("Chest X-Ray");
     }
 }

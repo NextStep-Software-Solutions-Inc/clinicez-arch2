@@ -98,13 +98,14 @@ export interface PatientJoinRequestedPayload {
 export interface DigitalRegistrationPass {
   trackingId: string;
   registrationPassId: string;
-  queueToken: string;
-  patientCode: string;
+  queueToken?: string | null;
+  patientCode?: string | null;
+  assignmentStatus?: "pending" | "assigned";
   fullName: string;
   facilityName: string;
   facilitySlug: string;
   tenantSlug: string;
-  estimatedWaitMinutes: number;
+  estimatedWaitMinutes?: number | null;
   issuedAt: string;
   qrDataString: string;
 }

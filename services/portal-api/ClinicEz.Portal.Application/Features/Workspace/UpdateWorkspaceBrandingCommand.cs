@@ -1,10 +1,14 @@
+using ClinicEz.Portal.Application.Features.Admin.Services;
+using ClinicEz.Portal.Application.Features.Hub;
 using ClinicEz.Portal.Application.Interfaces;
 using ClinicEz.Portal.Domain.Entities;
+using ClinicEz.Shared.Common;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -52,7 +56,10 @@ public partial class UpdateWorkspaceBrandingCommandValidator : AbstractValidator
     }
 }
 
-public class UpdateWorkspaceBrandingCommandHandler(IApplicationDbContext context, IWorkspaceProfilePublisher profilePublisher)
+public class UpdateWorkspaceBrandingCommandHandler(
+    IApplicationDbContext context,
+    IWorkspaceProfilePublisher profilePublisher,
+    IFacilityProvisioningPublisher? directoryPublisher = null)
     : IRequestHandler<UpdateWorkspaceBrandingCommand, WorkspaceBrandingDto>
 {
     public async Task<WorkspaceBrandingDto> Handle(UpdateWorkspaceBrandingCommand request, CancellationToken cancellationToken)
@@ -65,6 +72,7 @@ public class UpdateWorkspaceBrandingCommandHandler(IApplicationDbContext context
         var settings = await WorkspaceSettingsStore.GetOrCreateAsync(context, tenant, cancellationToken);
         var changes = new WorkspaceChangeSet();
 
+        var previousLogoUrl = settings.LogoUrl;
         var brandName = Normalize(request.BrandName);
         var logoUrl = Normalize(request.LogoUrl);
         var accent = Normalize(request.AccentColorHex)?.ToUpperInvariant();
@@ -82,6 +90,21 @@ public class UpdateWorkspaceBrandingCommandHandler(IApplicationDbContext context
             WorkspaceSettingsStore.BumpProfileVersion(settings);
             changes.Stage(context, tenant.Id, request.Actor, section: "branding");
             await profilePublisher.StageUpdatedAsync(tenant, settings, cancellationToken);
+
+            if (directoryPublisher is not null &&
+                !string.Equals(previousLogoUrl, logoUrl, StringComparison.Ordinal))
+            {
+                var facilities = await context.Facilities
+                    .AsNoTracking()
+                    .Where(f => f.TenantId == tenant.Id &&
+                                (f.FacilityType == FacilityType.Clinic || f.FacilityType == FacilityType.Organization))
+                    .ToListAsync(cancellationToken);
+
+                foreach (var facility in facilities.Where(FacilityCells.IsRoutable))
+                {
+                    await directoryPublisher.StageDirectoryUpdateAsync(tenant, facility, cancellationToken);
+                }
+            }
         }
 
         await context.SaveChangesAsync(cancellationToken);

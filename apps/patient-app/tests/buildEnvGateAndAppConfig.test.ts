@@ -10,6 +10,7 @@ import {
   getDefaultTermsUrl,
   getPortalBaseUrl,
   getSupportEmail,
+  resolvePublicMediaUrl,
 } from '../services/config/appConfig';
 
 const APP_ROOT = path.resolve(import.meta.dir, '..');
@@ -108,5 +109,22 @@ describe('Patient App Build Env Blocking & Config Helpers', () => {
     expect(getDefaultTermsUrl()).toBe('https://portal.myclinic.test/terms');
     expect(getSupportEmail()).toBe('help@myclinic.test');
     expect(getClerkPublishableKey()).toBe('pk_live_123456');
+  });
+
+  test('resolvePublicMediaUrl prefixes relative /api/v1 paths with API origin without duplicating prefix', () => {
+    delete process.env.EXPO_PUBLIC_API_URL;
+    expect(resolvePublicMediaUrl(null)).toBeNull();
+    expect(resolvePublicMediaUrl('  ')).toBeNull();
+    expect(resolvePublicMediaUrl('https://cdn.example/logo.png')).toBe('https://cdn.example/logo.png');
+    expect(resolvePublicMediaUrl('data:image/png;base64,AAAA')).toBe('data:image/png;base64,AAAA');
+    expect(resolvePublicMediaUrl('/api/v1/clinics/abc/logo?v=123')).toBe('/api/v1/clinics/abc/logo?v=123');
+
+    process.env.EXPO_PUBLIC_API_URL = 'https://api.myclinic.test/api/v1';
+    expect(resolvePublicMediaUrl('/api/v1/clinics/abc/logo?v=123')).toBe(
+      'https://api.myclinic.test/api/v1/clinics/abc/logo?v=123',
+    );
+    expect(resolvePublicMediaUrl('/api/v1/providers/xyz/avatar?v=456')).toBe(
+      'https://api.myclinic.test/api/v1/providers/xyz/avatar?v=456',
+    );
   });
 });

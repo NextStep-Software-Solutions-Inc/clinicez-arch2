@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, StyleSheet, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,17 +37,25 @@ import { editorialType } from '../../../constants/editorialTypography';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { usePrivacy } from '../../../contexts/PrivacyContext';
-import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
+import { useScreenLayout } from '../../../hooks/useScreenLayout';
 import {
   communicationsService,
   type PatientConversationDetailDto,
 } from '../../../services/comms/communicationsService';
+import {
+  MAX_MESSAGE_ATTACHMENTS,
+  normalizePastedFileName,
+  validatePatientAttachment,
+} from '../../../services/comms/attachmentUploadHelper';
+import { resolvePublicMediaUrl } from '../../../services/config/appConfig';
+import { getClinicDetailOnline } from '../../../services/discovery/discoveryService';
 import {
   buildNeedsVisitBookingParams,
   extractSendErrorMessage,
   formatDeclineReasonCode,
   getPatientClosedBannerText,
   getPatientStatusBadgeTone,
+  getThreadSenderInitials,
   isNeedsVisitConversation,
   isTerminalSendError,
   mapPatientMessageToThreadMessage,
@@ -71,6 +79,56 @@ interface PendingOptimisticPayload {
   clientMessageId: string;
   contentText: string;
   attachments?: ThreadAttachment[];
+}
+
+function ThreadPartyAvatar({
+  name,
+  avatarUrl,
+  bgColor,
+  textColorKey,
+  borderRadius,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  bgColor: string;
+  textColorKey: 'purpleText' | 'infoText' | 'primaryText' | 'textSecondary';
+  borderRadius: number;
+}) {
+  const [imageError, setImageError] = useState(false);
+  const resolvedAvatarUrl = resolvePublicMediaUrl?.(avatarUrl) ?? avatarUrl ?? null;
+
+  useEffect(() => {
+    setImageError(false);
+  }, [resolvedAvatarUrl]);
+
+  if (resolvedAvatarUrl && !imageError) {
+    return (
+      <Image
+        source={{ uri: resolvedAvatarUrl }}
+        style={{ width: 28, height: 28, borderRadius }}
+        resizeMode="cover"
+        onError={() => setImageError(true)}
+        accessibilityLabel={`${name} avatar`}
+      />
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.partyAvatarBadge,
+        {
+          backgroundColor: bgColor,
+          borderRadius,
+        },
+      ]}
+      accessibilityLabel={`${name} avatar`}
+    >
+      <ThemedText variant="captionMedium" color={textColorKey}>
+        {getThreadSenderInitials(name)}
+      </ThemedText>
+    </View>
+  );
 }
 
 type Props = StaticScreenProps<{
@@ -103,6 +161,8 @@ export default function ConversationThreadScreen({ route }: Props) {
   const [previewAttachment, setPreviewAttachment] = useState<ThreadAttachment | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [isLoadingEarlier, setIsLoadingEarlier] = useState(false);
+  const [facilityLogoUrl, setFacilityLogoUrl] = useState<string | null>(null);
+  const [providerAvatarByName, setProviderAvatarByName] = useState<Record<string, string>>({});
   const layout = useScreenLayout();
   const { isWorkstation, isDesktop } = layout;
   const mountedRef = useRef(true);
@@ -289,6 +349,38 @@ export default function ConversationThreadScreen({ route }: Props) {
     loadThread();
   }, [loadThread]);
 
+  useEffect(() => {
+    const facilityId = conversation?.homeFacilityId?.trim();
+    const facilityType = conversation?.homeFacilityType?.trim().toLowerCase();
+    if (!facilityId || (facilityType && facilityType !== 'clinic')) {
+      setFacilityLogoUrl(null);
+      setProviderAvatarByName({});
+      return;
+    }
+    const patientKey = internalPatientId ?? userId ?? '';
+    let cancelled = false;
+    void Promise.resolve(
+      getClinicDetailOnline?.(patientKey, facilityId, getToken),
+    )
+      .then((detail) => {
+        if (cancelled || !mountedRef.current || !detail) return;
+        setFacilityLogoUrl(detail.logoUrl ?? null);
+        const avatarMap: Record<string, string> = {};
+        for (const provider of detail.healthcareProviders ?? []) {
+          const normalized = provider.name?.trim().toLowerCase();
+          if (normalized && provider.avatarUrl) {
+            avatarMap[normalized] = provider.avatarUrl;
+          }
+        }
+        setProviderAvatarByName(avatarMap);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversation?.homeFacilityId, conversation?.homeFacilityType, getToken, internalPatientId, userId]);
+
   useFocusEffect(
     useCallback(() => {
       loadThread();
@@ -300,45 +392,110 @@ export default function ConversationThreadScreen({ route }: Props) {
     }, [loadThread]),
   );
 
-  const handlePickAttachment = useCallback(async (): Promise<ThreadAttachment | null> => {
+  const handlePickAttachment = useCallback(async (): Promise<ThreadAttachment[] | null> => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['image/*', 'application/pdf'],
         copyToCacheDirectory: true,
+        multiple: true,
       });
 
       if (result.canceled || !result.assets || result.assets.length === 0) {
         return null;
       }
 
-      const file = result.assets[0];
-      const fileSize = file.size ?? file.file?.size;
-      if (fileSize && fileSize > 15 * 1024 * 1024) {
-        dialog.alert('File Too Large', 'Maximum file size is 15 MB.');
-        return null;
+      const candidates = result.assets.slice(0, MAX_MESSAGE_ATTACHMENTS);
+      if (result.assets.length > MAX_MESSAGE_ATTACHMENTS) {
+        dialog.alert(
+          'Attachment Limit Reached',
+          `You can attach up to ${MAX_MESSAGE_ATTACHMENTS} files per message.`,
+        );
       }
 
-      const uploaded = await communicationsService.uploadAttachment(getToken, {
-        uri: file.uri,
-        name: file.name,
-        type: file.mimeType || file.file?.type || 'application/octet-stream',
-        size: fileSize,
-        file: file.file,
-      });
+      const uploadedList: ThreadAttachment[] = [];
+      for (const file of candidates) {
+        const fileSize = file.size ?? file.file?.size;
+        const mime = file.mimeType || file.file?.type || 'application/octet-stream';
+        const validation = validatePatientAttachment({
+          name: file.name,
+          type: mime,
+          size: fileSize,
+        });
+        if (!validation.ok) {
+          dialog.alert(validation.title, validation.message);
+          continue;
+        }
 
-      return {
-        attachmentId: uploaded.attachmentId,
-        fileKey: uploaded.fileKey,
-        fileName: uploaded.fileName,
-        contentType: uploaded.contentType,
-        sizeBytes: uploaded.sizeBytes,
-        isClean: true,
-      };
+        const uploaded = await communicationsService.uploadAttachment(getToken, {
+          uri: file.uri,
+          name: file.name,
+          type: mime,
+          size: fileSize,
+          file: file.file,
+        });
+
+        uploadedList.push({
+          attachmentId: uploaded.attachmentId,
+          fileKey: uploaded.fileKey,
+          fileName: uploaded.fileName,
+          contentType: uploaded.contentType,
+          sizeBytes: uploaded.sizeBytes,
+          isClean: true,
+        });
+      }
+
+      return uploadedList.length > 0 ? uploadedList : null;
     } catch (err: any) {
       dialog.alert('Upload Failed', err?.message ?? 'Could not upload attachment.');
       return null;
     }
   }, [getToken]);
+
+  const handlePasteAttachments = useCallback(
+    async (files: File[]): Promise<ThreadAttachment[] | null> => {
+      if (!files || files.length === 0) return null;
+      const candidates = files.slice(0, MAX_MESSAGE_ATTACHMENTS);
+      const uploadedList: ThreadAttachment[] = [];
+      try {
+        for (let idx = 0; idx < candidates.length; idx += 1) {
+          const browserFile = candidates[idx];
+          const normalizedName = normalizePastedFileName(browserFile, idx);
+          const mime = browserFile.type || 'application/octet-stream';
+          const validation = validatePatientAttachment({
+            name: normalizedName,
+            type: mime,
+            size: browserFile.size,
+          });
+          if (!validation.ok) {
+            dialog.alert(validation.title, validation.message);
+            continue;
+          }
+
+          const uploaded = await communicationsService.uploadAttachment(getToken, {
+            uri: '',
+            name: normalizedName,
+            type: mime,
+            size: browserFile.size,
+            file: browserFile,
+          });
+
+          uploadedList.push({
+            attachmentId: uploaded.attachmentId,
+            fileKey: uploaded.fileKey,
+            fileName: uploaded.fileName,
+            contentType: uploaded.contentType,
+            sizeBytes: uploaded.sizeBytes,
+            isClean: true,
+          });
+        }
+        return uploadedList.length > 0 ? uploadedList : null;
+      } catch (err: any) {
+        dialog.alert('Upload Failed', err?.message ?? 'Could not upload pasted media.');
+        return uploadedList.length > 0 ? uploadedList : null;
+      }
+    },
+    [getToken],
+  );
 
   const handleRemovePendingAttachment = useCallback(
     (att: ThreadAttachment) => {
@@ -714,6 +871,44 @@ export default function ConversationThreadScreen({ route }: Props) {
     return `${words[0][0]}${words[1][0]}`.toUpperCase();
   })();
 
+  const renderPartyAvatar = useCallback(
+    (msg: ThreadMessage) => {
+      const displayName = msg.senderDisplayName || title;
+      const normalizedSender = displayName.trim().toLowerCase();
+      const matchedAvatarUrl =
+        msg.senderAvatarUrl ??
+        providerAvatarByName[normalizedSender] ??
+        (msg.senderType === 'Staff' &&
+        (normalizedSender === title.trim().toLowerCase() || !normalizedSender.startsWith('dr'))
+          ? facilityLogoUrl
+          : null);
+      const isSystem = msg.senderType === 'System';
+      const bg = isSystem ? colors.surfaceSubtle : facilityBg;
+      const fg: 'purpleText' | 'infoText' | 'primaryText' | 'textSecondary' = isSystem
+        ? 'textSecondary'
+        : facilityFg;
+
+      return (
+        <ThreadPartyAvatar
+          name={displayName}
+          avatarUrl={matchedAvatarUrl}
+          bgColor={bg}
+          textColorKey={fg}
+          borderRadius={radii.full}
+        />
+      );
+    },
+    [
+      colors.surfaceSubtle,
+      facilityBg,
+      facilityFg,
+      facilityLogoUrl,
+      providerAvatarByName,
+      radii.full,
+      title,
+    ],
+  );
+
   if (!conversationId) {
     return (
       <Screen
@@ -883,6 +1078,15 @@ export default function ConversationThreadScreen({ route }: Props) {
           onResendMessage={handleResendMessage}
           onAcknowledgeMessage={handleAcknowledge}
           onPickAttachment={isClosed ? undefined : handlePickAttachment}
+          onPasteFiles={isClosed ? undefined : handlePasteAttachments}
+          maxAttachments={MAX_MESSAGE_ATTACHMENTS}
+          onAttachmentLimitReached={(max) => {
+            dialog.alert(
+              'Attachment Limit Reached',
+              `You can attach up to ${max} files per message.`,
+            );
+          }}
+          enableEmojiPicker={!isClosed}
           onRemovePendingAttachment={handleRemovePendingAttachment}
           onOpenAttachment={handleOpenAttachment}
           loadAttachmentPreview={handleLoadAttachmentPreview}
@@ -942,18 +1146,25 @@ export default function ConversationThreadScreen({ route }: Props) {
           renderRenameIcon={() => <AppIcon name="edit" size={14} color="primaryText" />}
           composerVariant="docked"
           composerBottomInset={insets.bottom}
+          renderSenderAvatar={renderPartyAvatar}
           renderSendIcon={() => <AppIcon name="send" size={16} color="onPrimary" />}
           renderAttachButton={({ onPress, disabled, loading }) => (
-            <IconButton
-              icon="plus"
-              accessibilityLabel="Attach file"
-              tone="plain"
-              color="textSecondary"
-              size={20}
-              hitSize={36}
-              disabled={disabled || loading}
-              onPress={onPress}
-            />
+            loading ? (
+              <View style={styles.uploadingIndicatorSlot} accessibilityLabel="Uploading attachment">
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            ) : (
+              <IconButton
+                icon="plus"
+                accessibilityLabel="Attach file"
+                tone="plain"
+                color="textSecondary"
+                size={20}
+                hitSize={36}
+                disabled={disabled}
+                onPress={onPress}
+              />
+            )
           )}
           privacyBlurEnabled={privacyBlurEnabled}
           onTogglePrivacyBlur={togglePrivacyBlur}
@@ -984,6 +1195,10 @@ export default function ConversationThreadScreen({ route }: Props) {
               ? (uri) => renderNativeImagePreview({ uri })
               : undefined
           }
+          renderDownloadIcon={() => <AppIcon name="download" size={16} color="textSecondary" />}
+          renderOpenInNewTabIcon={() => (
+            <AppIcon name="externalLink" size={16} color="textSecondary" />
+          )}
           colors={colors}
         />
       ) : null}
@@ -1001,11 +1216,22 @@ const styles = StyleSheet.create({
   },
   headerInner: {
     width: '100%',
-    maxWidth: SCREEN_MAX_WIDTH.thread,
-    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  partyAvatarBadge: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  uploadingIndicatorSlot: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTile: {
     width: 34,
@@ -1039,8 +1265,6 @@ const styles = StyleSheet.create({
   threadCardFrame: {
     flex: 1,
     width: '100%',
-    maxWidth: SCREEN_MAX_WIDTH.thread,
-    alignSelf: 'center',
   },
   threadContent: {
     flex: 1,

@@ -218,6 +218,8 @@ mockAliasAndPath(
       const token = await getToken();
       apiCalls.push({ op: 'markAllRead', patientId, token });
     },
+    fetchNotificationPreferencesFromBackend: async () => [],
+    upsertNotificationPreferenceOnBackend: async () => {},
   }),
 );
 

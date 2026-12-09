@@ -54,5 +54,19 @@ public record PatientChartDto(
     List<PatientHomeMedicationDto>? HomeMedications = null,
     List<SharedPrescriptionDto>? SharedPrescriptions = null,
     List<ConsultationEncounterDto>? DraftConsultations = null,
-    List<NcdRiskAssessmentDto>? NcdAssessmentsHistory = null
+    List<NcdRiskAssessmentDto>? NcdAssessmentsHistory = null,
+    List<SharedRecordItemDto>? SharedRecords = null
+);
+
+public record SharedRecordItemDto(
+    string Kind,
+    string CategoryLabel,
+    string Name,
+    string? Detail = null,
+    string? Category = null,
+    string? Status = null,
+    string? Severity = null,
+    string? Notes = null,
+    DateTime? RecordedAtUtc = null,
+    Dictionary<string, string>? Attributes = null
 );

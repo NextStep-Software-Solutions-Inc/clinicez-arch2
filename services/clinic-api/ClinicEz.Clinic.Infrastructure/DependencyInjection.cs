@@ -239,6 +239,7 @@ public static class DependencyInjection
         services.AddScoped<IBillingRequestPublisher, BillingRequestPublisher>();
         services.AddScoped<IPatientRecordGateway, PatientRecordGateway>();
         services.AddScoped<IPatientLinkResolutionPublisher, PatientLinkResolutionPublisher>();
+        services.AddScoped<IPatientCloudUnlinkPublisher, PatientCloudUnlinkPublisher>();
         services.AddScoped<ILabResultReviewedPublisher, LabResultReviewedPublisher>();
         services.AddClinicEzDocumentEngine();
         services.AddScoped<IClinicDocumentPdfService, ClinicDocumentPdfService>();
@@ -311,6 +312,8 @@ public static class DependencyInjection
             .Handle<AppointmentBookedEvent, AppointmentBookedHandler>(InteropTypes.PatientAppointmentBooked)
             .Handle<AppointmentCancelledEvent, AppointmentCancelledHandler>(InteropTypes.PatientAppointmentCancelled)
             .Handle<PatientJoinRequestedPayload, PatientJoinRequestedHandler>(InteropTypes.PatientJoinRequested)
+            .Respond<PatientJoinStatusRequestedPayload, PatientJoinStatusRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.PatientJoinStatusResponder>(
+                InteropTypes.PatientJoinStatusRequested, InteropTypes.PatientJoinStatusResponded)
             .Handle<PatientClaimReconciledPayload, PatientClaimReconciledHandler>(InteropTypes.PatientClaimReconciled)
             .Handle<PatientLinkRequestedPayload, PatientLinkRequestedHandler>(InteropTypes.PatientLinkRequested)
             .Handle<DiagnosticReportFinalizedEvent, DiagnosticReportFinalizedHandler>(InteropTypes.LabResultFinalized)

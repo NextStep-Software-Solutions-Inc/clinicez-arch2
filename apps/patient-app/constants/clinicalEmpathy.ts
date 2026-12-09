@@ -238,8 +238,8 @@ export const clinicalSpacing = {
   xxl: 32,
 } as const;
 
-export function buildClinicalTypography() {
-  return {
+export function buildClinicalTypography(scale = 1) {
+  const base = {
     displayLg: {
       ...ceFont('700'),
       fontSize: 34,
@@ -346,6 +346,17 @@ export function buildClinicalTypography() {
       fontVariant: ['tabular-nums'],
     } satisfies TextStyle,
   };
+  if (scale === 1) return base;
+  const scaled = {} as typeof base;
+  for (const key of Object.keys(base) as Array<keyof typeof base>) {
+    const entry = base[key];
+    (scaled as Record<string, TextStyle>)[key] = {
+      ...entry,
+      fontSize: Math.round(entry.fontSize * scale * 10) / 10,
+      lineHeight: Math.round(entry.lineHeight * scale * 10) / 10,
+    };
+  }
+  return scaled;
 }
 
 export const clinicalElevation = {
@@ -396,7 +407,7 @@ export const clinicalElevation = {
 export function useClinicalEmpathyTheme() {
   const appTheme = useAppTheme();
   const colors = appTheme.dark ? clinicalEmpathyDarkColors : clinicalEmpathyLightColors;
-  const typography = buildClinicalTypography();
+  const typography = buildClinicalTypography(appTheme.textScaleMultiplier ?? 1);
   return {
     dark: appTheme.dark,
     colors,

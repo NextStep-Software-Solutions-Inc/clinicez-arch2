@@ -300,7 +300,7 @@ public static partial class StaffAvatarUrlResolver
         return false;
     }
 
-    private static string? ExtractVersionToken(string objectKey)
+    public static string? ExtractVersionToken(string objectKey)
     {
         var normalizedPath = objectKey.Replace('\\', '/');
         var fileName = Path.GetFileName(normalizedPath);
@@ -324,7 +324,7 @@ public static partial class StaffAvatarUrlResolver
         return string.IsNullOrWhiteSpace(stem) ? null : stem;
     }
 
-    private static (string Extension, string ContentType)? DetectImageFormat(byte[] bytes)
+    public static (string Extension, string ContentType)? DetectImageFormat(byte[] bytes)
     {
         // JPEG: FF D8 FF
         if (bytes.Length >= 3 &&

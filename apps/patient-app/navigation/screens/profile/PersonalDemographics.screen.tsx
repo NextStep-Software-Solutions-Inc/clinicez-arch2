@@ -28,6 +28,7 @@ import {
 } from 'services/api/patientApi';
 import { upsertPatientSummary } from '@db/hydrate';
 import { flushAndSyncProfile } from 'services/api/syncService';
+import { syncPatientProfileToClerk } from 'services/profile/clerkProfileSync';
 import { useProfileSync } from 'hooks/useProfileSync';
 import { useSafeHeaderHeight } from 'hooks/useSafeHeaderHeight';
 import { useEhrOptions } from 'hooks/useEhrOptions';
@@ -108,8 +109,8 @@ export default function PersonalDemographicsScreen() {
     try {
       const row = await db.query.patients.findFirst({ where: eq(patients.id, patientId) });
       if (row && !isDirtyRef.current && !isSavingRef.current) {
-        const localFirst = row.firstName || user?.firstName || '';
-        const localLast = row.lastName || user?.lastName || '';
+        const localFirst = row.firstName ?? '';
+        const localLast = row.lastName ?? '';
         const rawBlood = fromBackendBloodType(row.bloodType) ?? (row.bloodType ?? '');
         reset({
           firstName: localFirst,
@@ -131,20 +132,22 @@ export default function PersonalDemographicsScreen() {
     } catch (err) {
       console.warn('[PersonalDemographics] Failed to read from local DB:', err);
     }
-  }, [patientId, reset, user?.firstName, user?.lastName]);
+  }, [patientId, reset]);
 
   useProfileSync(loadLocal, { isDirtyRef });
 
   useEffect(() => {
     let isMounted = true;
 
+    let hasLocalRow = false;
     async function loadData() {
-      // 1. Read from local SQLite first for immediate UI render
+      // 1. Read from local SQLite first for immediate UI render (saved profile never overwritten by Clerk)
       try {
         const row = await db.query.patients.findFirst({ where: eq(patients.id, patientId) });
         if (row && isMounted && !isDirtyRef.current && !isSavingRef.current) {
-          const localFirst = row.firstName || user?.firstName || '';
-          const localLast = row.lastName || user?.lastName || '';
+          hasLocalRow = true;
+          const localFirst = row.firstName ?? '';
+          const localLast = row.lastName ?? '';
           const rawBlood = fromBackendBloodType(row.bloodType) ?? (row.bloodType ?? '');
           reset({
             firstName: localFirst,
@@ -186,13 +189,17 @@ export default function PersonalDemographicsScreen() {
         }
 
         if (serverData && isMounted) {
-          // Hydrate local SQLite
+          // Hydrate local SQLite and push authoritative patient details to Clerk
           await upsertPatientSummary(serverData, user?.id);
+          void syncPatientProfileToClerk(user, {
+            firstName: serverData.firstName,
+            lastName: serverData.lastName,
+          });
 
           // Update form if user has not started modifying it
           if (!isDirtyRef.current && !isSavingRef.current) {
-            const validFirst = serverData.firstName || user?.firstName || '';
-            const validLast = serverData.lastName || user?.lastName || '';
+            const validFirst = serverData.firstName ?? '';
+            const validLast = serverData.lastName ?? '';
             const bloodVal = fromBackendBloodType(serverData.bloodType) ?? '';
             reset({
               firstName: validFirst,
@@ -211,8 +218,8 @@ export default function PersonalDemographicsScreen() {
               educationLevel: (serverData.educationLevel as any) ?? '',
             });
           }
-        } else if (!serverData && isMounted && !isDirtyRef.current && !isSavingRef.current) {
-          // No DB row and no server data yet — pre-populate from Clerk profile
+        } else if (!serverData && !hasLocalRow && isMounted && !isDirtyRef.current && !isSavingRef.current) {
+          // Only pre-populate from Clerk when no local/server patient record exists yet
           reset((prev) => ({
             ...prev,
             firstName: prev.firstName || user?.firstName || '',
@@ -229,7 +236,7 @@ export default function PersonalDemographicsScreen() {
     return () => {
       isMounted = false;
     };
-  }, [patientId, user?.id, user?.firstName, user?.lastName, getToken, reset]);
+  }, [patientId, user?.id, getToken, reset]);
 
   const onSave = handleSubmit(async (data) => {
     isSavingRef.current = true;
@@ -253,19 +260,7 @@ export default function PersonalDemographicsScreen() {
         educationLevel: data.educationLevel || null,
       };
 
-      // 1. Sync First Name and Last Name with Clerk user profile
-      if (user) {
-        try {
-          await user.update({
-            firstName: payload.firstName,
-            lastName: payload.lastName,
-          });
-        } catch (clerkErr) {
-          console.warn('[PersonalDemographics] Clerk user update failed:', clerkErr);
-        }
-      }
-
-      // 2. Save to local SQLite
+      // 1. Save to local SQLite first (authoritative patient profile)
       const now = new Date();
       if (user?.id) {
         await db
@@ -287,7 +282,7 @@ export default function PersonalDemographicsScreen() {
       // 3. Persist snapshot to IndexedDB (on web)
       await flushDatabaseSnapshot();
 
-      // 4. Directly update backend API
+      // 4. Directly update backend API (and wait for Clerk overwrite right after)
       try {
         let serverDemo: PatientSummary | null = null;
         try {
@@ -360,6 +355,11 @@ export default function PersonalDemographicsScreen() {
         await flushAndSyncProfile(patientId, getToken).catch((syncErr) =>
           console.warn('[PersonalDemographics] Background sync after save failed:', syncErr)
         );
+
+        await syncPatientProfileToClerk(user, {
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+        });
 
         reset(data);
         isDirtyRef.current = false;

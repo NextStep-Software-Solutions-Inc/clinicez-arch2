@@ -60,6 +60,18 @@ export function remainingSeconds(session: QrSession<QrToken>, now: number): numb
   return Math.max(0, Math.ceil((session.expiresAt - now) / 1000));
 }
 
+/** Remaining fraction until automatic QR rotation (`refreshAt`), running 1 -> 0 smoothly before reset. */
+export function refreshRemainingFraction(session: QrSession<QrToken>, now: number): number {
+  const total = session.refreshAt - session.receivedAt;
+  if (total <= 0) return 0;
+  return Math.min(1, Math.max(0, (session.refreshAt - now) / total));
+}
+
+/** Remaining whole seconds until automatic QR rotation (`refreshAt`), counting down to 0 before reset. */
+export function refreshRemainingSeconds(session: QrSession<QrToken>, now: number): number {
+  return Math.max(0, Math.ceil((session.refreshAt - now) / 1000));
+}
+
 export const defaultTimers: TimerApi = {
   setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

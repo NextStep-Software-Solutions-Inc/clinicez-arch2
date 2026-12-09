@@ -74,9 +74,26 @@ describe('Clinic EZ Health Pass & Sharing Screens Layout Parity', () => {
       "navigation.navigate('Main', { screen: 'ShareCodeScreen', params: { scopes } })",
     );
     expect(src).toContain("navigation.navigate('Main', { screen: 'AccessGrantsScreen' })");
+    expect(src).not.toContain('Ready to scan');
+    expect(src).not.toContain('Copy ID');
+    expect(src).not.toContain('Manage access and activity');
+    expect(src).toContain("accessibilityLabel={copiedId ? 'Clinic EZ ID copied' : 'Copy Clinic EZ ID'}");
+    expect(src).toContain("name={copiedId ? 'check' : 'copy'}");
+    expect(src).toContain('onToggleGroup={toggleScopeGroup}');
   });
 
-  test('RotatingQr dynamically reflects maxRedemptions and supports refresh and enlarge controls', () => {
+  test('ShareScopeList renders animated collapsible categories and granular sub-option switches without Defaults or Show all options', () => {
+    const src = readAppFile('components/sharing/ShareScopeList.tsx');
+    expect(src).toContain('SHARING_SCOPE_GROUPS');
+    expect(src).toContain('Toggle all ${group.title}');
+    expect(src).toContain('onToggleGroup');
+    expect(src).toContain('Animated');
+    expect(src).toContain('Easing');
+    expect(src).not.toContain('Show all options');
+    expect(src).not.toContain('label="Defaults"');
+  });
+
+  test('RotatingQr centers its Try again notice action button and reflects maxRedemptions', () => {
     const src = readAppFile('components/sharing/RotatingQr.tsx');
 
     expect(src).toContain('effectiveScans');
@@ -84,6 +101,7 @@ describe('Clinic EZ Health Pass & Sharing Screens Layout Parity', () => {
     expect(src).toContain('Up to ${effectiveScans} scans · renews automatically');
     expect(src).toContain('Tap to enlarge');
     expect(src).toContain('onRefresh');
+    expect(src).toContain("alignSelf: 'center'");
   });
 
   test('useShareQr uses useNetworkOnline, guards patientId, and exposes manual refresh', () => {
@@ -94,5 +112,23 @@ describe('Clinic EZ Health Pass & Sharing Screens Layout Parity', () => {
     expect(src).toContain('refresh:');
     expect(src).toContain('isRefreshing:');
     expect(src).not.toContain('@react-native-community/netinfo');
+  });
+
+  test('UI polish regressions: SegmentedControl removes web focus ring, DetailMetricStrip has no border container, and ShareRecords pills do not wrap', () => {
+    const segSrc = readAppFile('components/appointments/SegmentedControl.tsx');
+    expect(segSrc).toContain("outlineStyle: 'none'");
+    expect(segSrc).not.toContain('outlineColor: colors.focusRing');
+
+    const detailPartsSrc = readAppFile('components/discovery/DetailUiParts.tsx');
+    const metricStripMatch = detailPartsSrc.match(/export function DetailMetricStrip[\s\S]*?^}/m);
+    expect(metricStripMatch).not.toBeNull();
+    expect(metricStripMatch![0]).toContain('styles.metricDivider');
+    expect(metricStripMatch![0]).not.toContain('borderColor: colors.border');
+    expect(metricStripMatch![0]).not.toContain('shadows.sm');
+
+    const shareSrc = readAppFile('navigation/screens/sharing/ShareRecords.screen.tsx');
+    expect(shareSrc).toContain("flexWrap: 'nowrap'");
+    expect(shareSrc).toContain('pillTextTruncate');
+    expect(shareSrc).toContain('ellipsizeMode="tail"');
   });
 });

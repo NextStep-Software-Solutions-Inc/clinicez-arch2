@@ -276,7 +276,7 @@ public sealed class PatientsController : ControllerBase
         return Ok(ApiResponse<ClinicPatientDto>.Success(result, message));
     }
 
-    /// <summary>Archives an inactive patient chart after enforcing clinical, billing, queue, and mobile-link guardrails.</summary>
+    /// <summary>Archives an inactive patient chart after enforcing clinical, billing, queue, and cloud account link guardrails.</summary>
     [HttpPost("{id:guid}/archive")]
     [HasPermission(ClinicPermissions.PatientsWrite)]
     public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> ArchivePatient(
@@ -309,6 +309,18 @@ public sealed class PatientsController : ControllerBase
     {
         var result = await _sender.Send(new MergeClinicPatientsCommand(id, body.SourcePatientIds, body.Notes), ct);
         return Ok(ApiResponse<MergeClinicPatientsResultDto>.Success(result, "Duplicate patient chart(s) merged successfully."));
+    }
+
+    /// <summary>Unlinks a ClinicEZ patient account from a patient chart (elevated permission, audit-logged, revokes comms eligibility).</summary>
+    [HttpPost("{id:guid}/unlink-cloud-account")]
+    [HasPermission(ClinicPermissions.PatientsUnlinkCloudAccount)]
+    public async Task<ActionResult<ApiResponse<ClinicPatientDto>>> UnlinkCloudAccount(
+        Guid id,
+        [FromBody] UnlinkClinicPatientCloudAccountBody body,
+        CancellationToken ct)
+    {
+        var result = await _sender.Send(new UnlinkClinicPatientCloudAccountCommand(id, body.Reason), ct);
+        return Ok(ApiResponse<ClinicPatientDto>.Success(result, "ClinicEZ patient account unlinked from patient chart."));
     }
 
     [HttpPut("{id:guid}")]
@@ -901,6 +913,7 @@ public sealed record VerifyClinicPatientBody(
     string? RejectionReason = null,
     Guid? AttachToExistingPatientId = null);
 public sealed record ArchiveClinicPatientBody(string Reason);
+public sealed record UnlinkClinicPatientCloudAccountBody(string Reason);
 public sealed record MergeClinicPatientsBody(
     System.Collections.Generic.IReadOnlyList<Guid> SourcePatientIds,
     string? Notes = null);

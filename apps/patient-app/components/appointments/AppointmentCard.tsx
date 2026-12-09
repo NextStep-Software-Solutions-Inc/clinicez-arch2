@@ -6,6 +6,7 @@ import AppointmentStatusBadge from './AppointmentStatusBadge';
 import type { AppointmentItem, AppointmentStatus } from '../../services/appointments/types';
 import { format, parseISO } from 'date-fns';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { resolvePublicMediaUrl } from '../../services/config/appConfig';
 import type { AppTheme } from '../../constants/theme';
 
 interface AppointmentCardProps {
@@ -37,6 +38,7 @@ function getStatusTheme(status: AppointmentStatus, theme: AppTheme) {
 
 function ProviderAvatar({ url, name }: { url?: string | null; name: string }) {
   const { colors, radii } = useAppTheme();
+  const resolvedUrl = resolvePublicMediaUrl(url);
   const initials = name
     .split(' ')
     .map((w) => w[0])
@@ -44,10 +46,10 @@ function ProviderAvatar({ url, name }: { url?: string | null; name: string }) {
     .join('')
     .toUpperCase();
 
-  if (url) {
+  if (resolvedUrl) {
     return (
       <Image
-        source={{ uri: url }}
+        source={{ uri: resolvedUrl }}
         style={[styles.providerAvatar, { borderRadius: radii.full }]}
         accessibilityRole="image"
         accessibilityLabel={name}
@@ -71,6 +73,7 @@ function ProviderAvatar({ url, name }: { url?: string | null; name: string }) {
 
 function ClinicLogo({ url, name }: { url?: string | null; name: string }) {
   const { colors, radii } = useAppTheme();
+  const resolvedUrl = resolvePublicMediaUrl(url);
   const initials = name
     .split(' ')
     .map((w) => w[0])
@@ -78,10 +81,10 @@ function ClinicLogo({ url, name }: { url?: string | null; name: string }) {
     .join('')
     .toUpperCase();
 
-  if (url) {
+  if (resolvedUrl) {
     return (
       <Image
-        source={{ uri: url }}
+        source={{ uri: resolvedUrl }}
         style={[styles.clinicLogo, { borderRadius: radii.md }]}
         accessibilityRole="image"
         accessibilityLabel={name}

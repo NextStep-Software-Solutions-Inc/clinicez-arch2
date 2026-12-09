@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Helpers;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Messaging.Handlers;
@@ -105,6 +106,8 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
 
             var publisher = new InteropPublisher(db);
             var licenseValidator = scope.ServiceProvider.GetService<IFacilityLicenseValidator>();
+            var storageService = scope.ServiceProvider.GetService<IClinicStorageService>();
+            var encryptionService = scope.ServiceProvider.GetService<IClinicEncryptionService>();
             var tz = ClinicTimeZoneResolver.ResolveTimeZone("Asia/Manila");
             var todayManila = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
 
@@ -203,7 +206,9 @@ public sealed class ClinicPortalStartupBackfillHostedService : BackgroundService
                     publisher,
                     clinic,
                     stoppingToken,
-                    licenseValidator);
+                    licenseValidator,
+                    storageService,
+                    encryptionService);
             }
 
             await db.SaveChangesAsync(stoppingToken);

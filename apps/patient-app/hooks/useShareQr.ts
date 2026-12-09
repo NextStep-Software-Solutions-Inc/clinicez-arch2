@@ -7,14 +7,15 @@ import { ApiError } from 'services/api/apiClient';
 import { createShareToken, type ShareTokenResponse } from 'services/api/sharingApi';
 import {
   createQrRefresher,
-  remainingFraction,
+  refreshRemainingFraction,
+  refreshRemainingSeconds,
   remainingSeconds,
   type QrSession,
 } from 'services/sharing/qrRefresh';
 import type { SharingScope } from 'services/api/wireEnums';
 
 const SCOPE_CHANGE_DEBOUNCE_MS = 400;
-const TICK_MS = 1000;
+const TICK_MS = 250;
 
 export interface ShareQrState {
   session: QrSession<ShareTokenResponse> | null;
@@ -23,7 +24,9 @@ export interface ShareQrState {
   isOffline: boolean;
   /** True while a manual refresh request is in flight. */
   isRefreshing: boolean;
-  /** 0..1 of the current token's validity left (1 when there is no token yet). */
+  /** True only when the token has passed its server `expiresAt` (e.g. offline past grace buffer). */
+  isExpired?: boolean;
+  /** 0..1 of the current display rotation window left (1 when there is no token yet). */
   fraction: number;
   secondsLeft: number;
   /** Immediately requests a fresh rotating token and resets the countdown. */
@@ -113,8 +116,9 @@ export function useShareQr(
     error,
     isOffline: !isOnline,
     isRefreshing,
-    fraction: session ? remainingFraction(session, now) : 1,
-    secondsLeft: session ? remainingSeconds(session, now) : 0,
+    isExpired: session !== null && remainingSeconds(session, now) === 0,
+    fraction: session ? refreshRemainingFraction(session, now) : 1,
+    secondsLeft: session ? refreshRemainingSeconds(session, now) : 0,
     refresh,
   };
 }

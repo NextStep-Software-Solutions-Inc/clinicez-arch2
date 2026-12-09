@@ -6,7 +6,7 @@ import { useUser } from '@clerk/expo';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
-import { useAppearance } from '../../../contexts/AppearanceContext';
+import { TEXT_SCALE_LABELS, useAppearance } from '../../../contexts/AppearanceContext';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import PinModal from '@ui/PinModal';
 import ProfileCard from '../../../components/ProfileCard';
@@ -25,7 +25,7 @@ export default function SettingsScreen() {
   const layout = useScreenLayout();
   const { user, isLoaded: isUserLoaded } = useUser();
   const { logout, hasPIN } = useAuth();
-  const { themePreference } = useAppearance();
+  const { themePreference, textScale } = useAppearance();
   const patientTour = useOptionalPatientTour();
   const [changePwdPinVisible, setChangePwdPinVisible] = useState(false);
 
@@ -155,13 +155,21 @@ export default function SettingsScreen() {
           right={{ type: 'chevron' }}
           onPress={() => navigation.navigate('Main', { screen: 'AppearanceSettingsScreen' })}
         />
+        <SettingsRow
+          title="Text Size"
+          subtitle={TEXT_SCALE_LABELS[textScale]}
+          icon={{ android: 'text_fields', ios: 'textformat.size' }}
+          iconColor={colors.primary}
+          right={{ type: 'chevron' }}
+          onPress={() => navigation.navigate('Main', { screen: 'AppearanceSettingsScreen' })}
+        />
       </SettingsSection>
 
       {/* Notifications */}
       <SettingsSection title="Notifications">
         <SettingsRow
           title="Notifications"
-          subtitle="Coming soon"
+          subtitle="Push & in-app alert preferences"
           icon={{ android: 'notifications', ios: 'bell.fill' }}
           iconColor={colors.primary}
           right={{ type: 'chevron' }}

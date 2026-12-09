@@ -35,7 +35,9 @@ import {
   evaluateFieldVisibility,
   getCascadingChoices,
   sanitizeCustomFields,
+  findExistingFacilityRegistration,
   INSTITUTIONAL_CUSTOM_FIELDS,
+  type PatientClinicMembershipSummary,
 } from "@/lib/join";
 
 export { INSTITUTIONAL_CUSTOM_FIELDS };
@@ -61,6 +63,7 @@ interface JoinClientProps {
   tenantName: string;
   facilityName: string;
   facilityAddress?: string;
+  facilityId?: string;
   initialJoinCode?: string;
   requiresJoinCode?: boolean;
 }
@@ -79,6 +82,7 @@ export default function JoinClient({
   tenantName,
   facilityName,
   facilityAddress,
+  facilityId,
   initialJoinCode,
   requiresJoinCode = true,
 }: JoinClientProps) {
@@ -178,6 +182,7 @@ export default function JoinClient({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmedPass, setConfirmedPass] = useState<DigitalRegistrationPass | null>(null);
+  const [isRefreshingPassStatus, setIsRefreshingPassStatus] = useState(false);
 
   // Clerk Authentication & Autofill State
   let clerkUser: ReturnType<typeof useUser>["user"] = null;
@@ -199,6 +204,7 @@ export default function JoinClient({
   const [isAutofilled, setIsAutofilled] = useState(false);
   const [isHydratingProfile, setIsHydratingProfile] = useState(false);
   const [patientApiConfigError, setPatientApiConfigError] = useState<string | null>(null);
+  const [clinicMemberships, setClinicMemberships] = useState<PatientClinicMembershipSummary[]>([]);
   const hasAutoHydratedRef = useRef(false);
 
   // Profile Hydration from patient-api
@@ -278,6 +284,12 @@ export default function JoinClient({
           setNoKnownAllergies(false);
         }
 
+        if (Array.isArray(data.clinicMemberships)) {
+          setClinicMemberships(data.clinicMemberships);
+        } else {
+          setClinicMemberships([]);
+        }
+
         setIsAutofilled(true);
         setIsHydratingProfile(false);
         return;
@@ -306,8 +318,100 @@ export default function JoinClient({
       }
     } else {
       hasAutoHydratedRef.current = false;
+      setClinicMemberships([]);
     }
   }, [isSignedIn, hydrateProfileFromPatientRecord]);
+
+  const existingRegistration = useMemo(
+    () =>
+      isSignedIn
+        ? findExistingFacilityRegistration(
+            clinicMemberships,
+            { facilityId, facilitySlug },
+            { firstName, lastName, dateOfBirth }
+          )
+        : { selfMembership: null, matchingCandidateMembership: null },
+    [isSignedIn, clinicMemberships, facilityId, facilitySlug, firstName, lastName, dateOfBirth]
+  );
+
+  const pollJoinStatus = useCallback(
+    async (trackingId: string): Promise<boolean> => {
+      let portalApiUrl: string;
+      try {
+        portalApiUrl = getPortalApiUrl();
+      } catch {
+        return false;
+      }
+
+      setIsRefreshingPassStatus(true);
+      try {
+        const statusUrl = `${portalApiUrl}/public/join/status/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(facilitySlug)}/${encodeURIComponent(trackingId)}`;
+        const res = await fetch(statusUrl, {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return false;
+
+        const data = await res.json().catch(() => ({}));
+        const assignedCode: string | null = data.patientCode || null;
+        const assignedQueue: string | null = data.queueNumber || data.queueToken || null;
+
+        if (data.status === "Assigned" && (assignedCode || assignedQueue)) {
+          setConfirmedPass((prev) => {
+            if (!prev || prev.trackingId !== trackingId) return prev;
+            const nextCode = assignedCode ?? prev.patientCode ?? null;
+            const nextQueue = assignedQueue ?? prev.queueToken ?? null;
+            return {
+              ...prev,
+              patientCode: nextCode,
+              queueToken: nextQueue,
+              assignmentStatus: "assigned",
+              estimatedWaitMinutes: prev.estimatedWaitMinutes ?? 15,
+              qrDataString: JSON.stringify({
+                code: nextCode,
+                queue: nextQueue,
+                trackingId,
+                issued: prev.issuedAt,
+              }),
+            };
+          });
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        setIsRefreshingPassStatus(false);
+      }
+    },
+    [tenantSlug, facilitySlug]
+  );
+
+  useEffect(() => {
+    if (!confirmedPass || confirmedPass.assignmentStatus === "assigned") {
+      return;
+    }
+
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 15;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const tick = async () => {
+      if (cancelled || attempts >= maxAttempts) return;
+      attempts += 1;
+      const done = await pollJoinStatus(confirmedPass.trackingId);
+      if (!cancelled && !done && attempts < maxAttempts) {
+        timer = setTimeout(tick, 2000);
+      }
+    };
+
+    timer = setTimeout(tick, 1200);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [confirmedPass?.trackingId, confirmedPass?.assignmentStatus, pollJoinStatus]);
 
   const handleClearAutofill = () => {
     setFirstName("");
@@ -401,6 +505,15 @@ export default function JoinClient({
     // 1. Mandatory Validations
     if (!firstName.trim() || !lastName.trim()) {
       setFormError("Patient First Name and Last Name are required.");
+      return;
+    }
+
+    if (isSignedIn && existingRegistration.matchingCandidateMembership) {
+      const existing = existingRegistration.matchingCandidateMembership;
+      const memberLabel = `${existing.patientFirstName} ${existing.patientLastName}`.trim();
+      setFormError(
+        `${memberLabel} already has an ${existing.status.toLowerCase()} registration at ${facilityName}. Duplicate clinic charts cannot be created for an existing membership.`
+      );
       return;
     }
 
@@ -546,22 +659,42 @@ export default function JoinClient({
         throw new Error(result.message || `Submission failed with status ${response.status}`);
       }
 
+      const trackingId: string = result.trackingId || payload.joinRequestId!;
+      const registrationPassId = `PASS-${trackingId.slice(0, 8).toUpperCase()}`;
+      const issuedAt = new Date().toISOString();
+      const resolvedQueueToken: string | null =
+        result.queueToken || result.queueNumber || result.data?.queueToken || null;
+      const resolvedPatientCode: string | null =
+        result.patientCode || result.data?.patientCode || null;
+      const isAssigned = Boolean(resolvedQueueToken || resolvedPatientCode);
+
       const basePass: DigitalRegistrationPass = result.data || {
-        trackingId: result.trackingId || payload.joinRequestId!,
-        registrationPassId: `PASS-${(result.trackingId || payload.joinRequestId!).slice(0, 8).toUpperCase()}`,
-        queueToken: result.queueToken || "Q-105",
-        patientCode: result.patientCode || `PAT-${new Date().getFullYear()}-00042`,
+        trackingId,
+        registrationPassId,
+        queueToken: resolvedQueueToken,
+        patientCode: resolvedPatientCode,
+        assignmentStatus: isAssigned ? "assigned" : "pending",
         fullName: `${payload.lastName}, ${payload.firstName}${payload.middleName ? ` ${payload.middleName[0]}.` : ""}`,
         facilityName,
         facilitySlug,
         tenantSlug,
-        estimatedWaitMinutes: 15,
-        issuedAt: new Date().toISOString(),
-        qrDataString: JSON.stringify({
-          code: result.patientCode || `PAT-${new Date().getFullYear()}-00042`,
-          queue: result.queueToken || "Q-105",
-          issued: new Date().toISOString(),
-        }),
+        estimatedWaitMinutes: isAssigned ? 15 : null,
+        issuedAt,
+        qrDataString: isAssigned
+          ? JSON.stringify({
+              code: resolvedPatientCode,
+              queue: resolvedQueueToken,
+              trackingId,
+              issued: issuedAt,
+            })
+          : JSON.stringify({
+              trackingId,
+              passRef: registrationPassId,
+              facilitySlug,
+              tenantSlug,
+              status: "pending",
+              issued: issuedAt,
+            }),
       };
 
       const extendedPass = {
@@ -624,7 +757,12 @@ export default function JoinClient({
     return (
       <div className="min-h-screen bg-background text-foreground p-4 sm:p-6 lg:p-8">
         <div className="max-w-xl mx-auto pt-6">
-          <DigitalPassCard pass={confirmedPass} onReset={handleReset} />
+          <DigitalPassCard
+            pass={confirmedPass}
+            onReset={handleReset}
+            onRefreshStatus={() => pollJoinStatus(confirmedPass.trackingId)}
+            isRefreshingStatus={isRefreshingPassStatus}
+          />
         </div>
       </div>
     );
@@ -795,6 +933,44 @@ export default function JoinClient({
                 </button>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Existing Membership Guard Banner */}
+        {isSignedIn && existingRegistration.selfMembership && (
+          <div
+            role="status"
+            data-testid="existing-membership-guard"
+            className="p-4 sm:p-5 rounded-2xl bg-warning/10 border border-warning/30 text-foreground text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm"
+          >
+            <div className="flex items-start gap-3">
+              <span className="p-2 rounded-xl bg-warning/20 text-warning shrink-0 mt-0.5">
+                <ShieldCheck className="w-5 h-5" />
+              </span>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-foreground">
+                  Already Registered at {facilityName}
+                </h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Your account
+                  {existingRegistration.selfMembership.clinicEzId
+                    ? ` (${existingRegistration.selfMembership.clinicEzId})`
+                    : ""}{" "}
+                  already has an{" "}
+                  <strong className="text-foreground">
+                    {existingRegistration.selfMembership.status}
+                  </strong>{" "}
+                  clinic membership at {facilityName}. You do not need to submit this form again for yourself.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleClearAutofill}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground font-semibold text-xs transition-colors shrink-0 cursor-pointer"
+            >
+              Register a Dependent Instead
+            </button>
           </div>
         )}
 
@@ -1438,13 +1614,18 @@ export default function JoinClient({
           <div className="pt-2 pb-12">
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-white font-bold py-4 px-6 rounded-2xl shadow-xl shadow-primary/20 text-base transition-all disabled:opacity-60 cursor-pointer"
+              disabled={isSubmitting || Boolean(existingRegistration.matchingCandidateMembership)}
+              className="w-full inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-white font-bold py-4 px-6 rounded-2xl shadow-xl shadow-primary/20 text-base transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>Submitting Patient Registration...</span>
+                </>
+              ) : existingRegistration.matchingCandidateMembership ? (
+                <>
+                  <ShieldCheck className="w-5 h-5" />
+                  <span>Already Registered at This Clinic</span>
                 </>
               ) : (
                 <>

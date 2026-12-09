@@ -221,6 +221,18 @@ public sealed record PatientFullRecordDto(
 
 // ── Caller-scoped Intake Autofill (Me) ───────────────────────────────────
 
+public sealed record PatientClinicMembershipSummaryDto(
+    Guid ClinicId,
+    string? ClinicSlug,
+    string? ClinicName,
+    string Status,
+    bool IsSelf,
+    Guid PatientId,
+    string PatientFirstName,
+    string PatientLastName,
+    DateOnly? PatientDateOfBirth,
+    string? ClinicEzId);
+
 public sealed record PatientMeDto(
     Guid Id,
     string ClinicEzId,
@@ -239,5 +251,6 @@ public sealed record PatientMeDto(
     string? PhilHealthPin,
     IReadOnlyList<PatientGovernmentIdDto> GovernmentIds,
     IReadOnlyList<PatientAllergyDto> Allergies,
-    bool IsLegacyAccountReclaimed = false
+    bool IsLegacyAccountReclaimed = false,
+    IReadOnlyList<PatientClinicMembershipSummaryDto>? ClinicMemberships = null
 );

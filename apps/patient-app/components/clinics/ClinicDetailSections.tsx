@@ -41,6 +41,7 @@ import {
 import {
   getDefaultPrivacyPolicyUrl,
   getDefaultTermsUrl,
+  resolvePublicMediaUrl,
 } from '../../services/config/appConfig';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { getShareFieldLabel } from '../../services/discovery/discoveryService';
@@ -397,32 +398,35 @@ export function ClinicProvidersSection({
                   ];
                 }}
               >
-                {provider.avatarUrl ? (
-                  <Image
-                    source={{ uri: provider.avatarUrl }}
-                    style={[
-                      styles.providerAvatar,
-                      {
-                        borderRadius: radii.full,
-                        backgroundColor: colors.surfaceSubtle,
-                      },
-                    ]}
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.providerAvatar,
-                      {
-                        backgroundColor: colors.primaryLight,
-                        borderRadius: radii.full,
-                      },
-                    ]}
-                  >
-                    <ThemedText variant="smallBold" color="primaryText">
-                      {extractNameInitials(doctorName)}
-                    </ThemedText>
-                  </View>
-                )}
+                {(() => {
+                  const providerAvatarUri = resolvePublicMediaUrl(provider.avatarUrl);
+                  return providerAvatarUri ? (
+                    <Image
+                      source={{ uri: providerAvatarUri }}
+                      style={[
+                        styles.providerAvatar,
+                        {
+                          borderRadius: radii.full,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.providerAvatar,
+                        {
+                          backgroundColor: colors.primaryLight,
+                          borderRadius: radii.full,
+                        },
+                      ]}
+                    >
+                      <ThemedText variant="smallBold" color="primaryText">
+                        {extractNameInitials(doctorName)}
+                      </ThemedText>
+                    </View>
+                  );
+                })()}
 
                 <View style={styles.flexCol}>
                   <ThemedText variant="bodyBold" color="text" truncate tooltip={false}>

@@ -4,6 +4,11 @@ using ClinicEz.Shared.Licensing;
 
 namespace ClinicEz.Shared.Common;
 
+public record PublicImagePayload(
+    string ContentType,
+    string Base64Data,
+    string? Version = null);
+
 public record FacilityProviderDto(
     Guid Id,
     string Name,
@@ -21,7 +26,9 @@ public record FacilityProviderDto(
     string? LastName = null,
     string? Bio = null,
     string? AvatarUrl = null,
-    IReadOnlyList<ProviderAvailabilityWindowDto>? Availabilities = null);
+    IReadOnlyList<ProviderAvailabilityWindowDto>? Availabilities = null,
+    PublicImagePayload? AvatarImage = null,
+    bool ClearAvatar = false);
 
 public record ClinicServiceDto(
     Guid ServiceId,
@@ -60,6 +67,9 @@ public record FacilityCreatedEvent
     public string? ContactEmail { get; init; }
     public string? OperatingHours { get; init; }
     public string? Classification { get; init; }
+    public string? LogoUrl { get; init; }
+    public PublicImagePayload? LogoImage { get; init; }
+    public bool ClearLogo { get; init; }
     public bool? IsPhilHealthAccredited { get; init; }
     public bool? IsPublic { get; init; }
     public bool? IsWorkspaceEligible { get; init; }

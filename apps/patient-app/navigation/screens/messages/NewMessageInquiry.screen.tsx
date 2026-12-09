@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Linking,
   Platform,
   Pressable,
@@ -18,10 +19,13 @@ import {
   splitAttachmentFileName,
 } from '@clinicez/comms-sdk/core';
 import DetailScreenScaffold from '../../../components/layout/DetailScreenScaffold';
+import Badge from '../../../components/ui/Badge';
 import Button from '../../../components/ui/Button';
 import Input from '../../../components/ui/Input';
 import { AppIcon, type IconName } from '../../../components/ui/Icon';
 import IconButton from '../../../components/ui/IconButton';
+import { ResponsiveModal } from '../../../components/ui/ResponsiveModal';
+import SearchBar from '../../../components/ui/SearchBar';
 import { SkeletonCard } from '../../../components/ui/Skeleton';
 import ThemedText from '../../../components/ui/ThemedText';
 import FilterChipBar from '../../../components/ui/FilterChipBar';
@@ -36,6 +40,12 @@ import {
   type MessageCategory,
   type PatientEligibilityGrantDto,
 } from '../../../services/comms/communicationsService';
+import {
+  extractClipboardFiles,
+  MAX_MESSAGE_ATTACHMENTS,
+  normalizePastedFileName,
+  validatePatientAttachment,
+} from '../../../services/comms/attachmentUploadHelper';
 import { dialog } from '../../../utils/dialog';
 
 export { deduplicateEligibilityGrants };
@@ -79,6 +89,8 @@ export default function NewMessageInquiryScreen() {
   const [grantsError, setGrantsError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [isFacilityPickerOpen, setIsFacilityPickerOpen] = useState(false);
+  const [facilitySearchQuery, setFacilitySearchQuery] = useState('');
   const attachmentsRef = useRef<CommsAttachmentReference[]>([]);
   attachmentsRef.current = attachments;
   const submittedRef = useRef(false);
@@ -171,6 +183,16 @@ export default function NewMessageInquiryScreen() {
     return eligibleGrants.find((g) => g.grantId === selectedGrantId) ?? eligibleGrants[0] ?? null;
   }, [eligibleGrants, selectedGrantId]);
 
+  const filteredFacilityGrants = useMemo(() => {
+    const q = facilitySearchQuery.trim().toLowerCase();
+    if (!q) return eligibleGrants;
+    return eligibleGrants.filter(
+      (g) =>
+        g.facilityName.toLowerCase().includes(q) ||
+        g.facilityType.toLowerCase().includes(q),
+    );
+  }, [eligibleGrants, facilitySearchQuery]);
+
   // Emergency Screening Handler
   const handleEmergencyAnswer = (isEmergency: boolean) => {
     if (isEmergency) {
@@ -188,40 +210,152 @@ export default function NewMessageInquiryScreen() {
     });
   };
 
-  // Pick & Upload Attachment
+  const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  // Pick & Upload Attachments (max 5 per message, max 15 MB each)
   const handlePickDocument = async () => {
+    const remainingSlots = MAX_MESSAGE_ATTACHMENTS - attachmentsRef.current.length;
+    if (remainingSlots <= 0) {
+      dialog.alert(
+        'Attachment Limit Reached',
+        `You can attach up to ${MAX_MESSAGE_ATTACHMENTS} files per message.`,
+      );
+      return;
+    }
+
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['image/*', 'application/pdf'],
         copyToCacheDirectory: true,
+        multiple: true,
       });
 
       if (result.canceled || !result.assets || result.assets.length === 0) return;
 
-      const file = result.assets[0];
-      const fileSize = file.size ?? file.file?.size;
-      if (fileSize && fileSize > 15 * 1024 * 1024) {
-        dialog.alert('File Too Large', 'Maximum file size is 15 MB.');
-        return;
+      const available = result.assets.slice(0, remainingSlots);
+      if (result.assets.length > remainingSlots) {
+        dialog.alert(
+          'Attachment Limit Reached',
+          `You can attach up to ${MAX_MESSAGE_ATTACHMENTS} files per message.`,
+        );
       }
 
       setIsUploadingFile(true);
-      const uploaded = await communicationsService.uploadAttachment(getToken, {
-        uri: file.uri,
-        name: file.name,
-        type: file.mimeType || file.file?.type || 'application/octet-stream',
-        size: fileSize,
-        file: file.file,
-      });
+      for (const file of available) {
+        const fileSize = file.size ?? file.file?.size;
+        const mime = file.mimeType || file.file?.type || 'application/octet-stream';
+        const validation = validatePatientAttachment({
+          name: file.name,
+          type: mime,
+          size: fileSize,
+        });
+        if (!validation.ok) {
+          dialog.alert(validation.title, validation.message);
+          continue;
+        }
 
-      setAttachments((prev) => [...prev, uploaded]);
-      dialog.alert('File Attached', `${file.name} was successfully scanned and attached.`);
+        const uploaded = await communicationsService.uploadAttachment(getToken, {
+          uri: file.uri,
+          name: file.name,
+          type: mime,
+          size: fileSize,
+          file: file.file,
+        });
+
+        setAttachments((prev) => {
+          if (prev.length >= MAX_MESSAGE_ATTACHMENTS) return prev;
+          const next = [...prev, uploaded];
+          attachmentsRef.current = next;
+          return next;
+        });
+      }
     } catch (err: any) {
       dialog.alert('Upload Failed', err?.message ?? 'Could not upload attachment.');
     } finally {
       setIsUploadingFile(false);
     }
   };
+
+  const handlePastedMediaFiles = useCallback(
+    (files: File[]) => {
+      if (!files || files.length === 0) return;
+      const run = async () => {
+        const remainingSlots = MAX_MESSAGE_ATTACHMENTS - attachmentsRef.current.length;
+        if (remainingSlots <= 0) {
+          dialog.alert(
+            'Attachment Limit Reached',
+            `You can attach up to ${MAX_MESSAGE_ATTACHMENTS} files per message.`,
+          );
+          return;
+        }
+
+        const available = files.slice(0, remainingSlots);
+        if (files.length > remainingSlots) {
+          dialog.alert(
+            'Attachment Limit Reached',
+            `You can attach up to ${MAX_MESSAGE_ATTACHMENTS} files per message.`,
+          );
+        }
+
+        if (mountedRef.current) setIsUploadingFile(true);
+        try {
+          for (let idx = 0; idx < available.length; idx += 1) {
+            const browserFile = available[idx];
+            const normalizedName = normalizePastedFileName(browserFile, idx);
+            const mime = browserFile.type || 'application/octet-stream';
+            const validation = validatePatientAttachment({
+              name: normalizedName,
+              type: mime,
+              size: browserFile.size,
+            });
+            if (!validation.ok) {
+              dialog.alert(validation.title, validation.message);
+              continue;
+            }
+
+            const uploaded = await communicationsService.uploadAttachment(getTokenRef.current, {
+              uri: '',
+              name: normalizedName,
+              type: mime,
+              size: browserFile.size,
+              file: browserFile,
+            });
+
+            if (!mountedRef.current) return;
+            setAttachments((prev) => {
+              if (prev.length >= MAX_MESSAGE_ATTACHMENTS) return prev;
+              const next = [...prev, uploaded];
+              attachmentsRef.current = next;
+              return next;
+            });
+          }
+        } catch (err: any) {
+          dialog.alert('Upload Failed', err?.message ?? 'Could not upload pasted media.');
+        } finally {
+          if (mountedRef.current) setIsUploadingFile(false);
+        }
+      };
+
+      uploadQueueRef.current = uploadQueueRef.current.then(run, run);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || emergencyBlocked) {
+      return;
+    }
+    const onPaste = (event: ClipboardEvent) => {
+      const files = extractClipboardFiles(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      handlePastedMediaFiles(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [emergencyBlocked, handlePastedMediaFiles]);
 
   const handleRemoveAttachment = (fileKey: string) => {
     const removed = attachments.find((a) => a.fileKey === fileKey);
@@ -684,14 +818,68 @@ export default function NewMessageInquiryScreen() {
             </ThemedText>
           </View>
         ) : (
-          renderOptionGroup(
-            eligibleGrants.map((g) => ({
-              key: g.grantId,
-              label: `${g.facilityName} (${g.facilityType})`,
-            })),
-            activeGrant?.grantId ?? '',
-            (id) => setSelectedGrantId(id),
-          )
+          <Pressable
+            testID="select-destination-facility"
+            accessibilityRole="button"
+            accessibilityLabel="Select destination facility"
+            onPress={() => {
+              setFacilitySearchQuery('');
+              setIsFacilityPickerOpen(true);
+            }}
+            style={(state) => {
+              const interactive = state as typeof state & { hovered?: boolean };
+              return [
+                styles.facilitySelectTrigger,
+                {
+                  backgroundColor: interactive.pressed
+                    ? colors.surfaceHighlight
+                    : interactive.hovered
+                      ? colors.surfaceSubtle
+                      : colors.card,
+                  borderColor: interactive.hovered ? colors.borderDark : colors.border,
+                  borderRadius: radii.lg,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.sm + 2,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      transition: 'background-color 140ms ease, border-color 140ms ease',
+                    } as unknown as ViewStyle)
+                  : null,
+              ];
+            }}
+          >
+            <View style={[styles.facilityIconTile, { backgroundColor: colors.primarySubtle, borderRadius: radii.md }]}>
+              <AppIcon name="building" size={16} color="primaryText" />
+            </View>
+            <View style={styles.facilityTriggerTextCol}>
+              <ThemedText variant="bodyMedium" color="text" numberOfLines={1} style={editorialType.rowTitle}>
+                {activeGrant?.facilityName ?? 'Select facility'}
+              </ThemedText>
+              <View style={styles.facilityTriggerMetaRow}>
+                {activeGrant?.facilityType ? (
+                  <Badge
+                    label={activeGrant.facilityType}
+                    tone={
+                      activeGrant.facilityType === 'Pharmacy'
+                        ? 'purple'
+                        : activeGrant.facilityType === 'Laboratory'
+                          ? 'info'
+                          : 'primary'
+                    }
+                    size="sm"
+                  />
+                ) : null}
+                {eligibleGrants.length > 1 ? (
+                  <ThemedText variant="caption" color="textMuted">
+                    {eligibleGrants.length} connected
+                  </ThemedText>
+                ) : null}
+              </View>
+            </View>
+            <AppIcon name="chevronDown" size={18} color="textMuted" />
+          </Pressable>
         )}
       </View>
 
@@ -740,135 +928,187 @@ export default function NewMessageInquiryScreen() {
         </View>
       </View>
 
-      {/* Attached Files List */}
-      {attachments.length > 0 && (
-        <View style={{ gap: spacing.xs }}>
-          <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
-            ATTACHED FILES ({attachments.length})
-          </ThemedText>
-          {attachments.map((att) => {
-            const isEditing = editingAttachmentKey === att.fileKey;
-            const { extension } = splitAttachmentFileName(att.fileName);
-            const maxBaseLength = Math.max(
-              1,
-              MAX_ATTACHMENT_FILENAME_LENGTH - extension.length,
-            );
-
-            return (
-              <View
-                key={att.fileKey}
-                style={[
-                  styles.attachmentRow,
-                  {
-                    backgroundColor: isEditing ? colors.surface : colors.surfaceSubtle,
-                    borderColor: isEditing ? colors.primary : colors.transparent,
-                    borderWidth: isEditing ? 1 : 0,
-                    borderRadius: radii.md,
-                    padding: spacing.sm,
-                  },
-                ]}
-              >
-                <AppIcon name="document" size={16} color="primary" />
-                {isEditing ? (
-                  <>
-                    <TextInput
-                      testID="input-rename-inquiry-attachment"
-                      value={editingAttachmentDraft}
-                      onChangeText={setEditingAttachmentDraft}
-                      placeholder="File name"
-                      placeholderTextColor={colors.textMuted}
-                      maxLength={maxBaseLength}
-                      autoFocus
-                      onKeyPress={(e) => handleRenameKeyPress(e, att.fileKey)}
-                      onSubmitEditing={() => handleConfirmRenameAttachment(att.fileKey)}
-                      returnKeyType="done"
-                      accessibilityLabel={`Edit filename for ${att.fileName}`}
-                      style={[
-                        styles.attachmentRenameInput,
-                        resolvedTypography.small,
-                        {
-                          color: colors.text,
-                          backgroundColor: colors.surfaceSubtle,
-                          borderColor: colors.border,
-                          borderRadius: radii.sm,
-                          paddingHorizontal: spacing.sm,
-                          paddingVertical: spacing.xs,
-                        },
-                      ]}
-                    />
-                    {extension ? (
-                      <ThemedText
-                        variant="captionMedium"
-                        color="textMuted"
-                        testID="inquiry-rename-attachment-ext"
-                      >
-                        {extension}
-                      </ThemedText>
-                    ) : null}
-                    <IconButton
-                      testID="btn-save-inquiry-attachment-rename"
-                      icon="check"
-                      color="primary"
-                      accessibilityLabel={`Save filename for ${att.fileName}`}
-                      hitSize={32}
-                      onPress={() => handleConfirmRenameAttachment(att.fileKey)}
-                    />
-                    <IconButton
-                      testID="btn-cancel-inquiry-attachment-rename"
-                      icon="close"
-                      color="textMuted"
-                      accessibilityLabel={`Cancel renaming ${att.fileName}`}
-                      hitSize={32}
-                      onPress={handleCancelRenameAttachment}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Pressable
-                      style={styles.flex}
-                      onPress={() => handleStartRenameAttachment(att)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Rename ${att.fileName}`}
-                    >
-                      <ThemedText variant="smallMedium" numberOfLines={1}>
-                        {att.fileName}
-                      </ThemedText>
-                    </Pressable>
-                    <IconButton
-                      testID={`btn-rename-inquiry-attachment-${att.fileKey}`}
-                      icon="edit"
-                      color="primary"
-                      accessibilityLabel={`Rename ${att.fileName}`}
-                      hitSize={32}
-                      onPress={() => handleStartRenameAttachment(att)}
-                    />
-                    <IconButton
-                      icon="trash"
-                      accessibilityLabel="Remove file"
-                      hitSize={32}
-                      onPress={() => handleRemoveAttachment(att.fileKey)}
-                    />
-                  </>
-                )}
-              </View>
-            );
-          })}
-        </View>
-      )}
-
-      {/* Attachment Button (zero decorative icon) */}
+      {/* Attached Files & Compact Square Upload Trigger */}
       <View style={{ gap: spacing.xs }}>
-        <Button
-          label={isUploadingFile ? 'Uploading...' : 'Attach File'}
-          variant="outline"
-          size="md"
-          shape="pill"
-          fullWidth
-          disabled={isUploadingFile}
-          onPress={handlePickDocument}
-        />
-        <ThemedText variant="caption" color="textMuted" style={{ textAlign: 'center' }}>
-          Supported: JPG, PNG, PDF (up to 15 MB)
+        <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
+          ATTACHMENTS ({attachments.length}/{MAX_MESSAGE_ATTACHMENTS})
+        </ThemedText>
+
+        {attachments.length > 0 && (
+          <View style={{ gap: spacing.xs }}>
+            {attachments.map((att) => {
+              const isEditing = editingAttachmentKey === att.fileKey;
+              const { extension } = splitAttachmentFileName(att.fileName);
+              const maxBaseLength = Math.max(
+                1,
+                MAX_ATTACHMENT_FILENAME_LENGTH - extension.length,
+              );
+
+              return (
+                <View
+                  key={att.fileKey}
+                  style={[
+                    styles.attachmentRow,
+                    {
+                      backgroundColor: isEditing ? colors.surface : colors.surfaceSubtle,
+                      borderColor: isEditing ? colors.primary : colors.transparent,
+                      borderWidth: isEditing ? 1 : 0,
+                      borderRadius: radii.md,
+                      padding: spacing.sm,
+                    },
+                  ]}
+                >
+                  <AppIcon name="document" size={16} color="primary" />
+                  {isEditing ? (
+                    <>
+                      <TextInput
+                        testID="input-rename-inquiry-attachment"
+                        value={editingAttachmentDraft}
+                        onChangeText={setEditingAttachmentDraft}
+                        placeholder="File name"
+                        placeholderTextColor={colors.textMuted}
+                        maxLength={maxBaseLength}
+                        autoFocus
+                        onKeyPress={(e) => handleRenameKeyPress(e, att.fileKey)}
+                        onSubmitEditing={() => handleConfirmRenameAttachment(att.fileKey)}
+                        returnKeyType="done"
+                        accessibilityLabel={`Edit filename for ${att.fileName}`}
+                        style={[
+                          styles.attachmentRenameInput,
+                          resolvedTypography.small,
+                          {
+                            color: colors.text,
+                            backgroundColor: colors.surfaceSubtle,
+                            borderColor: colors.border,
+                            borderRadius: radii.sm,
+                            paddingHorizontal: spacing.sm,
+                            paddingVertical: spacing.xs,
+                          },
+                        ]}
+                      />
+                      {extension ? (
+                        <ThemedText
+                          variant="captionMedium"
+                          color="textMuted"
+                          testID="inquiry-rename-attachment-ext"
+                        >
+                          {extension}
+                        </ThemedText>
+                      ) : null}
+                      <IconButton
+                        testID="btn-save-inquiry-attachment-rename"
+                        icon="check"
+                        color="primary"
+                        accessibilityLabel={`Save filename for ${att.fileName}`}
+                        hitSize={32}
+                        onPress={() => handleConfirmRenameAttachment(att.fileKey)}
+                      />
+                      <IconButton
+                        testID="btn-cancel-inquiry-attachment-rename"
+                        icon="close"
+                        color="textMuted"
+                        accessibilityLabel={`Cancel renaming ${att.fileName}`}
+                        hitSize={32}
+                        onPress={handleCancelRenameAttachment}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Pressable
+                        style={styles.flex}
+                        onPress={() => handleStartRenameAttachment(att)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rename ${att.fileName}`}
+                      >
+                        <ThemedText variant="smallMedium" numberOfLines={1}>
+                          {att.fileName}
+                        </ThemedText>
+                      </Pressable>
+                      <IconButton
+                        testID={`btn-rename-inquiry-attachment-${att.fileKey}`}
+                        icon="edit"
+                        color="primary"
+                        accessibilityLabel={`Rename ${att.fileName}`}
+                        hitSize={32}
+                        onPress={() => handleStartRenameAttachment(att)}
+                      />
+                      <IconButton
+                        icon="trash"
+                        accessibilityLabel="Remove file"
+                        hitSize={32}
+                        onPress={() => handleRemoveAttachment(att.fileKey)}
+                      />
+                    </>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        <View style={[styles.uploadTileRow, { gap: spacing.sm }]}>
+          {isUploadingFile ? (
+            <View
+              testID="inquiry-uploading-tile"
+              style={[
+                styles.uploadSquareTile,
+                styles.uploadSquareTileUploading,
+                {
+                  backgroundColor: colors.primarySubtle,
+                  borderColor: colors.primaryBorder,
+                  borderRadius: radii.lg,
+                },
+              ]}
+              accessibilityLabel="Uploading attachment"
+            >
+              <View style={styles.uploadSquareIconStack}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <AppIcon name="upload" size={14} color="primaryText" />
+              </View>
+              <ThemedText variant="captionMedium" color="primaryText">
+                Uploading
+              </ThemedText>
+            </View>
+          ) : null}
+
+          {attachments.length < MAX_MESSAGE_ATTACHMENTS ? (
+            <Pressable
+              testID="btn-add-inquiry-attachment"
+              accessibilityRole="button"
+              accessibilityLabel="Attach file"
+              disabled={isUploadingFile}
+              onPress={handlePickDocument}
+              style={(state) => {
+                const interactive = state as typeof state & { hovered?: boolean };
+                return [
+                  styles.uploadSquareTile,
+                  styles.uploadSquareTileDashed,
+                  {
+                    backgroundColor: interactive.pressed
+                      ? colors.surfaceHighlight
+                      : interactive.hovered
+                        ? colors.surfaceMuted
+                        : colors.surfaceSubtle,
+                    borderColor: interactive.hovered ? colors.primaryBorder : colors.borderDark,
+                    borderRadius: radii.lg,
+                    opacity: isUploadingFile ? 0.5 : 1,
+                  },
+                  Platform.OS === 'web'
+                    ? ({ cursor: isUploadingFile ? 'not-allowed' : 'pointer' } as unknown as ViewStyle)
+                    : null,
+                ];
+              }}
+            >
+              <AppIcon name="upload" size={20} color="primaryText" />
+              <ThemedText variant="captionMedium" color="textSecondary">
+                Add file
+              </ThemedText>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <ThemedText variant="caption" color="textMuted">
+          {`Supported: JPG, PNG, PDF • Up to ${MAX_MESSAGE_ATTACHMENTS} files (15 MB max each)`}
         </ThemedText>
       </View>
     </View>
@@ -906,6 +1146,94 @@ export default function NewMessageInquiryScreen() {
           </View>
         )
       )}
+
+      <ResponsiveModal
+        visible={isFacilityPickerOpen}
+        onClose={() => setIsFacilityPickerOpen(false)}
+        title="Destination Facility"
+        subtitle="Choose the connected facility to receive your inquiry"
+        testID="modal-destination-facility-picker"
+      >
+        <View style={{ gap: spacing.md }}>
+          {eligibleGrants.length > 3 ? (
+            <SearchBar
+              value={facilitySearchQuery}
+              onChangeText={setFacilitySearchQuery}
+              placeholder="Search clinics, pharmacies, or labs..."
+              size="sm"
+              inputTestID="input-search-destination-facility"
+            />
+          ) : null}
+
+          <View style={{ gap: spacing.xs }}>
+            {filteredFacilityGrants.length === 0 ? (
+              <ThemedText variant="small" color="textMuted" style={{ textAlign: 'center', paddingVertical: spacing.lg }}>
+                No matching connected facilities found.
+              </ThemedText>
+            ) : (
+              filteredFacilityGrants.map((grant) => {
+                const isSelected = grant.grantId === activeGrant?.grantId;
+                return (
+                  <Pressable
+                    key={grant.grantId}
+                    testID={`facility-option-${grant.grantId}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={`${grant.facilityName} (${grant.facilityType})`}
+                    onPress={() => {
+                      setSelectedGrantId(grant.grantId);
+                      setIsFacilityPickerOpen(false);
+                    }}
+                    style={(state) => {
+                      const interactive = state as typeof state & { hovered?: boolean };
+                      return [
+                        styles.facilityModalOption,
+                        {
+                          backgroundColor: isSelected
+                            ? colors.primarySubtle
+                            : interactive.hovered
+                              ? colors.surfaceSubtle
+                              : colors.card,
+                          borderColor: isSelected ? colors.primaryBorder : colors.border,
+                          borderRadius: radii.lg,
+                          padding: spacing.md,
+                        },
+                      ];
+                    }}
+                  >
+                    <View style={[styles.facilityIconTile, { backgroundColor: isSelected ? colors.primaryLight : colors.surfaceSubtle, borderRadius: radii.md }]}>
+                      <AppIcon
+                        name="building"
+                        size={16}
+                        color={isSelected ? 'primaryText' : 'textSecondary'}
+                      />
+                    </View>
+                    <View style={styles.facilityTriggerTextCol}>
+                      <ThemedText variant="bodyMedium" color="text" numberOfLines={2}>
+                        {grant.facilityName}
+                      </ThemedText>
+                      <Badge
+                        label={grant.facilityType}
+                        tone={
+                          grant.facilityType === 'Pharmacy'
+                            ? 'purple'
+                            : grant.facilityType === 'Laboratory'
+                              ? 'info'
+                              : 'neutral'
+                        }
+                        size="sm"
+                      />
+                    </View>
+                    {isSelected ? (
+                      <AppIcon name="check" size={18} color="primaryText" />
+                    ) : null}
+                  </Pressable>
+                );
+              })
+            )}
+          </View>
+        </View>
+      </ResponsiveModal>
     </DetailScreenScaffold>
   );
 }
@@ -1004,5 +1332,62 @@ const styles = StyleSheet.create({
     minWidth: 0,
     minHeight: 34,
     borderWidth: 1,
+  },
+  facilitySelectTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    gap: 12,
+    width: '100%',
+  },
+  facilityIconTile: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  facilityTriggerTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  facilityTriggerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  facilityModalOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    gap: 12,
+    width: '100%',
+  },
+  uploadTileRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+  },
+  uploadSquareTile: {
+    width: 78,
+    height: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  uploadSquareTileDashed: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  uploadSquareTileUploading: {
+    borderWidth: 1,
+  },
+  uploadSquareIconStack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
 });

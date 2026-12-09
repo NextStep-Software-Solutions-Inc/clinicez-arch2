@@ -112,6 +112,10 @@ export interface AttachmentPreviewModalProps {
   renderNativePdf?: (uri: string, fileName: string) => React.ReactNode;
   /** Optional native zoomable image renderer (e.g. GestureHandler + Reanimated ZoomableImage). */
   renderNativeImage?: (uri: string, fileName: string) => React.ReactNode;
+  /** Optional custom icon renderer for header Download action. */
+  renderDownloadIcon?: () => React.ReactNode;
+  /** Optional custom icon renderer for header Open in New Tab action. */
+  renderOpenInNewTabIcon?: () => React.ReactNode;
   /** Optional host-provided canonical modal container wrapper. */
   renderContainer?: (params: {
     visible: boolean;
@@ -142,6 +146,7 @@ export interface ThreadMessage {
   senderId?: string;
   senderDisplayName: string;
   senderRole?: string;
+  senderAvatarUrl?: string | null;
   contentText: string;
   visibility: 'Public' | 'Internal';
   state: 'Sending' | 'Waiting' | 'Received' | 'NotReceived';
@@ -170,6 +175,11 @@ export interface MessageThreadProps {
   loadAttachmentPreview?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   loadAttachmentThumbnail?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   onPickAttachment?: () => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  onPasteFiles?: (files: File[]) => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  maxAttachments?: number;
+  onAttachmentLimitReached?: (maxAttachments: number) => void;
+  enableEmojiPicker?: boolean;
+  renderEmojiIcon?: (isOpen: boolean) => React.ReactNode;
   onRemovePendingAttachment?: (attachment: ThreadAttachment) => Promise<void> | void;
   isRecordingVoice?: boolean;
   isUploadingVoice?: boolean;

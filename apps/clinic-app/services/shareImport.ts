@@ -424,13 +424,29 @@ export function decidePoll(status: ShareImportState | string | null, elapsedMs: 
 
 const SCOPE_LABELS: Record<string, string> = {
   Demographics: 'Demographics',
+  GovernmentIds: 'Government IDs',
+  Addresses: 'Addresses',
+  EmergencyContacts: 'Emergency Contacts',
   Allergies: 'Allergies',
   Medications: 'Medications',
   Conditions: 'Conditions',
+  SurgicalHistory: 'Surgical History',
+  FamilyHistory: 'Family History',
+  SocialHistory: 'Social & Lifestyle',
+  Disabilities: 'Disabilities & Accessibility',
+  TravelHistory: 'Travel History',
+  ReproductiveHealth: 'Reproductive Health',
+  MentalHealth: 'Mental Health',
+  DentalVision: 'Dental & Vision',
   Immunizations: 'Immunizations',
   LabResults: 'Lab results',
+  ImagingResults: 'Imaging Results',
   Prescriptions: 'Prescriptions',
   Vitals: 'Vitals',
+  Consultations: 'Past Consultations',
+  PhysicalExams: 'Physical Exams',
+  NcdQuestionnaire: 'NCD Risk Profile',
+  ClinicalAssessments: 'Clinical Assessments',
 };
 
 export function scopeLabel(scope: string): string {

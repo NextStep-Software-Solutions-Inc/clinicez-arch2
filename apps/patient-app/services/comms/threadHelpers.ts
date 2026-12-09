@@ -165,6 +165,19 @@ export function resolvePatientThreadSenderName(
   return trimmed;
 }
 
+const SENDER_HONORIFIC_RE = /^(dr\.?|mr\.?|mrs\.?|ms\.?|mx\.?|rn|md)\s+/i;
+
+export function getThreadSenderInitials(name?: string | null): string {
+  const cleaned = (name ?? '')
+    .trim()
+    .replace(SENDER_HONORIFIC_RE, '')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'CE';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
 export function sortThreadMessages(list: ThreadMessage[]): ThreadMessage[] {
   return [...list].sort((a, b) => {
     const timeA = Date.parse(a.clientSentAtUtc);

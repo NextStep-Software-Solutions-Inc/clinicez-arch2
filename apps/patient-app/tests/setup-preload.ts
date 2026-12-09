@@ -34,6 +34,18 @@ mock.module('react-native', () => ({
     currentState: 'active',
     addEventListener: () => ({ remove: () => {} }),
   },
+  AccessibilityInfo: {
+    isReduceMotionEnabled: async () => false,
+    addEventListener: () => ({ remove: () => {} }),
+  },
+  Easing: {
+    out: (fn: unknown) => fn,
+    in: (fn: unknown) => fn,
+    inOut: (fn: unknown) => fn,
+    cubic: (t: number) => t,
+    quad: (t: number) => t,
+    linear: (t: number) => t,
+  },
   DeviceEventEmitter: {
     emit: () => {},
     addListener: () => ({ remove: () => {} }),
@@ -58,7 +70,8 @@ mock.module('react-native', () => ({
     View: 'Animated.View',
     loop: () => ({ start: () => {}, stop: () => {} }),
     sequence: () => ({ start: () => {}, stop: () => {} }),
-    timing: () => ({ start: () => {}, stop: () => {} }),
+    timing: () => ({ start: (cb?: () => void) => cb?.(), stop: () => {} }),
+    parallel: () => ({ start: (cb?: () => void) => cb?.(), stop: () => {} }),
   },
   View: 'View',
   Text: 'Text',
@@ -80,6 +93,7 @@ mock.module('react-native', () => ({
     }
     removeAllListeners() {}
   },
+  processColor: (color: unknown) => color,
 }));
 
 await import('react-native');

@@ -15,7 +15,10 @@ import {
   NOTIFICATIONS_CHANGED_EVENT,
   syncNotificationsFromBackend,
 } from 'services/notifications/notificationService';
-import type { isNotificationEnabled as isNotificationEnabledType } from 'services/notifications/notificationPreferencesService';
+import {
+  syncPreferencesFromBackend,
+  type isNotificationEnabled as isNotificationEnabledType,
+} from 'services/notifications/notificationPreferencesService';
 import {
   IN_APP_BANNER_EVENT,
   navigateFromNotificationData,
@@ -154,7 +157,10 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
     }
     if (hasActiveClerkSession) {
       try {
-        await syncNotificationsFromBackend(getTokenRef.current, patientId);
+        await Promise.allSettled([
+          syncNotificationsFromBackend(getTokenRef.current, patientId),
+          syncPreferencesFromBackend(getTokenRef.current, patientId),
+        ]);
       } catch {
         // Offline/transient failures are non-fatal: fall back to the local count.
       }

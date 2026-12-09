@@ -30,14 +30,16 @@ export function useShareCode(patientId: string, scopes: readonly SharingScope[])
   const [error, setError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const stopWatchRef = useRef<(() => void) | null>(null);
-  const generationRef = useRef(0);
+  const clearEpochRef = useRef(0);
+  const requestSeqRef = useRef(0);
 
   const clear = useCallback(() => {
-    generationRef.current += 1;
+    clearEpochRef.current += 1;
     stopWatchRef.current?.();
     stopWatchRef.current = null;
     setCode(null);
     setSecondsLeft(0);
+    setError(null);
     setIsGenerating(false);
   }, []);
 
@@ -47,7 +49,7 @@ export function useShareCode(patientId: string, scopes: readonly SharingScope[])
 
   useEffect(
     () => () => {
-      generationRef.current += 1;
+      clearEpochRef.current += 1;
       stopWatchRef.current?.();
     },
     [],
@@ -55,18 +57,18 @@ export function useShareCode(patientId: string, scopes: readonly SharingScope[])
 
   const generate = useCallback(async () => {
     if (!patientId || scopes.length === 0) return;
-    stopWatchRef.current?.();
-    stopWatchRef.current = null;
-    generationRef.current += 1;
-    const generation = generationRef.current;
-    setCode(null);
-    setExpired(false);
+    const capturedEpoch = clearEpochRef.current;
+    requestSeqRef.current += 1;
+    const capturedSeq = requestSeqRef.current;
     setError(null);
     setIsGenerating(true);
     try {
       const response = await createShareCode(getToken, patientId, [...scopes]);
-      if (generation !== generationRef.current) return;
+      if (capturedEpoch !== clearEpochRef.current || capturedSeq !== requestSeqRef.current) return;
+      stopWatchRef.current?.();
+      stopWatchRef.current = null;
       setCode(response);
+      setExpired(false);
       setIsGenerating(false);
       stopWatchRef.current = watchCodeExpiry({
         expiresAtMs: Date.now() + response.ttlSeconds * 1000,
@@ -78,7 +80,7 @@ export function useShareCode(patientId: string, scopes: readonly SharingScope[])
         },
       });
     } catch (err) {
-      if (generation !== generationRef.current) return;
+      if (capturedEpoch !== clearEpochRef.current || capturedSeq !== requestSeqRef.current) return;
       setIsGenerating(false);
       setError(err instanceof ApiError ? shareCodeFailureMessage(err.status, err.firstMessage) : shareCodeFailureMessage(0, ''));
     }

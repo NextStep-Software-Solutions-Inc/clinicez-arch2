@@ -5,7 +5,12 @@ import { theme } from '@constants/theme';
 import { useBreakpoint } from '../../utils/useBreakpoint';
 import { formatBloodTypeLabel } from '../../constants/bloodTypes';
 import { formatLongAge } from '../../utils/age';
-import type { ClinicPatient, StaffMember, VisitType } from '../../services/clinicService';
+import {
+  isPatientCloudAccountLinked,
+  type ClinicPatient,
+  type StaffMember,
+  type VisitType,
+} from '../../services/clinicService';
 import { computePatientLocation } from './patientLocation';
 import { PatientAvatar } from './PatientAvatar';
 import { isMergedTombstone, parsePotentialDuplicateMatches } from './patientLinkReviewHelpers';
@@ -113,6 +118,7 @@ export interface PatientDirectoryCardProps {
   onArchivePatient?: (patient: ClinicPatient) => void;
   onUnarchivePatient?: (patient: ClinicPatient) => void;
   onMergePatient?: (patient: ClinicPatient) => void;
+  onUnlinkCloudAccount?: (patient: ClinicPatient) => void;
   onReviewPendingVerification?: (patient: ClinicPatient) => void;
   hasPhilHealthAccreditation?: boolean;
 }
@@ -208,6 +214,7 @@ export function buildPatientOverflowMenuItems(
     onArchivePatient?: (p: ClinicPatient) => void;
     onUnarchivePatient?: (p: ClinicPatient) => void;
     onMergePatient?: (p: ClinicPatient) => void;
+    onUnlinkCloudAccount?: (p: ClinicPatient) => void;
     onReviewPendingVerification?: (p: ClinicPatient) => void;
     hasPhilHealthAccreditation?: boolean;
     disableCheckIn?: boolean;
@@ -383,22 +390,37 @@ export function buildPatientOverflowMenuItems(
       });
     }
   }
+  let addedLifecycleDivider = false;
   if (handlers.onMergePatient) {
     items.push({
       id: 'merge-duplicate-charts',
       label: 'Merge duplicates into chart',
       icon: 'users',
-      dividerBefore: true,
+      dividerBefore: !addedLifecycleDivider,
       onPress: () => handlers.onMergePatient!(patient),
     });
+    addedLifecycleDivider = true;
+  }
+  if (handlers.onUnlinkCloudAccount && isPatientCloudAccountLinked(patient)) {
+    items.push({
+      id: 'unlink-cloud-account',
+      label: 'Unlink patient account',
+      icon: 'unlink',
+      destructive: true,
+      dividerBefore: !addedLifecycleDivider,
+      onPress: () => handlers.onUnlinkCloudAccount!(patient),
+    });
+    addedLifecycleDivider = true;
   }
   if (handlers.onArchivePatient) {
     items.push({
       id: 'archive-chart',
       label: 'Archive chart',
       icon: 'archive',
+      dividerBefore: !addedLifecycleDivider,
       onPress: () => handlers.onArchivePatient!(patient),
     });
+    addedLifecycleDivider = true;
   }
   return items;
 }
@@ -464,6 +486,7 @@ function PatientDirectoryCard({
   onArchivePatient,
   onUnarchivePatient,
   onMergePatient,
+  onUnlinkCloudAccount,
   onReviewPendingVerification,
   hasPhilHealthAccreditation,
 }: PatientDirectoryCardProps) {
@@ -519,6 +542,7 @@ function PatientDirectoryCard({
     onArchivePatient,
     onUnarchivePatient,
     onMergePatient,
+    onUnlinkCloudAccount,
     onReviewPendingVerification,
     disableCheckIn,
     onSelectService: onSelectService || (handleQueuePatient ? (p, s) => handleQueuePatient(p, s) : undefined),
@@ -551,7 +575,9 @@ function PatientDirectoryCard({
               <View style={styles.inlineBadgesWrap}>
                 <Badge label={patient.patientCode} variant="neutral" size="sm" />
                 {patient.clinicEzId ? (
-                  <Badge label={patient.clinicEzId} variant="primary" size="sm" />
+                  <Badge label={patient.clinicEzId} variant="primary" size="sm" icon="link" />
+                ) : isPatientCloudAccountLinked(patient) ? (
+                  <Badge label="Cloud Linked" variant="primary" size="sm" icon="link" />
                 ) : null}
                 {compactActions && isQueued ? (
                   <Badge
@@ -791,7 +817,9 @@ function PatientDirectoryCard({
               </Pressable>
               <Badge label={patient.patientCode} variant="neutral" />
               {patient.clinicEzId ? (
-                <Badge label={patient.clinicEzId} variant="primary" />
+                <Badge label={patient.clinicEzId} variant="primary" icon="link" />
+              ) : isPatientCloudAccountLinked(patient) ? (
+                <Badge label="Cloud Linked" variant="primary" icon="link" />
               ) : null}
               {isArchived ? (
                 <Badge

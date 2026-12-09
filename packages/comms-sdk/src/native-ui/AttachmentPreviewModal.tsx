@@ -22,6 +22,7 @@ import type {
   AttachmentPreviewKind,
   AttachmentPreviewModalProps,
 } from './types';
+import { OverlayTooltip } from './OverlayTooltip';
 
 type ResolvedCommsColors = Record<keyof typeof lightColors, string>;
 
@@ -120,6 +121,8 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
   onOpenInNewTab,
   renderNativePdf,
   renderNativeImage,
+  renderDownloadIcon,
+  renderOpenInNewTabIcon,
   renderContainer,
   presentation = 'auto',
   colors,
@@ -492,6 +495,78 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
     );
   };
 
+  const renderDownloadGlyph = () => {
+    if (renderDownloadIcon) {
+      return renderDownloadIcon();
+    }
+    if (isLiveWebDom) {
+      return React.createElement(
+        'svg',
+        {
+          width: 16,
+          height: 16,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: c.textSecondary,
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        [
+          React.createElement('path', {
+            key: 'tray',
+            d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4',
+          }),
+          React.createElement('polyline', { key: 'arrow', points: '7 10 12 15 17 10' }),
+          React.createElement('line', { key: 'stem', x1: 12, y1: 15, x2: 12, y2: 3 }),
+        ],
+      );
+    }
+    return (
+      <View style={styles.closeGlyphBox}>
+        <View style={styles.downloadStemBar} />
+        <View style={styles.downloadTrayBar} />
+      </View>
+    );
+  };
+
+  const renderOpenInNewTabGlyph = () => {
+    if (renderOpenInNewTabIcon) {
+      return renderOpenInNewTabIcon();
+    }
+    if (isLiveWebDom) {
+      return React.createElement(
+        'svg',
+        {
+          width: 16,
+          height: 16,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: c.textSecondary,
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        [
+          React.createElement('path', {
+            key: 'box',
+            d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+          }),
+          React.createElement('polyline', { key: 'corner', points: '15 3 21 3 21 9' }),
+          React.createElement('line', { key: 'diag', x1: 10, y1: 14, x2: 21, y2: 3 }),
+        ],
+      );
+    }
+    return (
+      <View style={styles.closeGlyphBox}>
+        <View style={[styles.closeGlyphBar, { transform: [{ rotate: '-45deg' }] }]} />
+        <View style={styles.externalCornerDot} />
+      </View>
+    );
+  };
+
   const bodyContent = (
     <View style={[styles.body, isCompactViewport && styles.bodyCompact]}>
       {isLoading ? (
@@ -793,30 +868,44 @@ export const AttachmentPreviewModal: React.FC<AttachmentPreviewModalProps> = ({
             <View style={styles.headerActions}>
               {!isCompactViewport && canShowActions ? (
                 <>
-                  <TouchableOpacity
-                    style={styles.actionButton}
-                    onPress={() => {
-                      void handleDownload();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Download ${displayFileName}`}
-                    testID={`${testID}-download-btn`}
+                  <OverlayTooltip
+                    label="Download"
+                    placement="bottom"
+                    colors={colors}
+                    shadows={shadowsProp}
                   >
-                    <Text style={styles.actionButtonText}>Download</Text>
-                  </TouchableOpacity>
-
-                  {showOpenInNewTab ? (
                     <TouchableOpacity
-                      style={styles.actionButton}
+                      style={styles.iconActionButton}
                       onPress={() => {
-                        void handleOpenInNewTab();
+                        void handleDownload();
                       }}
                       accessibilityRole="button"
-                      accessibilityLabel={`Open ${displayFileName} in new tab`}
-                      testID={`${testID}-open-tab-btn`}
+                      accessibilityLabel={`Download ${displayFileName}`}
+                      testID={`${testID}-download-btn`}
                     >
-                      <Text style={styles.actionButtonText}>Open in New Tab</Text>
+                      {renderDownloadGlyph()}
                     </TouchableOpacity>
+                  </OverlayTooltip>
+
+                  {showOpenInNewTab ? (
+                    <OverlayTooltip
+                      label="Open in New Tab"
+                      placement="bottom"
+                      colors={colors}
+                      shadows={shadowsProp}
+                    >
+                      <TouchableOpacity
+                        style={styles.iconActionButton}
+                        onPress={() => {
+                          void handleOpenInNewTab();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${displayFileName} in new tab`}
+                        testID={`${testID}-open-tab-btn`}
+                      >
+                        {renderOpenInNewTabGlyph()}
+                      </TouchableOpacity>
+                    </OverlayTooltip>
                   ) : null}
                 </>
               ) : null}
@@ -1050,6 +1139,18 @@ function createStyles(
       alignItems: 'center',
       justifyContent: 'center',
     },
+    iconActionButton: {
+      width: 38,
+      height: 38,
+      minWidth: 38,
+      minHeight: 38,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     closeGlyphBox: {
       width: 14,
       height: 14,
@@ -1062,6 +1163,29 @@ function createStyles(
       height: 2,
       backgroundColor: c.textSecondary,
       borderRadius: radiusScale.xs,
+    },
+    downloadStemBar: {
+      width: 2,
+      height: 9,
+      backgroundColor: c.textSecondary,
+      borderRadius: radiusScale.xs,
+    },
+    downloadTrayBar: {
+      width: 12,
+      height: 2,
+      backgroundColor: c.textSecondary,
+      borderRadius: radiusScale.xs,
+      marginTop: 2,
+    },
+    externalCornerDot: {
+      position: 'absolute',
+      top: 1,
+      right: 1,
+      width: 5,
+      height: 5,
+      borderTopWidth: 2,
+      borderRightWidth: 2,
+      borderColor: c.textSecondary,
     },
     body: {
       flex: 1,

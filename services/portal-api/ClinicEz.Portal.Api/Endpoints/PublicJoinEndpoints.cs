@@ -11,6 +11,7 @@ using ClinicEz.Portal.Domain.Entities;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Interop.Requests;
 using ClinicEz.Shared.Interoperability;
 using ClinicEz.Shared.Security.ClaimTokens;
 using Microsoft.AspNetCore.Builder;
@@ -32,10 +33,21 @@ public sealed record PublicFacilityJoinData(
     string? FacilityAddress,
     string? OperatingHours,
     DateTime? ExpiresAt,
-    bool RequiresJoinCode = true
+    bool RequiresJoinCode = true,
+    Guid? FacilityId = null
 );
 
 public sealed record VerifyFacilityJoinCodeRequest(string Code);
+
+public sealed record PublicJoinStatusResponse(
+    bool Success,
+    string Status,
+    Guid TrackingId,
+    string? PatientCode,
+    string? QueueNumber,
+    string? VerificationStatus = null,
+    DateTime? IngestedAtUtc = null
+);
 
 public sealed class PublicJoinEndpoints : IEndpoint
 {
@@ -60,6 +72,10 @@ public sealed class PublicJoinEndpoints : IEndpoint
         group.MapPost("/facility/{tenantSlug}/{facilitySlug}/verify-code", VerifyFacilityJoinCodeAsync)
             .WithName("VerifyFacilityJoinCode")
             .WithDescription("Verifies a clinic join passcode scoped to a specific tenant and facility.");
+
+        group.MapGet("/status/{tenantSlug}/{facilitySlug}/{trackingId:guid}", GetJoinStatusAsync)
+            .WithName("GetPublicJoinStatus")
+            .WithDescription("Polls clinic ingestion status over Interop Hub to retrieve assigned PatientCode and QueueNumber by trackingId without exposing PHI.");
 
         group.MapPost("", HandleAsync)
             .WithName("RelayPublicPatientJoin")
@@ -119,7 +135,8 @@ public sealed class PublicJoinEndpoints : IEndpoint
             FacilityAddress: facility.StreetAddress,
             OperatingHours: facility.OperatingHours,
             ExpiresAt: requiresJoinCode ? facility.JoinCodeExpiresAtUtc : null,
-            RequiresJoinCode: requiresJoinCode
+            RequiresJoinCode: requiresJoinCode,
+            FacilityId: facility.Id
         );
 
         return Results.Ok(ApiResponse<PublicFacilityJoinData>.Success(data, "Join code verified successfully."));
@@ -197,7 +214,8 @@ public sealed class PublicJoinEndpoints : IEndpoint
             FacilityAddress: facility.StreetAddress,
             OperatingHours: facility.OperatingHours,
             ExpiresAt: requiresJoinCode ? facility.JoinCodeExpiresAtUtc : null,
-            RequiresJoinCode: requiresJoinCode
+            RequiresJoinCode: requiresJoinCode,
+            FacilityId: facility.Id
         );
 
         return Results.Ok(ApiResponse<PublicFacilityJoinData>.Success(data));
@@ -252,10 +270,116 @@ public sealed class PublicJoinEndpoints : IEndpoint
             FacilityAddress: facility.StreetAddress,
             OperatingHours: facility.OperatingHours,
             ExpiresAt: requiresJoinCode ? facility.JoinCodeExpiresAtUtc : null,
-            RequiresJoinCode: requiresJoinCode
+            RequiresJoinCode: requiresJoinCode,
+            FacilityId: facility.Id
         );
 
         return Results.Ok(ApiResponse<PublicFacilityJoinData>.Success(data, "Join code verified successfully."));
+    }
+
+    public static async Task<IResult> GetJoinStatusAsync(
+        string tenantSlug,
+        string facilitySlug,
+        Guid trackingId,
+        IApplicationDbContext context,
+        ILogger<PublicJoinEndpoints> logger,
+        IInteropRequestClient? requestClient = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(tenantSlug) || string.IsNullOrWhiteSpace(facilitySlug) || trackingId == Guid.Empty)
+        {
+            return Results.BadRequest(new PublicJoinStatusResponse(
+                Success: false,
+                Status: "Invalid",
+                TrackingId: trackingId,
+                PatientCode: null,
+                QueueNumber: null));
+        }
+
+        var normalizedTenant = tenantSlug.Trim().ToLowerInvariant();
+        var tenant = await context.Tenants.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.TenantSlug.ToLower() == normalizedTenant && t.ArchivedAt == null, ct);
+
+        if (tenant == null)
+        {
+            return Results.NotFound(new PublicJoinStatusResponse(
+                Success: false,
+                Status: "NotFound",
+                TrackingId: trackingId,
+                PatientCode: null,
+                QueueNumber: null));
+        }
+
+        var normalizedFacility = facilitySlug.Trim().ToLowerInvariant();
+        var facility = await context.Facilities.AsNoTracking()
+            .FirstOrDefaultAsync(f =>
+                f.TenantId == tenant.Id &&
+                f.Slug.ToLower() == normalizedFacility &&
+                !f.IsDeleted &&
+                f.FacilityType == FacilityType.Clinic, ct);
+
+        if (facility == null)
+        {
+            return Results.NotFound(new PublicJoinStatusResponse(
+                Success: false,
+                Status: "NotFound",
+                TrackingId: trackingId,
+                PatientCode: null,
+                QueueNumber: null));
+        }
+
+        if (requestClient == null || facility.Status != FacilityStatus.Active || !FacilityCells.IsRoutable(facility))
+        {
+            return Results.Ok(new PublicJoinStatusResponse(
+                Success: true,
+                Status: "Pending",
+                TrackingId: trackingId,
+                PatientCode: null,
+                QueueNumber: null));
+        }
+
+        try
+        {
+            var reply = await requestClient.RequestAsync<PatientJoinStatusRequestedPayload, PatientJoinStatusRespondedPayload>(
+                InteropTypes.PatientJoinStatusRequested,
+                InteropTypes.PatientJoinStatusResponded,
+                Party.Portal,
+                Party.ForFacility(facility.TenantId.ToString(), facility.Id.ToString(), FacilityType.Clinic),
+                new PatientJoinStatusRequestedPayload { TrackingId = trackingId },
+                TimeSpan.FromSeconds(5),
+                ct);
+
+            if (reply.Found && !string.IsNullOrWhiteSpace(reply.PatientCode))
+            {
+                return Results.Ok(new PublicJoinStatusResponse(
+                    Success: true,
+                    Status: "Assigned",
+                    TrackingId: trackingId,
+                    PatientCode: reply.PatientCode,
+                    QueueNumber: reply.QueueNumber,
+                    VerificationStatus: reply.VerificationStatus,
+                    IngestedAtUtc: reply.IngestedAtUtc));
+            }
+        }
+        catch (InteropRequestTimeoutException)
+        {
+            logger.LogDebug("Join status poll timed out for trackingId {TrackingId} at clinic {FacilityId}; returning Pending.", trackingId, facility.Id);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Transient error polling join status for trackingId {TrackingId} at clinic {FacilityId}.", trackingId, facility.Id);
+        }
+
+        return Results.Ok(new PublicJoinStatusResponse(
+            Success: true,
+            Status: "Pending",
+            TrackingId: trackingId,
+            PatientCode: null,
+            QueueNumber: null));
     }
 
     public static async Task<IResult> HandleAsync(

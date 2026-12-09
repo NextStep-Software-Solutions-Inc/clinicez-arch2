@@ -161,22 +161,6 @@ function RecentVitalsGridComponent({
           <Text style={[typography.headlineSm, { color: colors.navyText }]}>Recent Vitals</Text>
 
           <View style={[styles.headerActionsRow, { gap: spacing.md }]}>
-            {vitals.hasAnyReadings ? (
-              <Pressable
-                onPress={onHistoryPress}
-                accessibilityRole="button"
-                accessibilityLabel="View Vitals History"
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.headerAction,
-                  { gap: spacing.xxs, opacity: pressed ? 0.72 : 1 },
-                ]}
-              >
-                <Text style={[typography.labelMd, { color: colors.primary }]}>History</Text>
-                <AppIcon name="forward" size={14} color={colors.primary} />
-              </Pressable>
-            ) : null}
-
             <Pressable
               onPress={onConnectOrLogPress}
               accessibilityRole="button"
@@ -197,6 +181,22 @@ function RecentVitalsGridComponent({
               <AppIcon name="plus" size={13} color={colors.primary} />
               <Text style={[typography.labelSm, { color: colors.primary }]}>Log</Text>
             </Pressable>
+
+            {vitals.hasAnyReadings ? (
+              <Pressable
+                onPress={onHistoryPress}
+                accessibilityRole="button"
+                accessibilityLabel="View Vitals History"
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.headerAction,
+                  { gap: spacing.xxs, opacity: pressed ? 0.72 : 1 },
+                ]}
+              >
+                <Text style={[typography.labelMd, { color: colors.primary }]}>History</Text>
+                <AppIcon name="forward" size={14} color={colors.primary} />
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
@@ -349,27 +349,9 @@ function RecentVitalsGridComponent({
             </View>
 
             <View style={styles.tileFooter}>
-              {hasBp ? (
-                <>
-                  <View style={[styles.deltaRow, { gap: spacing.xxs }]}>
-                    <AppIcon
-                      name={isBpElevated ? 'alert' : 'checkCircle'}
-                      size={13}
-                      color={bpPillText}
-                    />
-                    <Text style={[typography.labelSm, { color: bpPillText }]}>
-                      {isBpElevated ? 'Above normal' : 'Normal range'}
-                    </Text>
-                  </View>
-                  <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-                    Systolic / Diastolic
-                  </Text>
-                </>
-              ) : (
-                <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-                  Systolic / Diastolic
-                </Text>
-              )}
+              <Text style={[typography.bodySm, { color: colors.mutedText }]}>
+                Systolic / Diastolic
+              </Text>
             </View>
           </Pressable>
         </View>

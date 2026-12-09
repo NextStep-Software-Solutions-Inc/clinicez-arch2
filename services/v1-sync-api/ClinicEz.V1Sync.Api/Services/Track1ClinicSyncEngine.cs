@@ -4352,7 +4352,11 @@ public sealed class Track1ClinicSyncEngine
                             ORDER BY ar2.id DESC LIMIT 1),
                            (SELECT at2."healthcareProviderId" FROM public."AppointmentTag" at2
                             WHERE at2."appointmentId" = a.id AND at2."healthcareProviderId" IS NOT NULL
-                            ORDER BY at2.id DESC LIMIT 1)
+                            ORDER BY at2.id DESC LIMIT 1),
+                           (SELECT thp."hpId" FROM public."ConsultationTicket" ct_hp
+                            JOIN public."ConsultationTicketHP" thp ON thp."consultationTicketId" = ct_hp.id
+                            WHERE ct_hp."appointmentId" = a.id AND ct_hp."isActive" = true AND thp."hpId" IS NOT NULL
+                            ORDER BY ct_hp.id ASC, thp.id ASC LIMIT 1)
                        ) AS resolved_hp_id,
                        (SELECT string_agg(concat_ws(' / ', NULLIF(trim(ar3.amendment), ''), NULLIF(trim(ar3."returnReason"), '')), ' | ' ORDER BY ar3.id ASC)
                         FROM public."AppointmentRouting" ar3

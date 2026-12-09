@@ -32,8 +32,8 @@ export default function RotatingQr({
   onResetScopes,
 }: RotatingQrProps) {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { session, error, isOffline, isRefreshing, fraction, secondsLeft } = state;
-  const expired = session !== null && secondsLeft === 0;
+  const { session, error, isOffline, isRefreshing, isExpired, fraction, secondsLeft } = state;
+  const expired = session !== null && (isExpired ?? false);
   const effectiveScans = session?.token.maxRedemptions ?? maxRedemptions ?? 1;
 
   if (!hasScopes) {
@@ -157,7 +157,9 @@ export default function RotatingQr({
         <CountdownRing fraction={fraction} secondsLeft={secondsLeft} />
         <View style={styles.statusText}>
           <ThemedText variant="bodyMedium" style={editorialType.rowTitle}>
-            {expired || isRefreshing ? 'Refreshing pass code…' : 'Show this QR to share your records'}
+            {expired || isRefreshing || secondsLeft === 0
+              ? 'Refreshing pass code…'
+              : 'Show this QR to share your records'}
           </ThemedText>
           <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
             {effectiveScans === 1
@@ -219,7 +221,14 @@ function Notice({
         {message}
       </ThemedText>
       {actionLabel && onActionPress ? (
-        <Button label={actionLabel} variant="outline" size="sm" shape="pill" onPress={onActionPress} />
+        <Button
+          label={actionLabel}
+          variant="outline"
+          size="sm"
+          shape="pill"
+          style={styles.noticeAction}
+          onPress={onActionPress}
+        />
       ) : null}
     </View>
   );
@@ -234,4 +243,5 @@ const styles = StyleSheet.create({
   statusText: { flex: 1, minWidth: 0 },
   notice: { alignItems: 'center', width: '100%' },
   noticeText: { textAlign: 'center' },
+  noticeAction: { alignSelf: 'center' },
 });

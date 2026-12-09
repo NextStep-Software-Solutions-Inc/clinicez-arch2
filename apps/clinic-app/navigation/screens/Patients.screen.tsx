@@ -97,6 +97,7 @@ import PatientJoinRequestsModal from '../../components/patient/PatientJoinReques
 import {
   ArchivePatientModal,
   MergeDuplicatePatientsModal,
+  UnlinkCloudAccountModal,
   VerifyPendingPatientModal,
 } from '../../components/patient/PatientLifecycleModals';
 import ScheduleVisitModal from '../../components/patient/ScheduleVisitModal';
@@ -120,6 +121,7 @@ import { useEhrOptions } from '../../hooks/useEhrOptions';
 import {
   clinicService,
   getManilaTodayStr,
+  isPatientCloudAccountLinked,
   ClinicPatient,
   PatientQueueItem,
   PatientActiveQueueTicket,
@@ -294,6 +296,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const { width, isWorkstation, isDesktop, isCompact } = useBreakpoint();
   const compactTableActions = width < TABLE_INLINE_ACTIONS_MIN_WIDTH;
   const canImportPatient = usePermission(PERMISSIONS.patientsWrite);
+  const canUnlinkCloudAccount = usePermission(PERMISSIONS.patientsUnlinkCloudAccount);
   const routeParams = route?.params;
   const openRegister = parseBooleanRouteParam(routeParams?.openRegister);
   const openJoinRequests = parseBooleanRouteParam(routeParams?.openJoinRequests);
@@ -714,6 +717,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const [joinRequestsLoading, setJoinRequestsLoading] = useState(false);
   const [joinRequestsModalVisible, setJoinRequestsModalVisible] = useState(openJoinRequests);
   const [archiveModalPatient, setArchiveModalPatient] = useState<ClinicPatient | null>(null);
+  const [unlinkModalPatient, setUnlinkModalPatient] = useState<ClinicPatient | null>(null);
   const [mergeModalPatient, setMergeModalPatient] = useState<ClinicPatient | null>(null);
   const [verifyPendingModalPatient, setVerifyPendingModalPatient] = useState<ClinicPatient | null>(null);
 
@@ -2460,6 +2464,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   onArchivePatient={canImportPatient ? (p) => setArchiveModalPatient(p) : undefined}
                   onUnarchivePatient={canImportPatient ? handleUnarchivePatient : undefined}
                   onMergePatient={canImportPatient ? (p) => setMergeModalPatient(p) : undefined}
+                  onUnlinkCloudAccount={canUnlinkCloudAccount ? (p) => setUnlinkModalPatient(p) : undefined}
                   onReviewPendingVerification={canImportPatient ? (p) => setVerifyPendingModalPatient(p) : undefined}
                   hasPhilHealthAccreditation={hasPhilHealthAccreditation}
                 />
@@ -2513,6 +2518,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   onArchivePatient={canImportPatient ? (p) => setArchiveModalPatient(p) : undefined}
                   onUnarchivePatient={canImportPatient ? handleUnarchivePatient : undefined}
                   onMergePatient={canImportPatient ? (p) => setMergeModalPatient(p) : undefined}
+                  onUnlinkCloudAccount={canUnlinkCloudAccount ? (p) => setUnlinkModalPatient(p) : undefined}
                   onReviewPendingVerification={canImportPatient ? (p) => setVerifyPendingModalPatient(p) : undefined}
                   hasPhilHealthAccreditation={hasPhilHealthAccreditation}
                 />
@@ -3121,6 +3127,14 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           selectedPatient ? () => handleRecordVitalsAction(selectedPatient) : undefined
         }
         onClose={handleCloseChart}
+        onPressUnlinkCloudAccount={
+          canUnlinkCloudAccount &&
+          selectedPatient &&
+          !selectedPatient.isArchived &&
+          isPatientCloudAccountLinked(selectedPatient)
+            ? () => setUnlinkModalPatient(selectedPatient)
+            : undefined
+        }
         onRefreshChart={() =>
           selectedPatient
             ? handleOpenChart(selectedPatient, activeChartTab, undefined, chartQueueItemId, chartForceSeparateVisit)
@@ -3788,8 +3802,26 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         visible={!!archiveModalPatient}
         patient={archiveModalPatient}
         onClose={() => setArchiveModalPatient(null)}
+        onRequestUnlink={canUnlinkCloudAccount ? (p) => setUnlinkModalPatient(p) : undefined}
         onArchived={() => {
           setArchiveModalPatient(null);
+          void fetchPatients();
+        }}
+      />
+
+      {/* Unlink ClinicEZ Mobile Account Modal */}
+      <UnlinkCloudAccountModal
+        visible={!!unlinkModalPatient}
+        patient={unlinkModalPatient}
+        onClose={() => setUnlinkModalPatient(null)}
+        onUnlinked={(updated) => {
+          setUnlinkModalPatient(null);
+          setSelectedPatient((prev) => (prev && prev.id === updated.id ? updated : prev));
+          setPatientChart((prev) =>
+            prev && prev.patientId === updated.id
+              ? reconcileChartWithPatient(prev, updated)
+              : prev
+          );
           void fetchPatients();
         }}
       />

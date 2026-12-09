@@ -59,8 +59,8 @@ public sealed class PatientSharingFlowTests
     private static async Task<PatientShareSnapshotPayload> SingleSnapshotAsync(PatientInteropHarness h, InteropEnvelope request)
     {
         await h.Relay.RunOnceAsync(default);
-        var reply = h.Hub.Sent.Should().ContainSingle(e => e.Type == InteropTypes.PatientShareSnapshot).Subject;
-        reply.CorrelationId.Should().Be(request.CorrelationId);
+        var reply = h.Hub.Sent.Should().ContainSingle(e =>
+            e.Type == InteropTypes.PatientShareSnapshot && e.CorrelationId == request.CorrelationId).Subject;
         reply.To.Should().Be(request.From);
         return reply.GetPayload<PatientShareSnapshotPayload>();
     }
@@ -86,7 +86,9 @@ public sealed class PatientSharingFlowTests
         snapshot.Demographics.LastName.Should().Be("Dela Cruz");
         snapshot.Demographics.MiddleName.Should().BeNull();
         snapshot.Demographics.Suffix.Should().BeNull();
-        snapshot.Demographics.PhilHealthPin.Should().Be("123456789012");
+        snapshot.Demographics.PhilHealthPin.Should().BeNull("GovernmentIds scope was not granted");
+        snapshot.Demographics.Addresses.Should().BeNull("Addresses scope was not granted");
+        snapshot.Demographics.EmergencyContacts.Should().BeNull("EmergencyContacts scope was not granted");
         snapshot.Items.Should().ContainSingle().Which.Should().Match<ShareItemDto>(i => i.Kind == "allergy" && i.Name == "Penicillin");
 
         var grant = await h.WithDbAsync(db => db.PatientAccessGrants.AsNoTracking().SingleAsync());
@@ -669,10 +671,18 @@ public sealed class PatientSharingFlowTests
             await db.SaveChangesAsync();
         });
 
-        var request = Redeem(
+        var conditionsOnlyRequest = Redeem(
             PatientInteropHarness.Clinic(Guid.NewGuid()),
             patientId,
             IssueToken(h, patientId, SharingScopes.Demographics | SharingScopes.Conditions));
+        await h.DeliverAsync(conditionsOnlyRequest);
+        var conditionsOnlySnapshot = await SingleSnapshotAsync(h, conditionsOnlyRequest);
+        conditionsOnlySnapshot.Items.Should().NotContain(i => i.Kind == "obstetricProfile");
+
+        var request = Redeem(
+            PatientInteropHarness.Clinic(Guid.NewGuid()),
+            patientId,
+            IssueToken(h, patientId, SharingScopes.Demographics | SharingScopes.ReproductiveHealth));
 
         await h.DeliverAsync(request);
         var snapshot = await SingleSnapshotAsync(h, request);
@@ -685,5 +695,50 @@ public sealed class PatientSharingFlowTests
         obs.Attributes["periodDurationDays"].Should().Be("5");
         obs.Attributes["dysmenorrheaSeverity"].Should().Be("None");
         obs.Attributes["hasDysmenorrhea"].Should().Be("false");
+    }
+
+    [Fact]
+    public async Task All_24_granular_scopes_deliver_every_populated_clinical_and_profile_record()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = await SeedPatientAsync(h);
+        var clinicId = Guid.NewGuid();
+        var providerId = Guid.NewGuid();
+
+        await h.WithDbAsync(async db =>
+        {
+            db.PatientDisabilities.Add(new PatientDisability { ClientId = Guid.NewGuid(), PatientId = patientId, BodyPart = "Vision", Classification = "Low Vision", IsPwdCertified = true });
+            db.PatientTravelHistories.Add(new PatientTravelHistory { ClientId = Guid.NewGuid(), PatientId = patientId, Destination = "Japan", CityProvince = "Tokyo", DepartureDate = new DateOnly(2026, 9, 1), Purpose = TravelPurpose.Leisure });
+            db.PatientMentalHealthProfiles.Add(new PatientMentalHealthProfile { ClientId = Guid.NewGuid(), PatientId = patientId, HasDiagnosis = true, DiagnosisName = "Generalized Anxiety", TherapyType = "CBT" });
+            db.PatientDentalVisions.Add(new PatientDentalVision { ClientId = Guid.NewGuid(), PatientId = patientId, DentistName = "Dr. Reyes", CorrectiveLenses = CorrectiveLenses.Glasses });
+            db.PatientPregnancies.Add(new PatientPregnancy { ClientId = Guid.NewGuid(), PatientId = patientId, Year = 2024, Outcome = "Live birth", DeliveryType = "NSD" });
+            db.PatientContraceptiveHistories.Add(new PatientContraceptiveHistory { ClientId = Guid.NewGuid(), PatientId = patientId, Method = "OCP", IsCurrent = true });
+            db.PatientMaleReproductives.Add(new PatientMaleReproductive { ClientId = Guid.NewGuid(), PatientId = patientId, HasVasectomy = false, Conditions = "None" });
+            db.PatientNcdQuestionnaires.Add(new PatientNcdQuestionnaire { PatientId = patientId, Qid1Yn = "Yes", Qid19FbsMgdl = 104m });
+
+            var consultationId = Guid.NewGuid();
+            db.Consultations.Add(new Consultation { Id = consultationId, PatientId = patientId, ClinicId = clinicId, ProviderId = providerId, ConsultedAt = new DateTime(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc), ChiefComplaint = "Persistent cough", Diagnosis = "Acute Bronchitis", Assessment = "Mild viral bronchitis" });
+            db.ImagingResults.Add(new ImagingResult { PatientId = patientId, ClinicId = clinicId, ConsultationId = consultationId, Modality = ImagingModality.XRay, BodyPart = "Chest", Findings = "Clear lung fields", Impression = "Normal Chest X-Ray", PerformedAt = new DateTime(2026, 10, 2, 9, 0, 0, DateTimeKind.Utc) });
+            db.PatientPhysicalExamProfiles.Add(new PatientPhysicalExamProfile { PatientId = patientId, ClinicId = clinicId, ExamDate = new DateOnly(2026, 10, 1), GenSurveyRem = "Awake and alert", HeartRem = "Regular rate and rhythm" });
+            db.ClinicalAssessments.Add(new ClinicalAssessment { PatientId = patientId, ClinicId = clinicId, AssessmentType = ClinicalAssessmentType.Phq9, Date = new DateOnly(2026, 10, 1), AssessedBy = "Dr. Santos", ScoresJson = "{\"total\":3}" });
+            await db.SaveChangesAsync();
+        });
+
+        var request = Redeem(PatientInteropHarness.Clinic(clinicId), patientId, IssueToken(h, patientId, SharingScopes.All));
+        await h.DeliverAsync(request);
+        var snapshot = await SingleSnapshotAsync(h, request);
+
+        snapshot.Items.Should().Contain(i => i.Kind == "disability" && i.Name == "Low Vision");
+        snapshot.Items.Should().Contain(i => i.Kind == "travelHistory" && i.Name == "Tokyo");
+        snapshot.Items.Should().Contain(i => i.Kind == "mentalHealth" && i.Name == "Generalized Anxiety");
+        snapshot.Items.Should().Contain(i => i.Kind == "dentalVision" && i.Detail!.Contains("Dr. Reyes"));
+        snapshot.Items.Should().Contain(i => i.Kind == "pregnancy" && i.Name == "Pregnancy (2024)");
+        snapshot.Items.Should().Contain(i => i.Kind == "contraceptiveHistory" && i.Name == "OCP");
+        snapshot.Items.Should().Contain(i => i.Kind == "maleReproductive" && i.Name == "Male Reproductive Profile");
+        snapshot.Items.Should().Contain(i => i.Kind == "ncdQuestionnaire" && i.Attributes!["qid1Yn"] == "Yes");
+        snapshot.Items.Should().Contain(i => i.Kind == "consultation" && i.Name == "Acute Bronchitis");
+        snapshot.Items.Should().Contain(i => i.Kind == "imagingResult" && i.Detail!.Contains("Normal Chest X-Ray"));
+        snapshot.Items.Should().Contain(i => i.Kind == "physicalExam" && i.Detail!.Contains("Awake and alert"));
+        snapshot.Items.Should().Contain(i => i.Kind == "clinicalAssessment" && i.Name == "Phq9");
     }
 }

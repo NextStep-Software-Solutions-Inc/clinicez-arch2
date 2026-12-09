@@ -82,6 +82,27 @@ export function resolvePortalDocumentUrl(pathOrUrl: string): string {
   return portalOrigin ? resolveAgainstOrigin(trimmed, portalOrigin) : '';
 }
 
+export function resolvePublicMediaUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return null;
+  if (/^(https?:\/\/|data:|blob:|file:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/')) {
+    const apiBase = getApiBaseUrl();
+    if (apiBase) {
+      try {
+        const origin = new URL(apiBase).origin;
+        return resolveAgainstOrigin(trimmed, origin);
+      } catch {
+        // Fall back to relative path when URL parsing fails
+      }
+    }
+    return trimmed;
+  }
+  return trimmed;
+}
+
 export function getConfiguredAppSchemes(): string[] {
   const schemes: string[] = [];
   const rawExpoScheme = Constants.expoConfig?.scheme;

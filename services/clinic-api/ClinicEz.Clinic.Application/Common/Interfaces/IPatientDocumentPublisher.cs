@@ -22,7 +22,10 @@ public sealed record PatientDocumentDraft(
     string? VerificationToken = null,
     string? VerificationUrl = null,
     string? ClaimToken = null,
-    object? Body = null);
+    object? Body = null,
+    byte[]? OfficialPdfBytes = null,
+    string? OfficialPdfFileName = null,
+    string? OfficialPdfContentType = null);
 
 /// <summary>
 /// Queues <c>patient.document.issued</c> for the patient-app account behind a clinic patient (right of access: the

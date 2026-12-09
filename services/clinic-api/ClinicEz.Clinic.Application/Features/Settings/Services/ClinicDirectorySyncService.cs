@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Exceptions;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -34,6 +35,8 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
     private readonly IClinicContext? _clinicContext;
     private readonly ILogger<ClinicDirectorySyncService>? _logger;
     private readonly IFacilityLicenseValidator? _licenseValidator;
+    private readonly IClinicStorageService? _storageService;
+    private readonly IClinicEncryptionService? _encryptionService;
 
     public ClinicDirectorySyncService(
         IRepository<StaffMember> staffRepo,
@@ -45,7 +48,9 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
         IUnitOfWork? unitOfWork = null,
         IClinicContext? clinicContext = null,
         ILogger<ClinicDirectorySyncService>? logger = null,
-        IFacilityLicenseValidator? licenseValidator = null)
+        IFacilityLicenseValidator? licenseValidator = null,
+        IClinicStorageService? storageService = null,
+        IClinicEncryptionService? encryptionService = null)
     {
         _staffRepo = staffRepo;
         _servicesRepo = servicesRepo;
@@ -57,6 +62,8 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
         _clinicContext = clinicContext;
         _logger = logger;
         _licenseValidator = licenseValidator;
+        _storageService = storageService;
+        _encryptionService = encryptionService;
     }
 
     public async Task EnqueueVerificationRequestAsync(
@@ -119,19 +126,29 @@ public sealed class ClinicDirectorySyncService : IClinicDirectorySyncService
     {
         var staffMembers = await LoadCliniciansAsync(settings.ClinicId, ct);
         var activeServices = await LoadActiveServicesAsync(settings.ClinicId, ct);
-        var optedInIds = staffMembers
-            .Where(s => s.IsActive && !s.IsDeleted && s.IsDirectoryOptIn && (s.Role == StaffRole.Doctor || s.Role == StaffRole.Nurse))
-            .Select(s => s.Id)
-            .ToHashSet();
+        var eligibleClinicians = staffMembers
+            .Where(s => s.IsActive
+                        && !s.IsDeleted
+                        && s.IsDirectoryOptIn
+                        && (s.Role == StaffRole.Doctor || s.Role == StaffRole.Nurse)
+                        && !string.IsNullOrWhiteSpace(s.PrcLicenseNumber))
+            .ToList();
+        var optedInIds = eligibleClinicians.Select(s => s.Id).ToHashSet();
 
         var schedules = await LoadScheduleTemplatesAsync(settings.ClinicId, optedInIds, ct);
+        var avatarPayloads = await PublicDirectoryMediaEncoder.BuildAvatarPayloadsAsync(
+            eligibleClinicians,
+            _storageService,
+            _encryptionService,
+            ct);
 
         var directoryEvent = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(
             settings,
             staffMembers,
             activeServices,
             schedules,
-            _licenseValidator);
+            _licenseValidator,
+            avatarPayloads);
 
         var from = Party.ForFacility(settings.TenantId, settings.ClinicId.ToString(), FacilityType.Clinic);
         var to = new Party { Kind = PartyKind.ControlPlane, Service = InteropServices.Patient };

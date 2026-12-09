@@ -15,16 +15,32 @@ import {
 import { formatAccessActor } from '../services/sharing/presentation';
 
 describe('sharing scopes', () => {
-  test('exposes the eight PascalCase API scopes', () => {
+  test('exposes all 24 PascalCase API scopes', () => {
     expect([...SHARING_SCOPE_KEYS]).toEqual([
       'Demographics',
+      'GovernmentIds',
+      'Addresses',
+      'EmergencyContacts',
       'Allergies',
       'Medications',
       'Conditions',
+      'SurgicalHistory',
+      'FamilyHistory',
+      'SocialHistory',
+      'Disabilities',
+      'TravelHistory',
+      'ReproductiveHealth',
+      'MentalHealth',
+      'DentalVision',
       'Immunizations',
       'LabResults',
+      'ImagingResults',
       'Prescriptions',
       'Vitals',
+      'Consultations',
+      'PhysicalExams',
+      'NcdQuestionnaire',
+      'ClinicalAssessments',
     ]);
     expect(SHARING_SCOPES.map((scope) => scope.key)).toEqual([...SHARING_SCOPE_KEYS]);
   });
@@ -36,12 +52,16 @@ describe('sharing scopes', () => {
     }
   });
 
-  test('defaults enable the core safety scopes only', () => {
+  test('defaults enable the core identity and safety scopes only', () => {
     expect(toApiScopes(defaultScopeSelection())).toEqual([
       'Demographics',
+      'GovernmentIds',
+      'Addresses',
+      'EmergencyContacts',
       'Allergies',
       'Medications',
       'Conditions',
+      'SurgicalHistory',
     ]);
   });
 
@@ -76,20 +96,25 @@ describe('sharing scopes', () => {
     expect(formatAccessActor('Dr. Santos')).toBe('Dr. Santos');
   });
 
-  test('resolveScopeSelection falls back to default 4 scopes only when route scopes are omitted', () => {
+  test('resolveScopeSelection falls back to default core scopes only when route scopes are omitted', () => {
     expect(toApiScopes(resolveScopeSelection(undefined))).toEqual([
       'Demographics',
+      'GovernmentIds',
+      'Addresses',
+      'EmergencyContacts',
       'Allergies',
       'Medications',
       'Conditions',
+      'SurgicalHistory',
     ]);
   });
 
-  test('resolveScopeSelection preserves all 8 scopes (including Immunizations) and explicit empty selection', () => {
-    const allEight = resolveScopeSelection([...SHARING_SCOPE_KEYS]);
-    expect(countSelectedScopes(allEight)).toBe(8);
-    expect(allEight.Immunizations).toBe(true);
-    expect(toApiScopes(allEight)).toEqual([...SHARING_SCOPE_KEYS]);
+  test('resolveScopeSelection preserves all 24 scopes and explicit empty selection', () => {
+    const allScopes = resolveScopeSelection([...SHARING_SCOPE_KEYS]);
+    expect(countSelectedScopes(allScopes)).toBe(24);
+    expect(allScopes.Immunizations).toBe(true);
+    expect(allScopes.Consultations).toBe(true);
+    expect(toApiScopes(allScopes)).toEqual([...SHARING_SCOPE_KEYS]);
 
     const emptyExplicit = resolveScopeSelection([]);
     expect(countSelectedScopes(emptyExplicit)).toBe(0);

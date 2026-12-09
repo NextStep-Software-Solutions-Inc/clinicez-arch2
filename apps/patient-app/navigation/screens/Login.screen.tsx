@@ -25,6 +25,7 @@ import {
   resolveDefaultSecondFactorStrategy,
   prepareSecondFactorIfNeeded,
 } from '../../utils/mfaHelpers';
+import { prepareSignUpEmailVerificationIfNeeded } from '../../utils/signUpVerifyHelpers';
 
 // Warm up browser on Android if available
 WebBrowser.maybeCompleteAuthSession();
@@ -102,6 +103,11 @@ export default function LoginScreen() {
         await prepareSecondFactorIfNeeded(signIn?.mfa ? signIn : mfaSource, strategy);
         navigation.navigate('Auth', { screen: 'Verify' });
       } else if (ssoSignUp?.status === 'missing_requirements') {
+        const { error: prepError } = await prepareSignUpEmailVerificationIfNeeded(ssoSignUp);
+        if (prepError) {
+          setErrorMessage(prepError.message || 'Failed to send email verification code.');
+          return;
+        }
         navigation.navigate('Auth', { screen: 'Verify' });
       }
     } catch (err: any) {

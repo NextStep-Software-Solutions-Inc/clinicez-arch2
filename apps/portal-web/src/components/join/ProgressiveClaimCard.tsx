@@ -160,6 +160,74 @@ export function buildClaimIntakeRequestBody(
   };
 }
 
+export type ClaimIdentityCollisionResult =
+  | "ok"
+  | "dependent"
+  | "alternate_email"
+  | "privacy_block";
+
+function isDobUnder18(dateOfBirth?: string, referenceDate: Date = new Date()): boolean {
+  if (!dateOfBirth) return false;
+  const parts = dateOfBirth.split("T")[0].split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return false;
+  const [year, month, day] = parts;
+  const dobUtc = Date.UTC(year, month - 1, day);
+  const cutoffUtc = Date.UTC(
+    referenceDate.getUTCFullYear() - 18,
+    referenceDate.getUTCMonth(),
+    referenceDate.getUTCDate()
+  );
+  return dobUtc > cutoffUtc;
+}
+
+export function resolveClaimIdentityCollision(
+  clerkUser: {
+    firstName?: string | null;
+    lastName?: string | null;
+    primaryEmailAddress?: { emailAddress?: string | null } | null;
+  } | null | undefined,
+  isSignedIn: boolean,
+  pass?: Pick<
+    ExtendedRegistrationPass,
+    "memberType" | "firstName" | "lastName" | "dateOfBirth" | "email"
+  >,
+  referenceDate: Date = new Date()
+): ClaimIdentityCollisionResult {
+  if (!isSignedIn || !clerkUser) return "ok";
+
+  const clerkFirst = (clerkUser.firstName || "").toLowerCase().trim();
+  const clerkLast = (clerkUser.lastName || "").toLowerCase().trim();
+  const passFirst = (pass?.firstName || "").toLowerCase().trim();
+  const passLast = (pass?.lastName || "").toLowerCase().trim();
+
+  const hasBothNames = Boolean(passFirst && passLast && clerkFirst && clerkLast);
+  const isNameMatch = hasBothNames
+    ? clerkFirst === passFirst && clerkLast === passLast
+    : false;
+
+  // 1. If names do NOT match, evaluate dependent proxy vs RA 10173 privacy block
+  if (hasBothNames && !isNameMatch) {
+    if (pass?.memberType === "DD" || isDobUnder18(pass?.dateOfBirth, referenceDate)) {
+      return "dependent";
+    }
+    return "privacy_block";
+  }
+
+  // 2. If names aren't both available and pass is statutory DD, treat as dependent
+  if (!hasBothNames && pass?.memberType === "DD") {
+    return "dependent";
+  }
+
+  // 3. Alternate email check (when name matches or names unavailable)
+  const clerkEmail = clerkUser.primaryEmailAddress?.emailAddress?.toLowerCase().trim();
+  const passEmail = (pass?.email || "").toLowerCase().trim();
+  if (clerkEmail && passEmail && clerkEmail !== passEmail) {
+    return "alternate_email";
+  }
+
+  return "ok";
+}
+
 export interface ProgressiveClaimCardProps {
   pass?: ExtendedRegistrationPass;
   claimToken?: string;
@@ -248,37 +316,8 @@ export function ProgressiveClaimCard({
       ));
 
   // Multi-Identity Safety Check
-  const checkIdentityCollision = (): "ok" | "dependent" | "alternate_email" | "privacy_block" => {
-    if (!isSignedIn || !clerkUser) return "ok";
-
-    // 1. Dependent / Minor check
-    if (pass?.memberType === "DD") {
-      return "dependent";
-    }
-
-    // 2. Adult privacy guardrail (Philippine Data Privacy Act RA 10173)
-    // If user's Clerk name does not match pass patient name
-    const clerkFirst = (clerkUser.firstName || "").toLowerCase().trim();
-    const clerkLast = (clerkUser.lastName || "").toLowerCase().trim();
-    const passFirst = (pass?.firstName || "").toLowerCase().trim();
-    const passLast = (pass?.lastName || "").toLowerCase().trim();
-
-    if (passFirst && passLast && clerkFirst && clerkLast) {
-      const isNameMatch = clerkFirst === passFirst && clerkLast === passLast;
-      if (!isNameMatch) {
-        return "privacy_block";
-      }
-    }
-
-    // 3. Alternate email check
-    const clerkEmail = clerkUser.primaryEmailAddress?.emailAddress?.toLowerCase().trim();
-    const passEmail = (pass?.email || "").toLowerCase().trim();
-    if (clerkEmail && passEmail && clerkEmail !== passEmail) {
-      return "alternate_email";
-    }
-
-    return "ok";
-  };
+  const checkIdentityCollision = (): ClaimIdentityCollisionResult =>
+    resolveClaimIdentityCollision(clerkUser, isSignedIn, pass);
 
   const handleClaim = async () => {
     if (onClaim) {
@@ -336,7 +375,7 @@ export function ProgressiveClaimCard({
       }
 
       const resData = await res.json().catch(() => ({}));
-      const assignedId = resData.data?.clinicEzId || pass?.patientCode || "CLINICEZ-PHR-ACTIVE";
+      const assignedId = resData.data?.clinicEzId || pass?.clinicEzId || "CLINICEZ-PHR-ACTIVE";
       setLinkedClinicEzId(assignedId);
       setInternalState("success");
       onClaimSuccess?.({ clinicEzId: assignedId });

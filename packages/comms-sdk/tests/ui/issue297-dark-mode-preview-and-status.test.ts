@@ -348,6 +348,10 @@ describe('Issue #297 — Dark Mode MessageThread, Shared AttachmentPreviewModal 
       );
       expect(downloadBtn).not.toBeNull();
       expect(openTabBtn).not.toBeNull();
+      expect(flattenStyle(downloadBtn.props.style).borderRadius).toBe(9999);
+      expect(flattenStyle(openTabBtn.props.style).borderRadius).toBe(9999);
+      expect(findElement(downloadBtn, (el) => el.props?.children === 'Download')).toBeNull();
+      expect(findElement(openTabBtn, (el) => el.props?.children === 'Open in New Tab')).toBeNull();
 
       downloadBtn.props.onPress();
       openTabBtn.props.onPress();

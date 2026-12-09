@@ -21,6 +21,7 @@ import { selectLatestMeasuredVitals } from '../vitalsSelector';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { CHART_TABS, type ChartLayoutProps } from '../types';
+import { isPatientCloudAccountLinked } from '../../../services/clinicService';
 
 export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
   const {
@@ -32,11 +33,18 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
     onClose,
     onRefreshChart,
     onEditDemographics,
+    onUnlinkCloudAccount,
     currentLayout,
     onSwitchLayout,
   } = props;
 
   const { isCompact } = useBreakpoint();
+  const resolvedClinicEzId =
+    patient?.clinicEzId?.trim() || patientChart?.demographics?.clinicEzId?.trim() || null;
+  const isCloudLinked = isPatientCloudAccountLinked({
+    clinicEzId: resolvedClinicEzId,
+    syncPatientId: patient?.syncPatientId ?? patientChart?.demographics?.syncPatientId,
+  });
 
   useEffect(() => {
     ensureChartMotionStyles();
@@ -136,6 +144,16 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
                   {formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType) ? (
                     <Badge label={formatBloodTypeLabel(patient.bloodType || patientChart?.demographics?.bloodType)!} variant="neutral" size="sm" icon="droplet" />
                   ) : null}
+                  {resolvedClinicEzId ? (
+                    <Badge
+                      label={`ClinicEZ ID: ${resolvedClinicEzId}`}
+                      variant="primary"
+                      size="sm"
+                      icon="link"
+                    />
+                  ) : isCloudLinked ? (
+                    <Badge label="Cloud Linked" variant="primary" size="sm" icon="link" />
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -147,6 +165,32 @@ export default function SlideOverDrawerChartLayout(props: ChartLayoutProps) {
               <ChartLayoutSwitcher
                 currentLayout={currentLayout}
                 onSwitchLayout={onSwitchLayout}
+              />
+            ) : null}
+
+            {onUnlinkCloudAccount ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="unlink"
+                iconOnly
+                tooltip="Unlink ClinicEZ patient account"
+                accessibilityLabel="Unlink ClinicEZ Patient Account"
+                onPress={onUnlinkCloudAccount}
+              />
+            ) : isCloudLinked ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="link"
+                iconOnly
+                disabled
+                tooltip={
+                  resolvedClinicEzId
+                    ? `Linked to ClinicEZ patient account (${resolvedClinicEzId})`
+                    : 'Linked to ClinicEZ patient account'
+                }
+                accessibilityLabel="Linked to ClinicEZ Patient Account"
               />
             ) : null}
 

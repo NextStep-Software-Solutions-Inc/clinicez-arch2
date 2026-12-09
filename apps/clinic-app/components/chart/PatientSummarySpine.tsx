@@ -20,6 +20,7 @@ import type { BadgeVariant } from '../ui/Badge';
 import { formatLongAge } from '../../utils/age';
 import {
   formatVitalsRecordedTimestamp,
+  isPatientCloudAccountLinked,
   type ClinicPatient,
   type PatientChart,
   type PatientDemographics,
@@ -192,11 +193,13 @@ export function reconcileChartWithPatient(
     patientName: patient.fullName || chart.patientName,
     ...(hasAuthoritativeAllergies ? { allergies: patient.structuredAllergies } : {}),
     ...(syncedMembership !== undefined ? { philHealthMembership: syncedMembership } : {}),
-    demographics: {
-      ...chart.demographics,
-      patientName: patient.fullName || chart.demographics?.patientName,
-      patientCode: patient.patientCode || chart.demographics?.patientCode,
-      age: patient.age ?? chart.demographics?.age ?? 0,
+      demographics: {
+        ...chart.demographics,
+        patientName: patient.fullName || chart.demographics?.patientName,
+        patientCode: patient.patientCode || chart.demographics?.patientCode,
+        clinicEzId: patient.clinicEzId !== undefined ? patient.clinicEzId : chart.demographics?.clinicEzId,
+        syncPatientId: patient.syncPatientId !== undefined ? patient.syncPatientId : chart.demographics?.syncPatientId,
+        age: patient.age ?? chart.demographics?.age ?? 0,
       dob: patient.dateOfBirth || chart.demographics?.dob || '',
       dateOfBirth: patient.dateOfBirth || chart.demographics?.dateOfBirth,
       sex: patient.sex || chart.demographics?.sex || '',
@@ -435,6 +438,15 @@ export default function PatientSummarySpine({
     chart?.patientName ||
     'Patient';
   const patientCode = demoProp?.patientCode || patient?.patientCode || chartDemo?.patientCode || '—';
+  const resolvedClinicEzId =
+    demoProp?.clinicEzId?.trim() ||
+    patient?.clinicEzId?.trim() ||
+    chartDemo?.clinicEzId?.trim() ||
+    null;
+  const isCloudLinked = isPatientCloudAccountLinked({
+    clinicEzId: resolvedClinicEzId,
+    syncPatientId: patient?.syncPatientId ?? demoProp?.syncPatientId ?? chartDemo?.syncPatientId,
+  });
   const dob =
     demoProp?.dob ||
     demoProp?.dateOfBirth ||
@@ -860,6 +872,11 @@ export default function PatientSummarySpine({
                 )}
                 {bloodType ? (
                   <Badge label={bloodType} variant="neutral" size="sm" icon="droplet" />
+                ) : null}
+                {resolvedClinicEzId ? (
+                  <Badge label={`ClinicEZ ID: ${resolvedClinicEzId}`} variant="primary" size="sm" icon="link" />
+                ) : isCloudLinked ? (
+                  <Badge label="Cloud Linked" variant="primary" size="sm" icon="link" />
                 ) : null}
                 {effectiveTicket ? (
                   effectiveTicket === 'DIRECT' || effectiveTicket.startsWith('DV-') ? (

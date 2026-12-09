@@ -30,9 +30,9 @@ export interface DetailScreenScaffoldProps {
   alwaysShowHeaderTitle?: boolean;
   headerRight?: React.ReactNode;
   showAmbientBackdrop?: boolean;
-  maxWidth?: number;
+  maxWidth?: number | null;
   footer?: React.ReactNode;
-  footerMaxWidth?: number;
+  footerMaxWidth?: number | null;
   refreshing?: boolean;
   onRefresh?: () => void;
   onBackPress?: () => void;
@@ -154,9 +154,19 @@ export default function DetailScreenScaffold({
       ]}
     >
       {ambientBackdropNode}
-      <View style={[styles.maxContainer, { maxWidth, gap: spacing['2xl'] }]}>{children}</View>
+      <View
+        style={[
+          styles.maxContainer,
+          maxWidth != null ? { maxWidth } : null,
+          { gap: spacing['2xl'] },
+        ]}
+      >
+        {children}
+      </View>
     </ScrollContainer>
   );
+
+  const resolvedFooterMaxWidth = footerMaxWidth !== undefined ? footerMaxWidth : maxWidth;
 
   const footerNode = footer ? (
     <View
@@ -170,7 +180,14 @@ export default function DetailScreenScaffold({
         },
       ]}
     >
-      <View style={[styles.footerInner, { maxWidth: footerMaxWidth ?? maxWidth }]}>{footer}</View>
+      <View
+        style={[
+          styles.footerInner,
+          resolvedFooterMaxWidth != null ? { maxWidth: resolvedFooterMaxWidth } : null,
+        ]}
+      >
+        {footer}
+      </View>
     </View>
   ) : null;
 

@@ -22,6 +22,7 @@ import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useScreenLayout } from '../../hooks/useScreenLayout';
+import { resolvePublicMediaUrl } from '../../services/config/appConfig';
 import type { ColorToken } from '../../constants/theme';
 
 export function formatPrcCredential(value: string | null | undefined): string {
@@ -198,24 +199,31 @@ export function DetailHeroTitle({
   style?: StyleProp<TextStyle>;
 }) {
   const { width } = useBreakpoint();
+  const { textScaleMultiplier = 1 } = useAppTheme();
 
   const fluidStyle: StyleProp<TextStyle> =
     Platform.OS === 'web'
       ? ({
-          fontSize: 'clamp(22px, 1.1rem + 1.5vw, 28px)',
-          lineHeight: 'clamp(28px, 1.45rem + 1.8vw, 36px)',
+          fontSize:
+            textScaleMultiplier === 1
+              ? 'clamp(22px, 1.1rem + 1.5vw, 28px)'
+              : `calc(clamp(22px, 1.1rem + 1.5vw, 28px) * ${textScaleMultiplier})`,
+          lineHeight:
+            textScaleMultiplier === 1
+              ? 'clamp(28px, 1.45rem + 1.8vw, 36px)'
+              : `calc(clamp(28px, 1.45rem + 1.8vw, 36px) * ${textScaleMultiplier})`,
         } as unknown as TextStyle)
       : (() => {
           const progress = Math.min(1, Math.max(0, (width - 320) / (768 - 320)));
+          const baseSize =
+            typography.h2.fontSize +
+            (typography.h1.fontSize - typography.h2.fontSize) * progress;
+          const baseLine =
+            typography.h2.lineHeight +
+            (typography.h1.lineHeight - typography.h2.lineHeight) * progress;
           return {
-            fontSize: Math.round(
-              typography.h2.fontSize +
-                (typography.h1.fontSize - typography.h2.fontSize) * progress,
-            ),
-            lineHeight: Math.round(
-              typography.h2.lineHeight +
-                (typography.h1.lineHeight - typography.h2.lineHeight) * progress,
-            ),
+            fontSize: Math.round(baseSize * textScaleMultiplier * 10) / 10,
+            lineHeight: Math.round(baseLine * textScaleMultiplier * 10) / 10,
           };
         })();
 
@@ -368,7 +376,7 @@ export interface ClinicSquircleThumbProps {
   size?: number;
   fallbackIcon?: IconName;
   iconStrokeWidth?: number;
-  tone?: 'subtle' | 'solid';
+  tone?: 'subtle' | 'solid' | 'secondary';
   textVariant?: 'bodyBold' | 'smallBold' | 'bodyMedium' | 'smallMedium';
 }
 
@@ -386,14 +394,31 @@ export function ClinicSquircleThumb({
 }: ClinicSquircleThumbProps) {
   const { colors, radii, sizes } = useAppTheme();
   const [imageError, setImageError] = useState(false);
+  const resolvedLogoUrl = resolvePublicMediaUrl(logoUrl);
 
   useEffect(() => {
     setImageError(false);
-  }, [logoUrl]);
+  }, [resolvedLogoUrl]);
 
   const initials = extractNameInitials(name);
-  const showImage = Boolean(logoUrl && !imageError);
+  const showImage = Boolean(resolvedLogoUrl && !imageError);
   const isSolid = tone === 'solid';
+  const isSecondary = tone === 'secondary';
+  const squircleFill = isSolid
+    ? colors.primary
+    : isSecondary
+      ? colors.surfaceSubtle
+      : colors.primaryLight;
+  const squircleStroke = isSolid
+    ? undefined
+    : isSecondary
+      ? colors.border
+      : colors.primaryBorder;
+  const squircleFg = isSolid
+    ? 'onPrimary'
+    : isSecondary
+      ? 'textSecondary'
+      : 'primaryText';
   const resolvedVariant = textVariant ?? (size >= 48 ? 'bodyMedium' : 'smallMedium');
   const resolvedIconSize =
     size >= 48 ? sizes.iconLg - 2 : size >= 40 ? sizes.iconMd - 1 : sizes.iconSm + 2;
@@ -429,7 +454,7 @@ export function ClinicSquircleThumb({
               ]}
             >
               <Image
-                source={{ uri: logoUrl! }}
+                source={{ uri: resolvedLogoUrl! }}
                 style={[styles.heroAvatarImg, { backgroundColor: colors.surfaceSubtle }]}
                 resizeMode="cover"
                 onError={() => setImageError(true)}
@@ -452,7 +477,7 @@ export function ClinicSquircleThumb({
           </>
         ) : (
           <Image
-            source={{ uri: logoUrl! }}
+            source={{ uri: resolvedLogoUrl! }}
             style={[
               styles.heroAvatarImg,
               { borderRadius: radii.md, backgroundColor: colors.surfaceSubtle },
@@ -473,8 +498,8 @@ export function ClinicSquircleThumb({
           >
             <Path
               d={isSolid ? paths.outer : paths.inner}
-              fill={isSolid ? colors.primary : colors.primaryLight}
-              stroke={isSolid ? undefined : colors.primaryBorder}
+              fill={squircleFill}
+              stroke={squircleStroke}
               strokeWidth={isSolid ? 0 : sizes.borderWidth}
             />
           </Svg>
@@ -484,12 +509,12 @@ export function ClinicSquircleThumb({
                 name={fallbackIcon}
                 size={resolvedIconSize}
                 strokeWidth={iconStrokeWidth}
-                color={isSolid ? 'onPrimary' : 'primaryText'}
+                color={squircleFg}
               />
             ) : (
               <ThemedText
                 variant={resolvedVariant}
-                color={isSolid ? 'onPrimary' : 'primaryText'}
+                color={squircleFg}
               >
                 {initials}
               </ThemedText>
@@ -514,13 +539,14 @@ export function DetailHeroAvatar({
 }: DetailHeroAvatarProps) {
   const { colors, radii, shadows, sizes, spacing } = useAppTheme();
   const [imageError, setImageError] = useState(false);
+  const resolvedAvatarUrl = resolvePublicMediaUrl(avatarUrl);
 
   useEffect(() => {
     setImageError(false);
-  }, [avatarUrl]);
+  }, [resolvedAvatarUrl]);
 
   const initials = extractNameInitials(name);
-  const showImage = Boolean(avatarUrl && !imageError);
+  const showImage = Boolean(resolvedAvatarUrl && !imageError);
   const frameInset = spacing.xs;
   const clinicSquircle = useMemo(
     () => buildConcentricSquirclePaths(size, frameInset),
@@ -572,7 +598,7 @@ export function DetailHeroAvatar({
                 ]}
               >
                 <Image
-                  source={{ uri: avatarUrl! }}
+                  source={{ uri: resolvedAvatarUrl! }}
                   style={[styles.heroAvatarImg, { backgroundColor: colors.surfaceSubtle }]}
                   resizeMode="cover"
                   accessibilityRole="image"
@@ -604,7 +630,7 @@ export function DetailHeroAvatar({
               }}
             >
               <Image
-                source={{ uri: avatarUrl! }}
+                source={{ uri: resolvedAvatarUrl! }}
                 style={[
                   styles.heroAvatarImg,
                   {
@@ -649,7 +675,7 @@ export function DetailHeroAvatar({
     >
       {showImage ? (
         <Image
-          source={{ uri: avatarUrl! }}
+          source={{ uri: resolvedAvatarUrl! }}
           style={[
             styles.heroAvatarImg,
             {
@@ -793,26 +819,15 @@ const METRIC_VALUE_COLORS: Record<NonNullable<DetailMetricItem['tone']>, ColorTo
 };
 
 /**
- * Single-level open-canvas summary strip (never nested inside another bordered Card).
+ * Borderless summary metric strip with hairline vertical separators.
  */
 export function DetailMetricStrip({ items }: { items: DetailMetricItem[] }) {
-  const { colors, radii, shadows, sizes, spacing } = useAppTheme();
+  const { colors, spacing } = useAppTheme();
 
   if (items.length === 0) return null;
 
   return (
-    <View
-      style={[
-        styles.metricStrip,
-        {
-          backgroundColor: colors.card,
-          borderColor: colors.border,
-          borderWidth: sizes.borderWidth,
-          borderRadius: radii.xl,
-        },
-        shadows.sm as unknown as ViewStyle,
-      ]}
-    >
+    <View style={styles.metricStrip}>
       {items.map((item, idx) => {
         const valueColor = METRIC_VALUE_COLORS[item.tone ?? 'default'];
         return (
@@ -827,8 +842,9 @@ export function DetailMetricStrip({ items }: { items: DetailMetricItem[] }) {
               style={[
                 styles.metricCell,
                 {
-                  paddingVertical: spacing.md,
-                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.xs,
+                  paddingLeft: idx === 0 ? 0 : spacing.md,
+                  paddingRight: idx === items.length - 1 ? 0 : spacing.md,
                   gap: spacing.xxs,
                 },
               ]}

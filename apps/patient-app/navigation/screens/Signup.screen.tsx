@@ -25,6 +25,10 @@ import {
   resolveDefaultSecondFactorStrategy,
   prepareSecondFactorIfNeeded,
 } from '../../utils/mfaHelpers';
+import {
+  isEmailVerificationPending,
+  prepareSignUpEmailVerificationIfNeeded,
+} from '../../utils/signUpVerifyHelpers';
 
 // Warm up browser on Android if available
 WebBrowser.maybeCompleteAuthSession();
@@ -73,10 +77,25 @@ export default function SignupScreen() {
       return;
     }
 
-    const { error: sendError } = await signUp.verifications.sendEmailCode();
-    if (sendError) {
-      setErrorMessage(sendError.message || 'Failed to send verification code.');
+    if (signUp.status === 'complete') {
+      const { error: finalizeError } = await signUp.finalize({
+        navigate: async ({ session }) => {
+          if (session?.currentTask) return;
+          unlock();
+        },
+      });
+      if (finalizeError) {
+        setErrorMessage(finalizeError.message || 'Failed to finalize registration.');
+      }
       return;
+    }
+
+    if (isEmailVerificationPending(signUp) || signUp.unverifiedFields == null) {
+      const { error: sendError } = await signUp.verifications.sendEmailCode();
+      if (sendError) {
+        setErrorMessage(sendError.message || 'Failed to send verification code.');
+        return;
+      }
     }
 
     navigation.navigate('Auth', { screen: 'Verify' });
@@ -105,6 +124,11 @@ export default function SignupScreen() {
         await prepareSecondFactorIfNeeded(signIn?.mfa ? signIn : mfaSource, strategy);
         navigation.navigate('Auth', { screen: 'Verify' });
       } else if (ssoSignUp?.status === 'missing_requirements') {
+        const { error: prepError } = await prepareSignUpEmailVerificationIfNeeded(ssoSignUp);
+        if (prepError) {
+          setErrorMessage(prepError.message || 'Failed to send email verification code.');
+          return;
+        }
         navigation.navigate('Auth', { screen: 'Verify' });
       }
     } catch (err: any) {

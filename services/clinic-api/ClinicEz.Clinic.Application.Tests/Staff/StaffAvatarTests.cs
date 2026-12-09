@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Controllers;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Settings.Commands;
 using ClinicEz.Clinic.Application.Features.Settings.Services;
 using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Application.Features.Staff.Commands;
@@ -20,6 +21,7 @@ using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interop;
 using FluentAssertions;
 using MediatR;
 using Microsoft.AspNetCore.Http;
@@ -726,5 +728,137 @@ public sealed class StaffAvatarTests
         notModifiedResult.Should().BeOfType<StatusCodeResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status304NotModified);
         controller.Response.Headers.ETag.ToString().Should().Be($"\"{etag}\"");
+    }
+
+    [Fact]
+    public async Task PublicDirectoryMediaEncoder_And_ClinicDirectorySyncService_PropagateClinicLogoAndStoredStaffAvatar()
+    {
+        var clinicId = Guid.NewGuid();
+        var staffId = Guid.NewGuid();
+        const string tenantId = "tenant-avatar-test";
+
+        var clinicContext = Substitute.For<IClinicContext>();
+        clinicContext.ClinicId.Returns(clinicId);
+        clinicContext.TenantId.Returns(tenantId);
+        clinicContext.StaffId.Returns(staffId);
+        clinicContext.StaffName.Returns("Dr. Clara Reyes");
+        clinicContext.StaffRole.Returns("Doctor");
+
+        var (dbContext, uow, sieve) = TestDbHelper.CreateTestContext(clinicContext);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(dbContext, sieve);
+        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(dbContext, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(dbContext, sieve);
+        var servicesRepo = TestDbHelper.CreateRepository<ServiceItem>(dbContext, sieve);
+
+        var staff = new StaffMember
+        {
+            Id = staffId,
+            TenantId = tenantId,
+            ClinicId = clinicId,
+            FirstName = "Clara",
+            LastName = "Reyes",
+            Title = "Dr.",
+            Role = StaffRole.Doctor,
+            PrcLicenseNumber = "0123456",
+            Email = "clara.reyes@clinicez.ph",
+            IsActive = true,
+            IsDirectoryOptIn = true,
+            Status = StaffAccountStatus.Active,
+        };
+        await staffRepo.AddAsync(staff);
+
+        var pngBytes = CreateValidPngBytes();
+        var dataUriLogo = $"data:image/png;base64,{Convert.ToBase64String(pngBytes)}";
+
+        var settings = new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = clinicId,
+            TenantId = tenantId,
+            ClinicName = "Media Sync Clinic",
+            PrimaryLogoUrl = dataUriLogo,
+            PlatformVerificationStatus = PlatformVerificationStatus.Verified,
+            IsDirectoryPublished = true,
+            IsWorkspaceEligible = true,
+        };
+        await settingsRepo.AddAsync(settings);
+        await uow.SaveChangesAsync();
+
+        var storage = new InMemoryClinicStorageService();
+        var encryption = new XorTestEncryptionService();
+        var interopPublisher = Substitute.For<IInteropPublisher>();
+        FacilityCreatedEvent? publishedEvent = null;
+        interopPublisher
+            .When(p => p.Enqueue(
+                Arg.Is<string>(t => t == InteropTypes.FacilityDirectoryUpdated),
+                Arg.Any<Party>(),
+                Arg.Any<Party>(),
+                Arg.Any<Guid>(),
+                Arg.Any<object>()))
+            .Do(call => publishedEvent = call.ArgAt<object>(4) as FacilityCreatedEvent);
+
+        var directorySync = new ClinicDirectorySyncService(
+            staffRepo,
+            servicesRepo,
+            interopPublisher,
+            scheduleRepo: null,
+            settingsRepo: settingsRepo,
+            interopRequestClient: null,
+            unitOfWork: uow,
+            clinicContext: clinicContext,
+            logger: null,
+            licenseValidator: null,
+            storageService: storage,
+            encryptionService: encryption);
+
+        var uploadHandler = new UploadMyStaffAvatarCommandHandler(
+            staffRepo,
+            storage,
+            clinicContext,
+            uow,
+            encryption,
+            auditRepo,
+            roomRepository: null,
+            settingsRepository: settingsRepo,
+            directorySyncService: directorySync);
+
+        await uploadHandler.Handle(
+            new UploadMyStaffAvatarCommand(staff.Id, "avatar.png", "image/png", pngBytes.Length, pngBytes),
+            CancellationToken.None);
+
+        // StaffAvatarUrlResolver continues hiding internal storage keys from external URL strings
+        StaffAvatarUrlResolver.ResolveForPublicDirectory(staff.AvatarUrl).Should().BeNull();
+
+        publishedEvent.Should().NotBeNull();
+        publishedEvent!.LogoUrl.Should().BeNull();
+        publishedEvent.ClearLogo.Should().BeFalse();
+        publishedEvent.LogoImage.Should().NotBeNull();
+        publishedEvent.LogoImage!.ContentType.Should().Be("image/png");
+        Convert.FromBase64String(publishedEvent.LogoImage.Base64Data).Should().Equal(pngBytes);
+
+        var syncedProvider = publishedEvent.Providers.Should().ContainSingle(p => p.Id == staff.Id).Subject;
+        syncedProvider.AvatarUrl.Should().BeNull();
+        syncedProvider.ClearAvatar.Should().BeFalse();
+        syncedProvider.AvatarImage.Should().NotBeNull();
+        syncedProvider.AvatarImage!.ContentType.Should().Be("image/png");
+        Convert.FromBase64String(syncedProvider.AvatarImage.Base64Data).Should().Equal(pngBytes);
+
+        // HTTPS logo URLs pass cleanly without LogoImage bytes, and ClearLogo is set when PrimaryLogoUrl is empty
+        var (httpsUrl, httpsImg) = PublicDirectoryMediaEncoder.ResolveLogoForPublicDirectory("https://cdn.example.ph/clinic.png");
+        httpsUrl.Should().Be("https://cdn.example.ph/clinic.png");
+        httpsImg.Should().BeNull();
+
+        var clearEvt = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(
+            new FacilitySettings
+            {
+                ClinicId = settings.ClinicId,
+                TenantId = settings.TenantId,
+                ClinicName = settings.ClinicName,
+                PrimaryLogoUrl = null,
+            },
+            new[] { staff },
+            Array.Empty<ServiceItem>(),
+            Array.Empty<DoctorScheduleTemplate>());
+        clearEvt.ClearLogo.Should().BeTrue();
     }
 }

@@ -29,6 +29,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   'consultations:sign': 'Sign Off Consultations',
   'patients:read': 'View Patient Directory',
   'patients:write': 'Add & Edit Patients',
+  'patients:unlink-cloud-account': 'Unlink Patient Accounts',
   'documents:read': 'View Medical Certificates',
   'documents:issue': 'Issue Medical Certificates',
   'records:read': 'View Patient Attachments',

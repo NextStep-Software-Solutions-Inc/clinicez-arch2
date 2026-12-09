@@ -11,15 +11,28 @@ import {
 } from '../services/sharing/bookingSections';
 
 describe('booking share sections', () => {
-  test('exclude Demographics and keep canonical order', () => {
+  test('exclude Personal identity scopes and keep canonical order', () => {
     expect([...BOOKING_SHARE_SECTIONS]).toEqual([
       'Allergies',
       'Medications',
       'Conditions',
+      'SurgicalHistory',
+      'FamilyHistory',
+      'SocialHistory',
+      'Disabilities',
+      'TravelHistory',
+      'ReproductiveHealth',
+      'MentalHealth',
+      'DentalVision',
       'Immunizations',
       'LabResults',
+      'ImagingResults',
       'Prescriptions',
       'Vitals',
+      'Consultations',
+      'PhysicalExams',
+      'NcdQuestionnaire',
+      'ClinicalAssessments',
     ]);
     expect(BOOKING_SECTION_INFO.map((info) => info.key)).toEqual([...BOOKING_SHARE_SECTIONS]);
     expect(BOOKING_SECTION_INFO.every((info) => info.label.length > 0 && info.description.length > 0)).toBe(true);

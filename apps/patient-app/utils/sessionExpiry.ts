@@ -57,6 +57,37 @@ export function computeIsSessionExpired({
   return Boolean(isOnline && isClerkLoaded && !isClerkSignedIn && isLocallyAuthenticated);
 }
 
+/**
+ * Builds a deterministic session identity key for Clerk session suppression.
+ * Includes both userId and sessionId so a new sign-in by the same user
+ * (which creates a fresh Clerk sessionId) immediately clears suppression.
+ */
+export function buildClerkSessionKey(
+  userId: string | null | undefined,
+  sessionId: string | null | undefined,
+): string | null {
+  if (!userId) return null;
+  return `${userId}:${sessionId ?? ''}`;
+}
+
+/**
+ * Returns true when Clerk still reports an active in-memory session, but that exact
+ * session key was explicitly signed out locally (e.g., offline logout or signOut()
+ * failure after backend revocation).
+ */
+export function isClerkSessionSuppressed(
+  isClerkSignedInRaw: boolean,
+  activeSessionKey: string | null,
+  suppressedSessionKey: string | null,
+): boolean {
+  return Boolean(
+    isClerkSignedInRaw &&
+      activeSessionKey !== null &&
+      suppressedSessionKey !== null &&
+      activeSessionKey === suppressedSessionKey,
+  );
+}
+
 export interface NavAccessParams {
   isAuthenticated: boolean;
   isInitialized: boolean;
@@ -64,6 +95,7 @@ export interface NavAccessParams {
   hasPIN: boolean;
   isLocked: boolean;
   isLoading: boolean;
+  isLoggingOut?: boolean;
   onboardingComplete: boolean;
   onboardingLoading: boolean;
   isClerkLoaded: boolean;
@@ -92,6 +124,7 @@ export function resolveNavAccess(params: NavAccessParams): NavAccessState {
     hasPIN,
     isLocked,
     isLoading,
+    isLoggingOut = false,
     onboardingComplete,
     onboardingLoading,
     isClerkLoaded,
@@ -100,7 +133,10 @@ export function resolveNavAccess(params: NavAccessParams): NavAccessState {
   } = params;
 
   let isAppLoading: boolean;
-  if (isReauthenticating) {
+  if (isLoggingOut) {
+    // Hold navigation in Loading until signOut, local vault wipe, and state reset complete.
+    isAppLoading = true;
+  } else if (isReauthenticating) {
     // Wait briefly only once Clerk signs back in while AuthContext verifies/switches account
     isAppLoading = isClerkSignedIn;
   } else if (isInitialized && internalPatientId && hasPIN) {

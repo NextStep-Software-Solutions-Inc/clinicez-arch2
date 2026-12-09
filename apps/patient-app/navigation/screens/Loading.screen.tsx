@@ -11,7 +11,7 @@ import { AppIcon } from '@ui/Icon';
 export default function LoadingScreen() {
   const { colors, spacing, sizes } = useAppTheme();
   const layout = useScreenLayout();
-  const { verificationError, retryVerification, logout, isInitialized } = useAuth();
+  const { verificationError, retryVerification, logout, isInitialized, isLoggingOut } = useAuth();
   const [isRetrying, setIsRetrying] = useState(false);
   const wasOfflineRef = useRef(false);
   const [isOffline, setIsOffline] = useState(false);
@@ -68,7 +68,7 @@ export default function LoadingScreen() {
     retryVerification();
   };
 
-  const isHalted = Boolean(verificationError) || (!isInitialized && isOffline);
+  const isHalted = !isLoggingOut && (Boolean(verificationError) || (!isInitialized && isOffline));
 
   if (isHalted) {
     return (

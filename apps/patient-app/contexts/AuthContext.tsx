@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { AppState, AppStateStatus, DeviceEventEmitter, Platform } from 'react-native';
 import { useAuth as useClerkAuth, useClerk, useUser } from '@clerk/expo';
+import { tokenCache } from '@clerk/expo/token-cache';
 import * as Crypto from 'expo-crypto';
 import CryptoJS from 'crypto-js';
 import { storage as SecureStore } from '../utils/storage';
@@ -17,8 +18,13 @@ import { pullDocumentChanges } from '../services/sync/documentsSyncService';
 import { clearNetworkDirectoryCache, refreshNetworkDirectory } from '../services/search/networkDirectory';
 import { markLegacyWelcomeBannerPending } from '../services/home/legacyWelcomeBanner';
 import { useNetworkOnline } from '../hooks/useNetworkOnline';
-import { computeIsSessionExpired } from '../utils/sessionExpiry';
+import {
+  buildClerkSessionKey,
+  computeIsSessionExpired,
+  isClerkSessionSuppressed,
+} from '../utils/sessionExpiry';
 import { clearPendingRedirectPath } from '../navigation/pendingRedirect';
+import { syncPatientProfileToClerk } from '../services/profile/clerkProfileSync';
 
 const PIN_KEY = 'app_pin';
 const PIN_SALT_KEY = 'app_pin_salt';
@@ -27,6 +33,7 @@ const BIOMETRICS_ENABLED_KEY = 'biometrics_enabled';
 const LOCK_TIMEOUT_KEY = 'lock_timeout';
 const INTERNAL_PATIENT_ID_KEY = 'internal_patient_id';
 const BOOTSTRAP_COMPLETE_KEY = 'app_bootstrap_complete';
+const CLERK_CLIENT_JWT_KEY = '__clerk_client_jwt';
 const DEFAULT_LOCK_TIMEOUT_MS = 30_000;
 const WEB_IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 min default idle timeout on web
 const PBKDF2_ITERATIONS = 10_000;
@@ -149,6 +156,67 @@ async function clearLocalVaultData(): Promise<void> {
   }
 }
 
+async function clearClerkResourceCachePrefix(baseKey: string): Promise<void> {
+  const clearKey = async (key: string) => {
+    await Promise.resolve(tokenCache?.clearToken?.(key)).catch(() => {});
+    await SecureStore.deleteItemAsync(key).catch(() => {});
+  };
+
+  await clearKey(`${baseKey}-latest`);
+  for (const slot of ['A', 'B'] as const) {
+    const slotKey = `${baseKey}-${slot}`;
+    const metadataKey = `${slotKey}-metadata`;
+    let totalChunks = 0;
+    try {
+      const rawMeta =
+        (await Promise.resolve(tokenCache?.getToken?.(metadataKey)).catch(() => null)) ??
+        (await SecureStore.getItemAsync(metadataKey).catch(() => null));
+      if (rawMeta) {
+        const parsed = JSON.parse(rawMeta) as { totalChunks?: unknown };
+        if (typeof parsed.totalChunks === 'number' && Number.isFinite(parsed.totalChunks)) {
+          totalChunks = Math.min(Math.max(0, Math.floor(parsed.totalChunks)), 64);
+        }
+      }
+    } catch {}
+
+    await clearKey(`${slotKey}-complete`);
+    await clearKey(metadataKey);
+    for (let i = 0; i < totalChunks; i++) {
+      await clearKey(`${slotKey}-chunk-${i}`);
+    }
+  }
+}
+
+async function clearClerkFallbackStorage(): Promise<void> {
+  if (Platform.OS !== 'web') {
+    await Promise.resolve(tokenCache?.clearToken?.(CLERK_CLIENT_JWT_KEY)).catch(() => {});
+  }
+  await SecureStore.deleteItemAsync(CLERK_CLIENT_JWT_KEY).catch(() => {});
+
+  if (Platform.OS !== 'web') {
+    const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    const pkSuffix = publishableKey ? publishableKey.slice(-5) : '';
+    if (pkSuffix) {
+      await Promise.all([
+        clearClerkResourceCachePrefix(`__clerk_cache_client_${pkSuffix}`),
+        clearClerkResourceCachePrefix(`__clerk_cache_session_jwt_${pkSuffix}`),
+      ]);
+    }
+  }
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(CLERK_CLIENT_JWT_KEY);
+      for (let i = window.localStorage.length - 1; i >= 0; i--) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith('__clerk')) {
+          window.localStorage.removeItem(k);
+        }
+      }
+    } catch {}
+  }
+}
+
 interface AuthContextType {
   isAuthenticated: boolean;
   isClerkLoaded: boolean;
@@ -156,6 +224,7 @@ interface AuthContextType {
   isLocallyAuthenticated: boolean;
   isSessionExpired: boolean;
   isReauthenticating: boolean;
+  isLoggingOut: boolean;
   startReauth: () => void;
   cancelReauth: () => void;
   isLocked: boolean;
@@ -186,7 +255,13 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const { isLoaded: isClerkLoadedRaw, isSignedIn, userId, sessionId, getToken } = useClerkAuth();
+  const {
+    isLoaded: isClerkLoadedRaw,
+    isSignedIn,
+    userId: rawUserId,
+    sessionId: rawSessionId,
+    getToken,
+  } = useClerkAuth();
   const { user } = useUser();
   const { signOut } = useClerk();
   const { isOnline } = useNetworkOnline();
@@ -201,18 +276,60 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [verificationError, setVerificationError] = useState<Error | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [isReauthenticating, setIsReauthenticating] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [suppressedClerkSessionKey, setSuppressedClerkSessionKey] = useState<string | null>(null);
+  const isLoggingOutRef = useRef(false);
+  const logoutPromiseRef = useRef<Promise<void> | null>(null);
+  const logoutGenerationRef = useRef(0);
+  const suppressedClerkSessionKeyRef = useRef<string | null>(null);
+  const pendingSignOutSessionKeyRef = useRef<string | null>(null);
+
+  const currentClerkSessionKey = buildClerkSessionKey(rawUserId, rawSessionId);
+  const isSessionSuppressed = isClerkSessionSuppressed(
+    Boolean(isSignedIn),
+    currentClerkSessionKey,
+    suppressedClerkSessionKey,
+  );
+  const isSessionSuppressedRef = useRef(isSessionSuppressed);
+  isSessionSuppressedRef.current = isSessionSuppressed;
+
   const isClerkLoaded = Boolean(isClerkLoadedRaw);
-  const isClerkSignedIn = Boolean(isSignedIn);
+  const isClerkSignedIn = Boolean(isSignedIn) && !isSessionSuppressed;
+  const userId = isClerkSignedIn ? (rawUserId ?? null) : null;
+  const effectiveSessionId = isClerkSignedIn ? (rawSessionId ?? null) : null;
+
   const isReauthenticatingRef = useRef(isReauthenticating);
   isReauthenticatingRef.current = isReauthenticating;
-  const isVerifying = !!(isSignedIn && (!internalPatientId || isReauthenticating));
+  const isVerifying = !!(isClerkSignedIn && !isLoggingOut && (!internalPatientId || isReauthenticating));
   const lockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
   const autoLockPauseDepthRef = useRef(0);
 
-  const getTokenRef = useRef(getToken);
-  getTokenRef.current = getToken;
-  // Stabilize identity so effects relying on context `getToken` never loop on Clerk hook re-renders.
+  const rawGetTokenRef = useRef(getToken);
+  rawGetTokenRef.current = getToken;
+  const getTokenRef = useRef<() => Promise<string | null>>(async () => {
+    if (isLoggingOutRef.current || isSessionSuppressedRef.current) {
+      return null;
+    }
+    return rawGetTokenRef.current();
+  });
+  const userRef = useRef(user);
+  userRef.current = user;
+  const signOutRef = useRef(signOut);
+  signOutRef.current = signOut;
+  const rawClerkStateRef = useRef({
+    isSignedIn: Boolean(isSignedIn),
+    userId: rawUserId ?? null,
+    sessionId: rawSessionId ?? null,
+  });
+  rawClerkStateRef.current = {
+    isSignedIn: Boolean(isSignedIn),
+    userId: rawUserId ?? null,
+    sessionId: rawSessionId ?? null,
+  };
+
+  // Stabilize identity so effects relying on context `getToken` never loop on Clerk hook re-renders,
+  // and block token vending while logging out or suppressing a failed-signOut session.
   const stableGetToken = useCallback(() => getTokenRef.current(), []);
 
   const retryVerification = useCallback(() => {
@@ -242,8 +359,38 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }, lockTimeout);
   }, [clearLockTimer, hasPIN, lockTimeout]);
 
+  // Clear session suppression once Clerk reflects signed-out or activates a new session.
+  useEffect(() => {
+    if (!suppressedClerkSessionKey) return;
+    if (!isSignedIn || (currentClerkSessionKey && currentClerkSessionKey !== suppressedClerkSessionKey)) {
+      suppressedClerkSessionKeyRef.current = null;
+      isSessionSuppressedRef.current = false;
+      setSuppressedClerkSessionKey(null);
+      if (pendingSignOutSessionKeyRef.current === suppressedClerkSessionKey) {
+        pendingSignOutSessionKeyRef.current = null;
+      }
+    }
+  }, [isSignedIn, currentClerkSessionKey, suppressedClerkSessionKey]);
+
+  // Retry Clerk signOut once connectivity returns if an earlier signOut failed (e.g., offline logout)
+  // and Clerk still holds the exact same suppressed session in memory.
+  useEffect(() => {
+    if (!isOnline || isLoggingOut) return;
+    const pendingKey = pendingSignOutSessionKeyRef.current;
+    if (!pendingKey) return;
+    if (!isSignedIn || currentClerkSessionKey !== pendingKey) {
+      pendingSignOutSessionKeyRef.current = null;
+      return;
+    }
+    pendingSignOutSessionKeyRef.current = null;
+    void signOutRef.current().catch((err) => {
+      console.warn('[AuthContext] Deferred Clerk signOut retry failed:', err);
+    });
+  }, [isOnline, isLoggingOut, isSignedIn, currentClerkSessionKey]);
+
   // Hydrate PIN, biometrics, session, and bootstrap state from secure store on mount
   useEffect(() => {
+    const logoutGeneration = logoutGenerationRef.current;
     const hydrate = async () => {
       const [storedHasPIN, storedBiometrics, storedTimeout, storedInternalId, storedBootstrap] =
         await Promise.all([
@@ -253,6 +400,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           SecureStore.getItemAsync(INTERNAL_PATIENT_ID_KEY),
           SecureStore.getItemAsync(BOOTSTRAP_COMPLETE_KEY),
         ]);
+      if (isLoggingOutRef.current || logoutGenerationRef.current !== logoutGeneration) {
+        setIsLoading(false);
+        return;
+      }
       const pinSet = storedHasPIN === 'true';
       setHasPIN(pinSet);
       setBiometricsEnabledState(storedBiometrics === 'true');
@@ -273,20 +424,25 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   // Effect to verify user existence in the backend DB and retrieve their internal patient ID
   useEffect(() => {
+    if (isLoggingOut) return;
+
     let cancelled = false;
+    const logoutGeneration = logoutGenerationRef.current;
+    const isStale = () =>
+      cancelled || isLoggingOutRef.current || logoutGenerationRef.current !== logoutGeneration;
 
     const verifyUser = async () => {
-      if (isSignedIn && userId) {
+      if (isClerkSignedIn && userId) {
         try {
           setVerificationError(null);
           await ensureDatabaseReady?.();
-          if (cancelled) return;
+          if (isStale()) return;
 
           const [storedId, storedBootstrap] = await Promise.all([
             SecureStore.getItemAsync(INTERNAL_PATIENT_ID_KEY),
             SecureStore.getItemAsync(BOOTSTRAP_COMPLETE_KEY),
           ]);
-          if (cancelled) return;
+          if (isStale()) return;
 
           let prefetchedPatient: Awaited<ReturnType<typeof getPatientByClerkId>> | undefined = undefined;
 
@@ -300,7 +456,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               lookupFailed = true;
               console.warn('[AuthContext] Re-auth patient lookup failed:', lookupErr);
             }
-            if (cancelled) return;
+            if (isStale()) return;
 
             if (lookupFailed && storedBootstrap === 'true') {
               setInternalPatientId(storedId);
@@ -311,7 +467,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
             if (reauthPatient?.id && reauthPatient.id === storedId && storedBootstrap === 'true') {
               await upsertPatientSummary(reauthPatient, userId);
-              if (cancelled) return;
+              if (isStale()) return;
               DeviceEventEmitter.emit('profile-synced', { patientId: storedId, timestamp: Date.now() });
               setInternalPatientId(storedId);
               setIsInitialized(true);
@@ -327,7 +483,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
             if (!lookupFailed && (!reauthPatient?.id || reauthPatient.id !== storedId)) {
               await clearLocalVaultData();
-              if (cancelled) return;
+              if (isStale()) return;
               setHasPIN(false);
               setIsLocked(false);
               setIsInitialized(false);
@@ -341,10 +497,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               // Verify cached patient ID matches active Clerk session before running background syncs
               getPatientByClerkId(getTokenRef.current, userId)
                 .then(async (patient) => {
-                  if (cancelled) return;
+                  if (isStale()) return;
                   if (patient?.id && patient.id === storedId) {
                     await upsertPatientSummary(patient, userId);
-                    if (cancelled) return;
+                    if (isStale()) return;
+                    void syncPatientProfileToClerk(userRef.current, {
+                      firstName: patient.firstName,
+                      lastName: patient.lastName,
+                    });
                     DeviceEventEmitter.emit('profile-synced', { patientId: storedId, timestamp: Date.now() });
                     pullDocumentChanges(storedId, getTokenRef.current).catch((err) =>
                       console.warn('[AuthContext] Background document pull failed:', err)
@@ -360,7 +520,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     '[AuthContext] Cached patient ID does not match active Clerk account; resetting local vault to re-sync.'
                   );
                   await clearLocalVaultData();
-                  if (cancelled) return;
+                  if (isStale()) return;
                   setHasPIN(false);
                   setIsLocked(false);
                   setIsInitialized(false);
@@ -378,7 +538,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             prefetchedPatient !== undefined
               ? prefetchedPatient
               : await getPatientByClerkId(getTokenRef.current, userId);
-          if (cancelled) return;
+          if (isStale()) return;
 
           // JIT Auto-Provisioning: If Clerk authenticated user is missing from DB, create profile automatically
           if (!patient || !patient.id) {
@@ -391,11 +551,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 nationality: 'Filipino',
                 email: userEmail ?? null,
               });
-              if (cancelled) return;
+              if (isStale()) return;
 
               if (newPatientId) {
                 patient = await getPatientByClerkId(getTokenRef.current, userId);
-                if (cancelled) return;
+                if (isStale()) return;
               }
             } catch (provisionErr) {
               console.error('[AuthContext] JIT auto-provisioning failed:', provisionErr);
@@ -409,7 +569,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               force: true,
               throwOnError: hasFileApi(),
             });
-            if (cancelled) return;
+            if (isStale()) return;
 
             await Promise.all([
               refreshOrganizationsFromApi(patient.id, '', getTokenRef.current).catch((err) =>
@@ -422,36 +582,42 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 console.warn('[AuthContext] Refresh network directory failed during bootstrap:', err)
               ),
             ]);
-            if (cancelled) return;
+            if (isStale()) return;
 
             await pullDocumentChanges(patient.id, getTokenRef.current).catch((err) =>
               console.warn('[AuthContext] Initial pull changes failed during bootstrap:', err)
             );
-            if (cancelled) return;
+            if (isStale()) return;
 
             // Persist demographics to local SQLite
             await upsertPatientSummary(patient, userId).catch((err) =>
               console.warn('[AuthContext] Failed to cache patient summary:', err)
             );
-            if (cancelled) return;
+            if (isStale()) return;
+
+            void syncPatientProfileToClerk(userRef.current, {
+              firstName: patient.firstName,
+              lastName: patient.lastName,
+            });
 
             if (patient.isLegacyAccountReclaimed) {
               await markLegacyWelcomeBannerPending(patient.id);
-              if (cancelled) return;
+              if (isStale()) return;
             }
 
             await SecureStore.setItemAsync(INTERNAL_PATIENT_ID_KEY, patient.id);
             await SecureStore.setItemAsync(BOOTSTRAP_COMPLETE_KEY, 'true');
-            if (cancelled) return;
+            if (isStale()) return;
             setInternalPatientId(patient.id);
             setIsInitialized(true);
             setIsReauthenticating(false);
           } else {
+            if (isStale()) return;
             setIsReauthenticating(false);
             setShowUserNotFoundAlert(true);
           }
         } catch (err) {
-          if (cancelled) return;
+          if (isStale()) return;
           console.error('[AuthContext] Error verifying user in backend:', err);
           setVerificationError(err as Error);
         }
@@ -462,7 +628,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           SecureStore.getItemAsync(INTERNAL_PATIENT_ID_KEY),
           SecureStore.getItemAsync(BOOTSTRAP_COMPLETE_KEY),
         ]);
-        if (cancelled) return;
+        if (isStale()) return;
         if (storedId) {
           setInternalPatientId(storedId);
           if (storedBootstrap === 'true') {
@@ -480,7 +646,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       cancelled = true;
     };
-  }, [isSignedIn, userId, retryCount, user]);
+  }, [isClerkSignedIn, userId, isLoggingOut, retryCount, user]);
 
   // Lock only after real background time
   useEffect(() => {
@@ -507,6 +673,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     if (typeof window === 'undefined') return;
+    if (isLoggingOut) return;
 
     let webIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -515,7 +682,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         clearTimeout(webIdleTimer);
       }
       const isLocallyAuth = !!(internalPatientId && hasPIN);
-      const isUserAuth = (isSignedIn ?? false) || isLocallyAuth;
+      const isUserAuth = isClerkSignedIn || isLocallyAuth;
       if (!hasPIN || !isUserAuth) return;
 
       webIdleTimer = setTimeout(() => {
@@ -540,43 +707,81 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         window.removeEventListener(event, handleActivity);
       });
     };
-  }, [hasPIN, isSignedIn, internalPatientId]);
+  }, [hasPIN, isClerkSignedIn, internalPatientId, isLoggingOut]);
 
-  const logout = async () => {
-    // 1-3. Truncate SQLite, clear IndexedDB/caches, and delete local vault keys
-    await clearLocalVaultData();
-
-    // Also delete cached Clerk session tokens
-    await SecureStore.deleteItemAsync('__clerk_client_jwt').catch(() => {});
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.removeItem('__clerk_client_jwt');
-        for (let i = window.localStorage.length - 1; i >= 0; i--) {
-          const k = window.localStorage.key(i);
-          if (k && k.startsWith('__clerk')) {
-            window.localStorage.removeItem(k);
-          }
-        }
-      } catch {}
+  const logout = useCallback((): Promise<void> => {
+    if (logoutPromiseRef.current) {
+      return logoutPromiseRef.current;
     }
 
-    // 4. Reset in-memory React state and clear any pending deep-link redirect
-    clearPendingRedirectPath();
-    setHasPIN(false);
-    setIsLocked(false);
-    setIsReauthenticating(false);
-    setInternalPatientId(null);
-    setVerificationError(null);
-    setIsInitialized(false);
-    setBiometricsEnabledState(false);
-    setShowUserNotFoundAlert(false);
+    const task = (async () => {
+      isLoggingOutRef.current = true;
+      setIsLoggingOut(true);
+      setIsReauthenticating(false);
+      clearLockTimer();
+      logoutGenerationRef.current += 1;
 
-    // 5. Gracefully sign out of Clerk (prevent crashes if offline)
-    await signOut().catch((err) => {
-      console.warn('[AuthContext] Clerk signOut network failure (offline logout handled gracefully):', err);
-    });
-  };
+      const {
+        isSignedIn: wasClerkSignedIn,
+        userId: prevUserId,
+        sessionId: prevSessionId,
+      } = rawClerkStateRef.current;
+      const sessionKeyToSuppress = wasClerkSignedIn
+        ? buildClerkSessionKey(prevUserId, prevSessionId)
+        : null;
+
+      let signOutFailed = false;
+      try {
+        // 1. Revoke Clerk session FIRST while __clerk_client_jwt is still intact in tokenCache
+        //    so Expo native can authenticate DELETE /v1/client/sessions to Clerk FAPI.
+        try {
+          await signOutRef.current();
+        } catch (err) {
+          signOutFailed = true;
+          console.warn(
+            '[AuthContext] Clerk signOut failed (falling back to local session suppression):',
+            err,
+          );
+        }
+
+        // Suppress the just-signed-out Clerk session key immediately so a failed/offline signOut
+        // or delayed Clerk hook commit cannot re-trigger verifyUser or CreatePINScreen.
+        if (sessionKeyToSuppress) {
+          suppressedClerkSessionKeyRef.current = sessionKeyToSuppress;
+          isSessionSuppressedRef.current = true;
+          setSuppressedClerkSessionKey(sessionKeyToSuppress);
+          pendingSignOutSessionKeyRef.current = signOutFailed ? sessionKeyToSuppress : null;
+        } else {
+          suppressedClerkSessionKeyRef.current = null;
+          isSessionSuppressedRef.current = false;
+          setSuppressedClerkSessionKey(null);
+          pendingSignOutSessionKeyRef.current = null;
+        }
+
+        // 2. Wipe local SQLite, IndexedDB, caches, vault keys, and fallback Clerk tokens/caches.
+        await clearLocalVaultData();
+        await clearClerkFallbackStorage();
+
+        // 3. Reset in-memory React state and clear any pending deep-link redirect.
+        clearPendingRedirectPath();
+        setHasPIN(false);
+        setIsLocked(false);
+        setIsReauthenticating(false);
+        setInternalPatientId(null);
+        setVerificationError(null);
+        setIsInitialized(false);
+        setBiometricsEnabledState(false);
+        setShowUserNotFoundAlert(false);
+      } finally {
+        isLoggingOutRef.current = false;
+        setIsLoggingOut(false);
+        logoutPromiseRef.current = null;
+      }
+    })();
+
+    logoutPromiseRef.current = task;
+    return task;
+  }, [clearLockTimer]);
 
   const lock = () => setIsLocked(true);
   const unlock = () => setIsLocked(false);
@@ -723,16 +928,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         isLocallyAuthenticated,
         isSessionExpired,
         isReauthenticating,
+        isLoggingOut,
         startReauth,
         cancelReauth,
         isLocked,
         hasPIN,
         biometricsEnabled,
         lockTimeout,
-        isLoading: isLoading || isVerifying,
+        isLoading: isLoading || isVerifying || isLoggingOut,
         isInitialized,
         internalPatientId,
-        clerkSessionId: sessionId ?? null,
+        clerkSessionId: effectiveSessionId,
         getToken: stableGetToken,
         logout,
         lock,
@@ -743,7 +949,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setBiometricsEnabled,
         setLockTimeout,
         authenticateWithBiometrics,
-        userId: userId ?? null,
+        userId,
         showUserNotFoundAlert,
         setShowUserNotFoundAlert,
         verificationError,

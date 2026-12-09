@@ -350,8 +350,8 @@ export default function ProviderProfileScreen({ route }: Props) {
             },
           ]}
         >
-          <View style={[isDesktop ? styles.desktopRow : styles.singleColumn, { gap: spacing.xl }]}>
-            <View style={[styles.leftColumn, { gap: spacing.lg }]}>
+          <View style={[isDesktop ? styles.desktopRow : styles.singleColumn, { gap: spacing['2xl'] }]}>
+            <View style={[styles.leftColumn, { gap: isDesktop ? spacing['3xl'] : spacing['2xl'] }]}>
               <Skeleton height={160} radius={radii.xl} />
               <SkeletonCard />
             </View>
@@ -400,7 +400,7 @@ export default function ProviderProfileScreen({ route }: Props) {
     <Card
       padding="lg"
       elevation="md"
-      style={{ borderRadius: radii.xl, gap: spacing.md }}
+      style={{ borderRadius: radii.xl, gap: spacing.xl }}
     >
       <View style={[styles.stickyCardHeader, { gap: spacing.sm }]}>
         <ThemedText variant="h3" style={styles.flexTitle}>
@@ -433,14 +433,7 @@ export default function ProviderProfileScreen({ route }: Props) {
       ) : null}
 
       {activeEntry ? (
-        <View
-          style={{
-            backgroundColor: colors.surfaceSubtle,
-            borderRadius: radii.md,
-            padding: spacing.md,
-            gap: spacing.xs,
-          }}
-        >
+        <View style={{ gap: spacing.xs }}>
           <ThemedText variant="bodyBold" color="text" numberOfLines={2}>
             {activeEntry.clinicName}
           </ThemedText>
@@ -506,8 +499,6 @@ export default function ProviderProfileScreen({ route }: Props) {
           />
         ) : null}
       </View>
-
-      <Divider />
 
       <ThemedText variant="caption" color="textMuted">
         Choose your time slot next and receive appointment reminders.
@@ -582,13 +573,13 @@ export default function ProviderProfileScreen({ route }: Props) {
           style={[
             styles.scrollInner,
             isDesktop ? styles.desktopRow : styles.singleColumn,
-            { gap: spacing.xl },
+            { gap: spacing['2xl'] },
           ]}
         >
           {/* Left Column */}
-          <View style={[styles.leftColumn, { gap: spacing.xl }]}>
+          <View style={[styles.leftColumn, { gap: isDesktop ? spacing['3xl'] : spacing['2xl'] }]}>
             {/* Seamless Ambient Hero Header */}
-            <View style={{ gap: spacing.md }}>
+            <View style={{ gap: spacing.lg }}>
               <DetailHeroAvatar
                 name={displayName}
                 avatarUrl={provider.avatarUrl}
@@ -623,8 +614,9 @@ export default function ProviderProfileScreen({ route }: Props) {
                   {provider.bio.trim()}
                 </ThemedText>
               ) : null}
+            </View>
 
-              <DetailMetricStrip
+            <DetailMetricStrip
                 items={[
                   {
                     label: 'Clinics',
@@ -646,8 +638,7 @@ export default function ProviderProfileScreen({ route }: Props) {
                     tone: anySupportsBooking ? 'success' : 'warning',
                   },
                 ]}
-              />
-            </View>
+            />
 
             {/* Practice Locations (Single-Level Card, No Nested Borders) */}
             {clinicEntries.length > 0 ? (

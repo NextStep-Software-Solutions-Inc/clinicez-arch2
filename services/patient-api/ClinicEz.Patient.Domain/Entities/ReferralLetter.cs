@@ -3,7 +3,7 @@ using ClinicEz.Patient.Domain.Common;
 namespace ClinicEz.Patient.Domain.Entities;
 
 /// <summary>The patient's copy of a referral letter issued by a clinic or practitioner.</summary>
-public sealed class ReferralLetter : BaseEntity
+public sealed class ReferralLetter : BaseEntity, IPatientEncryptedDocumentFile
 {
     public Guid PatientId { get; set; }
     public Patient Patient { get; set; } = null!;
@@ -33,4 +33,14 @@ public sealed class ReferralLetter : BaseEntity
 
     public string? VerificationToken { get; set; }
     public string? VerificationUrl { get; set; }
+
+    public string? FileStorageKey { get; set; }
+    public string? FileName { get; set; }
+    public string? FileContentType { get; set; }
+    public string? EncryptionAlgorithm { get; set; } = "AES-256-GCM";
+    public string? EncryptionIvBase64 { get; set; }
+    public string? EncryptionTagBase64 { get; set; }
+    public string? EncryptedHash { get; set; }
+    public long? EncryptedSizeBytes { get; set; }
+    public string? WrappedKeyJson { get; set; }
 }

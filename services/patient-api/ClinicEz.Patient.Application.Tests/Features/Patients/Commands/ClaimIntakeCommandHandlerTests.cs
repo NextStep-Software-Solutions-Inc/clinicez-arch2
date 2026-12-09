@@ -588,4 +588,77 @@ public sealed class ClaimIntakeCommandHandlerTests
                 payload.CloudPatientId == result.PatientId &&
                 payload.ClinicId == branchBId));
     }
+
+    [Fact]
+    public async Task Handle_WhenAuthenticatedMinorClaimsOwnProfile_LinksPrimaryClinicEzIdWithoutCreatingSelfDependent()
+    {
+        // Arrange
+        var minorDob = DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-16));
+        var joinRequestId = Guid.NewGuid();
+        var branchId = Guid.NewGuid();
+
+        var claims = new ClaimTokenClaims(
+            joinRequestId: joinRequestId,
+            tenantSlug: "tenant-a",
+            facilitySlug: "main-clinic",
+            email: "anna.rizal@example.ph",
+            firstName: "Anna",
+            lastName: "Rizal",
+            dateOfBirth: minorDob,
+            memberType: "DD",
+            expiresAtUtc: DateTime.UtcNow.AddHours(48),
+            facilityId: branchId);
+
+        _claimTokenService.ValidateToken(Arg.Any<string>())
+            .Returns(ClaimTokenValidationResult.Success(claims));
+
+        var primaryMinorId = Guid.NewGuid();
+        var existingMinor = new Domain.Entities.Patient
+        {
+            Id = primaryMinorId,
+            ClerkUserId = "user_clerk_minor_01",
+            ClinicEzId = "CE-X0DF-HAEG",
+            FirstName = "Anna",
+            LastName = "Rizal",
+            DateOfBirth = minorDob,
+            Email = "anna.rizal@example.ph",
+            ConsentToShareInfo = true
+        };
+
+        _patientRepo.GetByClerkUserIdWithDetailsAsync("user_clerk_minor_01", Arg.Any<CancellationToken>())
+            .Returns(existingMinor);
+
+        var clinic = new Clinic { Id = branchId, TenantId = "tenant-a", Slug = "main-clinic", Name = "Main Clinic" };
+        _clinicRepo.GetByIdAsync(branchId, Arg.Any<CancellationToken>()).Returns(clinic);
+        _membershipRepo.GetByPatientAndClinicWithDeletedAsync(primaryMinorId, branchId, Arg.Any<CancellationToken>())
+            .Returns((ClinicMembership?)null);
+        _uow.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(1);
+
+        var command = new ClaimIntakeCommand(
+            ClerkUserId: "user_clerk_minor_01",
+            ClaimToken: "valid.minor.token",
+            IsDependent: false,
+            ConsentToShareInfo: true);
+
+        // Act
+        var result = await CreateHandler().Handle(command, CancellationToken.None);
+
+        // Assert
+        result.PatientId.Should().Be(primaryMinorId);
+        result.ClinicEzId.Should().Be("CE-X0DF-HAEG");
+        result.RelationshipType.Should().Be("Self");
+        existingMinor.ManagedDependents.Should().BeEmpty();
+        await _patientRepo.DidNotReceive().AddAsync(Arg.Any<Domain.Entities.Patient>(), Arg.Any<CancellationToken>());
+
+        _interopPublisher.Received(1).Enqueue(
+            InteropTypes.PatientClaimReconciled,
+            Arg.Is<Party>(from => from.PatientId == primaryMinorId.ToString()),
+            Arg.Is<Party>(to => to.FacilityId == branchId.ToString()),
+            joinRequestId,
+            Arg.Is<PatientClaimReconciledPayload>(payload =>
+                payload.JoinRequestId == joinRequestId &&
+                payload.CloudPatientId == primaryMinorId &&
+                payload.ClinicEzId == "CE-X0DF-HAEG" &&
+                payload.RelationshipType == "Self"));
+    }
 }

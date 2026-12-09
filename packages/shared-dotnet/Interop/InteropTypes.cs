@@ -79,12 +79,18 @@ public static class InteropTypes
     public const string ClinicalImmunizationAdministered = "clinical.immunization.administered";
     /// <summary>Portal -> clinic. Payload: <c>PatientJoinRequestedPayload</c> (public join link registration request with document quarantine).</summary>
     public const string PatientJoinRequested = "patient.join.requested";
+    /// <summary>Portal -> clinic. Queries assigned PatientCode and QueueNumber by join TrackingId. Reply type: <see cref="PatientJoinStatusResponded"/>.</summary>
+    public const string PatientJoinStatusRequested = "patient.join.status.requested";
+    /// <summary>Clinic -> portal. Zero-PHI assignment status for a join request. Payload: <c>PatientJoinStatusRespondedPayload</c>.</summary>
+    public const string PatientJoinStatusResponded = "patient.join.status.responded";
     /// <summary>Patient-api -> clinic. Payload: <c>PatientClaimReconciledPayload</c> (binds claimed CloudPatientId/ClinicEzId to a clinic's join request patient record).</summary>
     public const string PatientClaimReconciled = "patient.claim.reconciled";
     /// <summary>Patient-api -> clinic. Payload: <c>PatientLinkRequestedPayload</c> (staff-verified patient-to-clinic chart linkage request).</summary>
     public const string PatientLinkRequested = "patient.link.requested";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicLinkResolvedPayload</c> (staff approval or rejection of a chart linkage request).</summary>
     public const string ClinicLinkResolved = "clinic.link.resolved";
+    /// <summary>Clinic -> patient-api. Payload: <c>ClinicPatientCloudUnlinkedPayload</c> (clinic staff unlinked a mobile account from a clinic chart).</summary>
+    public const string ClinicPatientCloudUnlinked = "clinic.patient.cloud-unlinked";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientQueueAlertPayload</c> (called to room or approaching turn queue alert).</summary>
     public const string PatientQueueAlert = "patient.queue.alert";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientAppointmentAlertPayload</c> (appointment lifecycle and reminder push alert).</summary>

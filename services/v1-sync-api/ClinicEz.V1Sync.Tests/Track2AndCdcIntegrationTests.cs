@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Patient.Application.Features.Appointments;
+using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.V1Sync.Api.Models;
 using ClinicEz.V1Sync.Api.Services;
 using FluentAssertions;
@@ -72,10 +75,16 @@ public sealed class Track2AndCdcIntegrationTests
         // patient_government_ids philhealth_category mapped ('DD')
         Assert.Equal("DD", await ScalarStringAsync(v2, $"""SELECT philhealth_category FROM public.patient_government_ids WHERE patient_id = '{auth0PatientId}' AND id_type = 'PhilHealth' """));
 
-        // Group B: provider_id resolved, consultation_id + assessment 2000 + diagnosis/icd10code
+        // Group B: provider_id resolved, raw_json carries concrete doctor name, consultation_id + assessment 2000 + diagnosis/icd10code
         var expectedHpUuid = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, "v1_hp:701").ToString("D");
         Assert.Equal(expectedHpUuid, await ScalarStringAsync(v2, $"""SELECT provider_id::text FROM public.appointments WHERE patient_id = '{auth0PatientId}' """));
         Assert.Equal("Primary Care", await ScalarStringAsync(v2, $"""SELECT service_type FROM public.appointments WHERE patient_id = '{auth0PatientId}' """));
+        var apptRawJson = await ScalarStringAsync(v2, $"""SELECT raw_json FROM public.appointments WHERE patient_id = '{auth0PatientId}' """);
+        var apptSnapshot = AppointmentProviderResolver.TryDeserializeSnapshot(apptRawJson);
+        Assert.NotNull(apptSnapshot);
+        Assert.Equal("Dr. ClinicianOne MD", apptSnapshot!.Provider.Name);
+        Assert.Equal("Dr. ClinicianOne MD", AppointmentProviderResolver.ResolveProviderSnapshot(
+            Guid.Parse(expectedHpUuid), AppointmentStatus.Completed, [], apptSnapshot).Name);
         Assert.Equal(expectedHpUuid, await ScalarStringAsync(v2, $"""SELECT provider_id::text FROM public.consultations WHERE patient_id = '{auth0PatientId}' """));
         Assert.Equal("I10", await ScalarStringAsync(v2, $"""SELECT icd10code FROM public.consultations WHERE patient_id = '{auth0PatientId}' """));
         Assert.True((await ScalarStringAsync(v2, $"""SELECT assessment FROM public.consultations WHERE patient_id = '{auth0PatientId}' """))!.Length > 500);
@@ -1204,6 +1213,146 @@ public sealed class Track2AndCdcIntegrationTests
         Assert.Equal(SyncRunStatus.Completed, incLegacy.Status);
         Assert.Equal(azure1Avatar, await ScalarStringAsync(v2, $"SELECT avatar_url FROM public.patients WHERE id = '{pid3}'"));
         Assert.Equal(0, await fx.Ledger.CountOpenConflictsAsync(binding.Id));
+    }
+
+    [Fact]
+    public async Task Track2_PatientAppointment_PopulatesDoctorName_FallsBackToConsultationHp_AndBackfillsLegacyRows()
+    {
+        await using var fx = await CreateInitializedTrack2FixtureAsync();
+        var binding = await CreateScopedTrack2BindingAsync(fx, "Track2 Appointment Provider Attribution");
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."Clinic" (id, name) VALUES (101, 'Clinic 101 Main') ON CONFLICT (id) DO NOTHING;
+            INSERT INTO public."Service" (id, name) VALUES (1, 'Primary Care');
+            INSERT INTO public."User" (id, "userId", "firstName", "lastName", "isActive")
+            VALUES
+                (9501, 'user_clerk_9501', 'Appt', 'Patient', true),
+                (9502, 'auth0|doc_9502', 'Doctor', 'ClinicianOne', true);
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId") VALUES (9501, 101, 9501);
+            INSERT INTO public."HealthcareProvider" (id, "userId") VALUES (9701, 9502);
+            INSERT INTO public."HPProfile" (id, "healthcareProviderId", title, name, suffix) VALUES (1, 9701, 'Dr.', 'ClinicianOne', 'MD');
+
+            -- Appt 9801: explicit preferredAppointee
+            INSERT INTO public."Appointment" (id, "clinicId", subject, complaint, "caseNumber")
+            VALUES (9801, 101, 'Annual Check', 'Cough', 'CASE-9801');
+            INSERT INTO public."AppointmentRequester" (id, "appointmentId", "userId") VALUES (1, 9801, 9501);
+            INSERT INTO public."AppointmentAttribute" (id, "appointmentId", date, "timeStart", "maxDuration", status, "serviceId", "preferredAppointee")
+            VALUES (1, 9801, '2026-03-01', '09:00', 30, 'COMPLETED', 1, 9701);
+
+            -- Appt 9802: no preferredAppointee/routing/tag; physician only attached via ConsultationTicketHP
+            INSERT INTO public."Appointment" (id, "clinicId", subject, complaint, "caseNumber")
+            VALUES (9802, 101, 'Follow-up', 'Headache', 'CASE-9802');
+            INSERT INTO public."AppointmentRequester" (id, "appointmentId", "userId") VALUES (2, 9802, 9501);
+            INSERT INTO public."AppointmentAttribute" (id, "appointmentId", date, "timeStart", "maxDuration", status, "serviceId", "preferredAppointee")
+            VALUES (2, 9802, '2026-03-02', '10:30', 20, 'COMPLETED', 1, NULL);
+            INSERT INTO public."ConsultationTicket" (id, "clinicId", "clinicPatientId", "appointmentId", subject, "isActive")
+            VALUES (9902, 101, 9501, 9802, 'Consult 9802', true);
+            INSERT INTO public."ConsultationTicketHP" (id, "consultationTicketId", "hpId") VALUES (1, 9902, 9701);
+
+            -- Appt 9803: explicit preferredAppointee, used to test V2-wins preservation on legacy-hashed rows
+            INSERT INTO public."Appointment" (id, "clinicId", subject, complaint, "caseNumber")
+            VALUES (9803, 101, 'Cardio Check', 'Palpitations', 'CASE-9803');
+            INSERT INTO public."AppointmentRequester" (id, "appointmentId", "userId") VALUES (3, 9803, 9501);
+            INSERT INTO public."AppointmentAttribute" (id, "appointmentId", date, "timeStart", "maxDuration", status, "serviceId", "preferredAppointee")
+            VALUES (3, 9803, '2026-03-03', '11:00', 30, 'RECEIVED', 1, 9701);
+            """);
+
+        var run1 = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false, triggeredBy: "test-appt-provider-1", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run1.Status);
+
+        var expectedHpUuid = DeterministicUuid.Create(DeterministicUuid.ClinicNamespace, "v1_hp:9701");
+        var appt9801Id = DeterministicUuid.SharedAppointmentId(V2ClinicId, 9801);
+        var appt9802Id = DeterministicUuid.SharedAppointmentId(V2ClinicId, 9802);
+        var appt9803Id = DeterministicUuid.SharedAppointmentId(V2ClinicId, 9803);
+
+        await using var v2 = new NpgsqlConnection(fx.PatientConnectionString);
+        await v2.OpenAsync();
+
+        foreach (var aid in new[] { appt9801Id, appt9802Id, appt9803Id })
+        {
+            Assert.Equal(expectedHpUuid.ToString("D"), await ScalarStringAsync(v2, $"SELECT provider_id::text FROM public.appointments WHERE id = '{aid}'"));
+            var rawJson = await ScalarStringAsync(v2, $"SELECT raw_json FROM public.appointments WHERE id = '{aid}'");
+            var snapshot = AppointmentProviderResolver.TryDeserializeSnapshot(rawJson);
+            Assert.NotNull(snapshot);
+            Assert.Equal("Dr. ClinicianOne MD", snapshot!.Provider.Name);
+            Assert.Equal("Dr. ClinicianOne MD", AppointmentProviderResolver.ResolveProviderSnapshot(
+                expectedHpUuid, AppointmentStatus.Completed, [], snapshot).Name);
+        }
+
+        // Simulate a legacy pre-fix migrated row for 9801 (raw_json = '{}' + legacy 9-field hash omitting provider_name)
+        // AND a legacy-hashed row for 9803 where V2 already wrote a concrete provider name ("Dr. V2 Assigned").
+        static async Task<string> ComputeLegacy9FieldHashAsync(NpgsqlConnection conn, Guid id)
+        {
+            await using var cmd = new NpgsqlCommand("""
+                SELECT provider_id, subject, chief_complaint, service_type, notes, scheduled_at, duration_minutes, status, checked_in_at
+                FROM public.appointments WHERE id = @id
+                """, conn);
+            cmd.Parameters.AddWithValue("id", id);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            var schedUtc = new DateTimeOffset(DateTime.SpecifyKind(r.GetDateTime(5), DateTimeKind.Utc));
+            string? chkinUtc = r.IsDBNull(8)
+                ? null
+                : new DateTimeOffset(DateTime.SpecifyKind(r.GetDateTime(8), DateTimeKind.Utc)).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+
+            return DeterministicUuid.ComputeCanonicalHash(new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["provider_id"] = r.GetGuid(0).ToString("D"),
+                ["subject"] = r.IsDBNull(1) ? null : r.GetString(1),
+                ["chief_complaint"] = r.IsDBNull(2) ? null : r.GetString(2),
+                ["service_type"] = r.IsDBNull(3) ? null : r.GetString(3),
+                ["notes"] = r.IsDBNull(4) ? null : r.GetString(4),
+                ["scheduled_at"] = schedUtc.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture),
+                ["duration_minutes"] = r.GetInt32(6).ToString(CultureInfo.InvariantCulture),
+                ["status"] = r.GetString(7),
+                ["checked_in_at"] = chkinUtc
+            });
+        }
+
+        var legacyHash9801 = await ComputeLegacy9FieldHashAsync(v2, appt9801Id);
+        var legacyHash9803 = await ComputeLegacy9FieldHashAsync(v2, appt9803Id);
+
+        var v2AssignedRawJson = JsonSerializer.Serialize(new
+        {
+            Provider = new { Id = expectedHpUuid.ToString("D"), Name = "Dr. V2 Assigned" }
+        });
+        await using (var resetEmptyCmd = new NpgsqlCommand("UPDATE public.appointments SET raw_json = '{}' WHERE id = @id", v2))
+        {
+            resetEmptyCmd.Parameters.AddWithValue("id", appt9801Id);
+            await resetEmptyCmd.ExecuteNonQueryAsync();
+        }
+        await using (var updV2Cmd = new NpgsqlCommand("UPDATE public.appointments SET raw_json = @rj WHERE id = @id", v2))
+        {
+            updV2Cmd.Parameters.AddWithValue("rj", v2AssignedRawJson);
+            updV2Cmd.Parameters.AddWithValue("id", appt9803Id);
+            await updV2Cmd.ExecuteNonQueryAsync();
+        }
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.SyncConnectionString, $"""
+            UPDATE sync_row_hashes
+            SET v1_payload_hash = '{legacyHash9801}', v2_expected_hash = '{legacyHash9801}'
+            WHERE binding_id = '{binding.Id}' AND entity_type = 'PatientAppointment' AND v1_id = '9801';
+
+            UPDATE sync_row_hashes
+            SET v1_payload_hash = '{legacyHash9803}', v2_expected_hash = '{legacyHash9803}'
+            WHERE binding_id = '{binding.Id}' AND entity_type = 'PatientAppointment' AND v1_id = '9803';
+            """);
+
+        var run2 = await fx.Coordinator.ExecuteAsync(
+            binding.Id, SyncRunMode.Backfill, sampleLimit: null, forceV1OnConflict: false, triggeredBy: "test-appt-provider-backfill", ct: CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run2.Status);
+        var sum2 = JsonSerializer.Deserialize<SyncRunSummary>(run2.Summary.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var apptCounter2 = sum2.For("PatientAppointment");
+        Assert.Equal(1, apptCounter2.Updated);
+        Assert.Equal(1, apptCounter2.SkippedV2Wins);
+        Assert.Equal(1, apptCounter2.Unchanged);
+
+        // 9801 backfilled cleanly without conflict; 9803 preserved V2's concrete provider name
+        Assert.Equal("Dr. ClinicianOne MD", Track2PatientSyncEngine.ExtractAppointmentProviderNameFromRawJson(
+            await ScalarStringAsync(v2, $"SELECT raw_json FROM public.appointments WHERE id = '{appt9801Id}'")));
+        Assert.Equal("Dr. V2 Assigned", Track2PatientSyncEngine.ExtractAppointmentProviderNameFromRawJson(
+            await ScalarStringAsync(v2, $"SELECT raw_json FROM public.appointments WHERE id = '{appt9803Id}'")));
     }
 
     // -------------------------------------------------------------------------
