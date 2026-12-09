@@ -139,6 +139,12 @@ describe('Part 1 Post-Audit Runtime & CI Hardening', () => {
       process.env.GOOGLE_SERVICES_JSON = sampleGsPath;
       process.env.IOS_SHARED_PREVIEW_BUNDLE_ID = 'true';
       delete process.env.APP_VARIANT;
+      delete process.env.APP_TAG;
+      delete process.env.GIT_TAG;
+      delete process.env.EAS_BUILD_GIT_COMMIT_REF;
+      delete process.env.GIT_BRANCH;
+      delete process.env.GITHUB_REF;
+      delete process.env.GITHUB_REF_NAME;
       delete process.env.IOS_BUNDLE_IDENTIFIER;
       delete process.env.IOS_BUNDLE_ID;
       delete process.env.EAS_BUILD;
