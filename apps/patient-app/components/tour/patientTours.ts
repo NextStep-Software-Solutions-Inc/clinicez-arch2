@@ -58,7 +58,7 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.home.healthPass',
           badge: 'Check-In',
           placement: 'bottom',
-          skipIfMissing: true,
+          onBeforeEnter: () => ctx.navigateToHome?.(),
           title: 'Your Digital Health Pass',
           description:
             'Tap your Health Pass anytime to show your clinic QR code at check-in or quickly review your blood type and emergency profile.',
@@ -68,7 +68,7 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.home.quickActions',
           badge: 'Shortcuts',
           placement: 'bottom',
-          skipIfMissing: true,
+          onBeforeEnter: () => ctx.navigateToHome?.(),
           title: 'One-Tap Quick Actions',
           description:
             'Book an appointment, find partner clinics, log home vitals, or share medical records securely in one tap.',
@@ -78,7 +78,7 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.home.appointments',
           badge: 'Home · Visits',
           placement: 'top',
-          skipIfMissing: true,
+          onBeforeEnter: () => ctx.navigateToHome?.(),
           title: 'Upcoming Appointments',
           description:
             'Track upcoming clinic bookings, get turn-by-turn directions, and stay updated on visit confirmations right from Home.',
@@ -88,7 +88,7 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.home.vitals',
           badge: 'Home · Health',
           placement: 'top',
-          skipIfMissing: true,
+          onBeforeEnter: () => ctx.navigateToHome?.(),
           title: 'Recent Vitals & Daily Schedule',
           description:
             'Log blood pressure, heart rate, glucose, and sleep trends, and track today’s medication reminders.',
@@ -98,7 +98,6 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.records.list',
           badge: 'Records Tab',
           placement: 'bottom',
-          skipIfMissing: true,
           onBeforeEnter: () => ctx.navigateToRecords?.(),
           title: 'Health Records & Lab Vault',
           description:
@@ -109,7 +108,6 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.appointments.list',
           badge: 'Appointments Tab',
           placement: 'bottom',
-          skipIfMissing: true,
           onBeforeEnter: () => ctx.navigateToAppointments?.(),
           title: 'Appointments & Teleconsults',
           description:
@@ -120,7 +118,6 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.messages.inbox',
           badge: 'Messages Tab',
           placement: 'bottom',
-          skipIfMissing: true,
           onBeforeEnter: () => ctx.navigateToMessages?.(),
           title: 'Clinic Care Team Inbox',
           description:
@@ -152,7 +149,6 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.records.list',
           badge: 'Records',
           placement: 'bottom',
-          skipIfMissing: true,
           onBeforeEnter: () => ctx.navigateToRecords?.(),
           title: 'Health Records & Sharing',
           description:
@@ -173,7 +169,6 @@ export function buildPatientTours(ctx: PatientTourContextConfig): TourDefinition
           targetId: 'patient.appointments.list',
           badge: 'Appointments',
           placement: 'bottom',
-          skipIfMissing: true,
           onBeforeEnter: () => ctx.navigateToAppointments?.(),
           title: 'Appointments & Teleconsult',
           description:

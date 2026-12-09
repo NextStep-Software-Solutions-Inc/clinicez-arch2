@@ -74,6 +74,34 @@ describe('buildClinicTours', () => {
       'clinic-full-workflow',
     ]);
   });
+
+  it('defines onBeforeEnter and avoids skipIfMissing on all Complete Clinic Workflow Tour steps', () => {
+    const navigated: string[] = [];
+    const tours = buildClinicTours({
+      role: 'Admin',
+      permissions: [],
+      can: () => false,
+      isWorkstation: true,
+      navigate: (route) => navigated.push(route),
+    });
+    const workflow = tours.find((t) => t.id === 'clinic-full-workflow');
+    expect(workflow).toBeDefined();
+    for (const step of workflow?.steps ?? []) {
+      expect(step.skipIfMissing).not.toBe(true);
+      expect(typeof step.onBeforeEnter).toBe('function');
+      step.onBeforeEnter?.();
+    }
+    expect(navigated).toEqual([
+      'Dashboard',
+      'Dashboard',
+      'Patients',
+      'Consultations',
+      'Appointments',
+      'Billing',
+      'Billing',
+      'Dashboard',
+    ]);
+  });
 });
 
 describe('clinicTourSampleData', () => {

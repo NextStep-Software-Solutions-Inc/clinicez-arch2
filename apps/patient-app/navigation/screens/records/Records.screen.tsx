@@ -74,6 +74,8 @@ import {
   pullDocumentChanges,
 } from '../../../services/sync/documentsSyncService';
 import { dialog } from '../../../utils/dialog';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isPatientTourSampleId, SAMPLE_FILES_LIST } from '../../../components/tour';
 
 type ClinicFilterId =
   | 'all'
@@ -244,6 +246,15 @@ export default function RecordsScreen() {
     refresh: refreshUploads,
     mutate,
   } = useFilesBrowser(patientId, null, '');
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const effectiveUploads = useMemo(
+    () =>
+      isTourSample && (!contents?.files || contents.files.length === 0)
+        ? SAMPLE_FILES_LIST
+        : (contents?.files ?? []),
+    [isTourSample, contents?.files],
+  );
 
   const refreshUploadsRef = useRef(refreshUploads);
   refreshUploadsRef.current = refreshUploads;
@@ -592,14 +603,12 @@ export default function RecordsScreen() {
 
   // Uploaded files filtered by category + keyword search
   const filteredUploads = useMemo(() => {
-    const files = contents?.files ?? [];
-    return filterAndSearchRecords(files, activeUploadCategory, searchQuery);
-  }, [contents?.files, activeUploadCategory, searchQuery]);
+    return filterAndSearchRecords(effectiveUploads, activeUploadCategory, searchQuery);
+  }, [effectiveUploads, activeUploadCategory, searchQuery]);
 
   const categoryCounts = useMemo(() => {
-    const allFiles = contents?.files ?? [];
-    const counts: Partial<Record<CategoryFilterId, number>> = { all: allFiles.length };
-    for (const file of allFiles) {
+    const counts: Partial<Record<CategoryFilterId, number>> = { all: effectiveUploads.length };
+    for (const file of effectiveUploads) {
       if (matchesCategoryFilter(file, 'lab_results'))
         counts.lab_results = (counts.lab_results ?? 0) + 1;
       if (matchesCategoryFilter(file, 'prescriptions'))
@@ -612,18 +621,17 @@ export default function RecordsScreen() {
         counts.outside_uploads = (counts.outside_uploads ?? 0) + 1;
     }
     return counts;
-  }, [contents?.files]);
+  }, [effectiveUploads]);
 
   const { pendingUploadCount, failedUploadCount } = useMemo(() => {
-    const files = contents?.files ?? [];
     let pending = 0;
     let failed = 0;
-    for (const file of files) {
+    for (const file of effectiveUploads) {
       if (file.syncStatus === 'queued' || file.syncStatus === 'syncing') pending += 1;
       else if (file.syncStatus === 'failed') failed += 1;
     }
     return { pendingUploadCount: pending, failedUploadCount: failed };
-  }, [contents?.files]);
+  }, [effectiveUploads]);
 
   const showTrendsStrip =
     segmentIndex === 0 &&
@@ -1123,47 +1131,49 @@ export default function RecordsScreen() {
           </View>
 
           {/* Search Bar & Two-Segment Switcher */}
-          <View style={{ gap: spacing.md }}>
-            <SearchBar
-              variant="pill"
-              size="lg"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              onClear={() => setSearchQuery('')}
-              placeholder="Search records, labs, prescriptions..."
-              accessibilityLabel="Search health records"
-            />
-
-            <SegmentedControl
-              options={['Clinic Documents', 'My Uploads']}
-              selectedIndex={segmentIndex}
-              onChange={handleSegmentChange}
-            />
-
-            {segmentIndex === 0 ? (
-              <FilterChipBar<ClinicFilterId>
-                showZeroCount
-                items={clinicFilterItems}
-                selectedKey={clinicFilter}
-                onSelect={setClinicFilter}
-                style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}
-                contentContainerStyle={
-                  isCompact ? { gap: spacing.sm, paddingHorizontal: layout.horizontalPadding } : undefined
-                }
+          <TourTarget id="patient.records.list">
+            <View style={{ gap: spacing.md }}>
+              <SearchBar
+                variant="pill"
+                size="lg"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                onClear={() => setSearchQuery('')}
+                placeholder="Search records, labs, prescriptions..."
+                accessibilityLabel="Search health records"
               />
-            ) : (
-              <View style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}>
-                <CategoryPillBar
-                  selectedCategory={activeUploadCategory}
-                  onSelectCategory={setActiveUploadCategory}
-                  counts={categoryCounts}
+
+              <SegmentedControl
+                options={['Clinic Documents', 'My Uploads']}
+                selectedIndex={segmentIndex}
+                onChange={handleSegmentChange}
+              />
+
+              {segmentIndex === 0 ? (
+                <FilterChipBar<ClinicFilterId>
+                  showZeroCount
+                  items={clinicFilterItems}
+                  selectedKey={clinicFilter}
+                  onSelect={setClinicFilter}
+                  style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}
                   contentContainerStyle={
                     isCompact ? { gap: spacing.sm, paddingHorizontal: layout.horizontalPadding } : undefined
                   }
                 />
-              </View>
-            )}
-          </View>
+              ) : (
+                <View style={isCompact ? { marginHorizontal: -layout.horizontalPadding } : undefined}>
+                  <CategoryPillBar
+                    selectedCategory={activeUploadCategory}
+                    onSelectCategory={setActiveUploadCategory}
+                    counts={categoryCounts}
+                    contentContainerStyle={
+                      isCompact ? { gap: spacing.sm, paddingHorizontal: layout.horizontalPadding } : undefined
+                    }
+                  />
+                </View>
+              )}
+            </View>
+          </TourTarget>
 
           {hasActiveSearch ? (
             <View style={{ marginTop: spacing.sm }}>
@@ -1282,16 +1292,24 @@ export default function RecordsScreen() {
                               item={file}
                               fullBleed={Platform.OS !== 'web' || isCompact}
                               showDivider={index < filteredUploads.length - 1}
-                              onPress={() =>
+                              onPress={() => {
+                                if (isPatientTourSampleId(file.id)) return;
                                 navigation.navigate('FileViewerScreen', {
                                   fileId: file.id,
                                   fileName: file.name,
                                   mimeType: file.mimeType,
-                                })
-                              }
-                              onRename={() => setRenameTarget({ id: file.id, initialName: file.name })}
-                              onShare={() => handleShareFile(file.id, file.name)}
+                                });
+                              }}
+                              onRename={() => {
+                                if (isPatientTourSampleId(file.id)) return;
+                                setRenameTarget({ id: file.id, initialName: file.name });
+                              }}
+                              onShare={() => {
+                                if (isPatientTourSampleId(file.id)) return;
+                                handleShareFile(file.id, file.name);
+                              }}
                               onDelete={async () => {
+                                if (isPatientTourSampleId(file.id)) return;
                                 const confirmed = await dialog.confirm({
                                   title: 'Delete Record',
                                   message: `Are you sure you want to delete ${file.name}?`,

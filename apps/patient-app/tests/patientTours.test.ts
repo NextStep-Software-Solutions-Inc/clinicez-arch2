@@ -28,6 +28,37 @@ describe('buildPatientTours', () => {
     expect(navStep?.placement).toBe('right');
   });
 
+  it('defines deterministic screen navigation on every Quick Tour step without skipIfMissing cascades', () => {
+    const visited: string[] = [];
+    const tours = buildPatientTours({
+      isWebWorkstation: true,
+      navigateToHome: () => visited.push('home'),
+      navigateToRecords: () => visited.push('records'),
+      navigateToAppointments: () => visited.push('appointments'),
+      navigateToMessages: () => visited.push('messages'),
+    });
+    const homeTour = tours.find((t) => t.id === 'patient-home-tour');
+    expect(homeTour?.steps).toHaveLength(9);
+
+    for (const step of homeTour?.steps ?? []) {
+      expect(step.skipIfMissing).not.toBe(true);
+      expect(typeof step.onBeforeEnter).toBe('function');
+      step.onBeforeEnter?.();
+    }
+
+    expect(visited).toEqual([
+      'home',
+      'home',
+      'home',
+      'home',
+      'home',
+      'records',
+      'appointments',
+      'messages',
+      'home',
+    ]);
+  });
+
   it('falls back to centered navigation summary on native mobile', () => {
     const tours = buildPatientTours({ isWebWorkstation: false });
     const homeTour = tours.find((t) => t.id === 'patient-home-tour');
