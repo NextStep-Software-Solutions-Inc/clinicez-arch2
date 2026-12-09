@@ -3518,6 +3518,8 @@ export interface DuplicateMatch {
   matchReason: string;
   similarityScore?: number | null;
   confidence?: 'High' | 'Medium' | 'Low' | null;
+  activeQueueTicket?: string | null;
+  activeQueueStatus?: string | null;
 }
 
 export interface DuplicatePatientCheckResult {
