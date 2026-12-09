@@ -742,14 +742,18 @@ async function cacheServerDashboardToSqlite(
         },
       });
 
-    if (remote.healthPass.bloodGroupDisplay || remote.healthPass.avatarUrl) {
+    const nextAvatarUrl = remote.healthPass.avatarUrl ?? null;
+    const avatarChanged =
+      remote.healthPass.avatarUrl !== undefined &&
+      existingPatients[0].avatarUrl !== nextAvatarUrl;
+    if (remote.healthPass.bloodGroupDisplay || avatarChanged) {
       await originalDb
         .update(patients)
         .set({
           ...(remote.healthPass.bloodGroupDisplay
             ? { bloodType: remote.healthPass.bloodGroupDisplay }
             : {}),
-          ...(remote.healthPass.avatarUrl ? { avatarUrl: remote.healthPass.avatarUrl } : {}),
+          ...(avatarChanged ? { avatarUrl: nextAvatarUrl } : {}),
           updatedAt: now,
         })
         .where(eq(patients.id, patientId));

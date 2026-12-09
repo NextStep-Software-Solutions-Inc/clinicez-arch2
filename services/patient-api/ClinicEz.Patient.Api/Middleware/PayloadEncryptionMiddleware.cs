@@ -58,6 +58,7 @@ public sealed class PayloadEncryptionMiddleware
             || context.Request.Path.StartsWithSegments("/hubs/sync", StringComparison.OrdinalIgnoreCase)
             || path.EndsWith("/pdf", StringComparison.OrdinalIgnoreCase)
             || path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
+            || (HttpMethods.IsGet(context.Request.Method) && path.EndsWith("/avatar", StringComparison.OrdinalIgnoreCase))
             || context.WebSockets.IsWebSocketRequest)
         {
             await _next(context);
