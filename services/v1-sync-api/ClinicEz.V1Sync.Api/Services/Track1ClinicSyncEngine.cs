@@ -2929,7 +2929,93 @@ public sealed class Track1ClinicSyncEngine
             }
         }
 
+        if (!isDryRun && _connections.HasPatientDb && activeCohortUserIds.Count > 0)
+        {
+            await BackfillPatientCloudLinksFromPatientDbAsync(v1, v2, v2ClinicId, activeCohortUserIds, ct);
+        }
+
         return (patientNames, activeCohortUserIds);
+    }
+
+    private async Task BackfillPatientCloudLinksFromPatientDbAsync(
+        NpgsqlConnection v1,
+        NpgsqlConnection clinicDb,
+        Guid v2ClinicId,
+        List<int> activeCohortUserIds,
+        CancellationToken ct)
+    {
+        await using var patientDb = await _connections.OpenPatientDbAsync(ct);
+        if (!await TableExistsAsync(patientDb, "patients", ct)) return;
+
+        var clerkByUid = new Dictionary<int, string>();
+        var clerkToUid = new Dictionary<string, int>(StringComparer.Ordinal);
+        await using (var uCmd = new NpgsqlCommand("""
+            SELECT id, "userId"
+            FROM public."User"
+            WHERE id = ANY(@ids) AND "userId" IS NOT NULL AND BTRIM("userId") <> ''
+            """, v1))
+        {
+            uCmd.Parameters.AddWithValue("ids", activeCohortUserIds.ToArray());
+            await using var ur = await uCmd.ExecuteReaderAsync(ct);
+            while (await ur.ReadAsync(ct))
+            {
+                var uid = ur.GetInt32(0);
+                var sub = ur.GetString(1).Trim();
+                if (sub.StartsWith("user_", StringComparison.Ordinal))
+                {
+                    clerkByUid[uid] = sub;
+                    clerkToUid.TryAdd(sub, uid);
+                }
+            }
+        }
+
+        var detIdToUid = new Dictionary<Guid, int>(activeCohortUserIds.Count);
+        foreach (var uid in activeCohortUserIds)
+        {
+            detIdToUid[DeterministicUuid.PatientAccountId(uid)] = uid;
+        }
+
+        var detIds = detIdToUid.Keys.ToArray();
+        var clerkIds = clerkToUid.Keys.ToArray();
+        var linksByUid = new Dictionary<int, (Guid ClinicPatientId, Guid CloudPatientId, string? ClinicEzId)>();
+
+        await using (var pCmd = new NpgsqlCommand("""
+            SELECT id, clinic_ez_id, clerk_user_id
+            FROM public.patients
+            WHERE is_deleted = false
+              AND (id = ANY(@detIds) OR (cardinality(@clerkIds) > 0 AND clerk_user_id = ANY(@clerkIds)))
+            """, patientDb))
+        {
+            pCmd.Parameters.AddWithValue("detIds", detIds);
+            pCmd.Parameters.AddWithValue("clerkIds", clerkIds);
+            await using var pr = await pCmd.ExecuteReaderAsync(ct);
+            while (await pr.ReadAsync(ct))
+            {
+                var cloudId = pr.GetGuid(0);
+                var ezId = pr.IsDBNull(1) ? null : pr.GetString(1);
+                var clerkId = pr.IsDBNull(2) ? null : pr.GetString(2);
+
+                int? matchedUid = null;
+                if (!string.IsNullOrWhiteSpace(clerkId) && clerkToUid.TryGetValue(clerkId.Trim(), out var clerkUid))
+                {
+                    matchedUid = clerkUid;
+                }
+                else if (detIdToUid.TryGetValue(cloudId, out var detUid))
+                {
+                    matchedUid = detUid;
+                }
+
+                if (matchedUid.HasValue)
+                {
+                    linksByUid[matchedUid.Value] = (
+                        DeterministicUuid.ClinicPatientId(v2ClinicId, matchedUid.Value),
+                        cloudId,
+                        ezId);
+                }
+            }
+        }
+
+        await SyncTransforms.BackfillClinicPatientCloudLinksAsync(clinicDb, v2ClinicId, linksByUid.Values.ToArray(), ct);
     }
 
     // -------------------------------------------------------------------------
@@ -4322,7 +4408,10 @@ public sealed class Track1ClinicSyncEngine
         var v2ClinicId = binding.V2ClinicId!.Value;
         var v2TenantId = binding.V2TenantId!;
         var hasConsultPortalAttestedAt = await ColumnExistsAsync(v2, "Consultations", "PortalAttestedAt", ct);
-        var consultPortalAttestResetSql = hasConsultPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty;
+        var hasConsultPatientDocSyncedAt = await ColumnExistsAsync(v2, "Consultations", "PatientDocumentSyncedAt", ct);
+        var consultPortalAttestResetSql = string.Concat(
+            hasConsultPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty,
+            hasConsultPatientDocSyncedAt ? "\"PatientDocumentSyncedAt\"=NULL," : string.Empty);
         var apptToQueue = new Dictionary<int, Guid>();
         var consultToQueue = new Dictionary<int, Guid>();
 
@@ -5556,6 +5645,7 @@ public sealed class Track1ClinicSyncEngine
         var hasConsultRxNumber = await ColumnExistsAsync(v2, "Consultations", "PrescriptionNumber", ct);
         var hasConsultRxDispensedAt = await ColumnExistsAsync(v2, "Consultations", "RxDispensedAt", ct);
         var hasConsultPortalAttestedAt = await ColumnExistsAsync(v2, "Consultations", "PortalAttestedAt", ct);
+        var hasConsultPatientDocSyncedAt = await ColumnExistsAsync(v2, "Consultations", "PatientDocumentSyncedAt", ct);
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
         {
@@ -5626,9 +5716,7 @@ public sealed class Track1ClinicSyncEngine
                     var unit = SyncTransforms.CleanRequired(GetStr(r, 12), "unit", 50);
                     var freq = SyncTransforms.Clean(GetStr(r, 11), 50) ?? "As directed";
                     var notes = SyncTransforms.Clean(GetStr(r, 13)) ?? SyncTransforms.Clean(GetStr(r, 6));
-                    var sig = string.Join(" ", new[] { dosage, freq, notes }.Where(x => !string.IsNullOrWhiteSpace(x)));
-                    if (string.IsNullOrWhiteSpace(sig)) sig = "As directed";
-                    if (sig.Length > 255) sig = sig[..255];
+                    var sig = SyncTransforms.BuildPrescriptionSig(GetStr(r, 10), GetStr(r, 11), GetStr(r, 13), GetStr(r, 6));
 
                     var qty = r.IsDBNull(15) ? 1 : Math.Max(1, r.GetInt32(15));
                     var durDays = r.IsDBNull(14) ? (int?)null : r.GetInt32(14);
@@ -5973,6 +6061,7 @@ public sealed class Track1ClinicSyncEngine
                             }
                         }
                         if (hasConsultPortalAttestedAt) setClauses.Add("\"PortalAttestedAt\"=NULL");
+                        if (hasConsultPatientDocSyncedAt) setClauses.Add("\"PatientDocumentSyncedAt\"=NULL");
 
                         if (setClauses.Count == 0) continue;
 
@@ -6043,7 +6132,10 @@ public sealed class Track1ClinicSyncEngine
         var v2ClinicId = binding.V2ClinicId!.Value;
         var v2TenantId = binding.V2TenantId!;
         var hasLabOrderPortalAttestedAt = await ColumnExistsAsync(v2, "LabOrders", "PortalAttestedAt", ct);
-        var labOrderPortalAttestResetSql = hasLabOrderPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty;
+        var hasLabOrderPatientDocSyncedAt = await ColumnExistsAsync(v2, "LabOrders", "PatientDocumentSyncedAt", ct);
+        var labOrderPortalAttestResetSql = string.Concat(
+            hasLabOrderPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty,
+            hasLabOrderPatientDocSyncedAt ? "\"PatientDocumentSyncedAt\"=NULL," : string.Empty);
         bool RunSection(string et) => targetEntityTypeFilter is null || string.Equals(targetEntityTypeFilter, et, StringComparison.OrdinalIgnoreCase);
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
@@ -6318,7 +6410,10 @@ public sealed class Track1ClinicSyncEngine
         var v2ClinicId = binding.V2ClinicId!.Value;
         var v2TenantId = binding.V2TenantId!;
         var hasMcPortalAttestedAt = await ColumnExistsAsync(v2, "MedicalCertificates", "PortalAttestedAt", ct);
-        var mcPortalAttestResetSql = hasMcPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty;
+        var hasMcPatientDocSyncedAt = await ColumnExistsAsync(v2, "MedicalCertificates", "PatientDocumentSyncedAt", ct);
+        var mcPortalAttestResetSql = string.Concat(
+            hasMcPortalAttestedAt ? "\"PortalAttestedAt\"=NULL," : string.Empty,
+            hasMcPatientDocSyncedAt ? "\"PatientDocumentSyncedAt\"=NULL," : string.Empty);
 
         await foreach (var chunk in EnumerateBatchesAsync(cohortUserIds, ct))
         {

@@ -782,4 +782,27 @@ public sealed class SyncTransformsAndDeterminismTests
     {
         Track2PatientSyncEngine.ExtractAppointmentProviderNameFromRawJson(rawJson).Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData("50 mg", null, null, null, 255, "50 mg As directed")]
+    [InlineData(null, null, null, null, 255, "As directed")]
+    [InlineData("500mg", "q6h PRN", "For fever", null, 255, "500mg q6h PRN For fever")]
+    [InlineData("50 mg", "BID", null, "Take with meals", 100, "50 mg BID Take with meals")]
+    [InlineData("50 mg", null, null, null, 10, "50 mg As d")]
+    public void BuildPrescriptionSig_ComposesDosageFrequencyNotesWithSafeFallbackAndMaxLength(
+        string? dosage, string? frequency, string? notes, string? rxRemarks, int maxLength, string expected)
+    {
+        SyncTransforms.BuildPrescriptionSig(dosage, frequency, notes, rxRemarks, maxLength).Should().Be(expected);
+    }
+
+    [Fact]
+    public void BuildFallbackPrescriptionNumber_IsDeterministicWithoutV1Suffix()
+    {
+        var issuedAt = new DateTimeOffset(2026, 9, 9, 8, 0, 0, TimeSpan.Zero);
+        var consultId = Guid.Parse("abcdef12-1111-2222-3333-444444444444");
+
+        var num = SyncTransforms.BuildFallbackPrescriptionNumber(issuedAt, consultId);
+        num.Should().Be("RX-20260909-ABCDEF");
+        num.Should().NotContain("-V1-");
+    }
 }

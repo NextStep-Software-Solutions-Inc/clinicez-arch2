@@ -94,12 +94,6 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
         var verifyUrl = _security.GenerateVerificationUrl(
             VerificationUrlResolver.Resolve(_configuration), "med-cert", cert.CertificateNumber, digest);
 
-        var validFromDate = cert.RestStartDate ?? cert.IssueDate;
-        var validToDate = cert.RestEndDate
-            ?? (cert.RecommendedRestDays is > 0
-                ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
-                : (DateOnly?)null);
-
         byte[]? pdfBytes = null;
         string? pdfFileName = null;
         if (_pdfService != null)
@@ -114,7 +108,7 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
                 _pdfService, cert, patient, doctor, settings);
         }
 
-        await _documents.PublishAsync(new PatientDocumentDraft(
+        if (await _documents.PublishAsync(new PatientDocumentDraft(
             cert.ClinicId,
             cert.PatientId,
             cert.Id,
@@ -124,30 +118,12 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
             Status: "Issued",
             VerificationToken: cert.CertificateNumber,
             VerificationUrl: verifyUrl,
-            Body: new MedicalCertificateIssuedPayload
-            {
-                CertificateId = cert.Id,
-                CertificateNumber = cert.CertificateNumber,
-                PatientId = cert.PatientId,
-                PatientName = cert.PatientName,
-                IssuerTenantId = clinic.TenantId,
-                IssuerFacilityId = clinic.ClinicId.ToString(),
-                IssuerName = clinic.Name,
-                DoctorName = cert.DoctorName,
-                DoctorPrcLicense = cert.PrcLicenseNumber,
-                DoctorPtrNumber = cert.PtrNumber,
-                Purpose = cert.Purpose,
-                Diagnosis = cert.Diagnosis,
-                Remarks = cert.Remarks,
-                RestDays = cert.RecommendedRestDays,
-                ValidFrom = validFromDate.ToDateTime(TimeOnly.MinValue),
-                ValidTo = validToDate?.ToDateTime(TimeOnly.MinValue),
-                IssuedAtUtc = issuedAt,
-                VerificationToken = cert.CertificateNumber,
-                VerificationUrl = verifyUrl
-            },
+            Body: ClinicOfficialDocumentPdfHelper.BuildMedicalCertificateIssuedPayload(cert, clinic, issuedAt, verifyUrl),
             OfficialPdfBytes: pdfBytes,
-            OfficialPdfFileName: pdfFileName), ct);
+            OfficialPdfFileName: pdfFileName), ct))
+        {
+            cert.PatientDocumentSyncedAt = issuedAt;
+        }
     }
 
     public Task<MedicalCertificateDto> Handle(IssueMedicalCertificateCommand request, CancellationToken ct)

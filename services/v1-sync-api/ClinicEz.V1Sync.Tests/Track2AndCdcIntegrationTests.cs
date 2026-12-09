@@ -90,11 +90,14 @@ public sealed class Track2AndCdcIntegrationTests
         Assert.True((await ScalarStringAsync(v2, $"""SELECT assessment FROM public.consultations WHERE patient_id = '{auth0PatientId}' """))!.Length > 500);
 
         // Group B: prescription_documents + prescriptions linkage + invariant integer duration
+        var expectedRxDocId = DeterministicUuid.SharedConsultationId(V2ClinicId, 901).ToString("D");
         var rxDocId = await ScalarStringAsync(v2, $"""SELECT id::text FROM public.prescription_documents WHERE patient_id = '{auth0PatientId}' """);
-        Assert.False(string.IsNullOrEmpty(rxDocId));
+        Assert.Equal(expectedRxDocId, rxDocId);
+        Assert.Equal("RX-001", await ScalarStringAsync(v2, $"""SELECT prescription_number FROM public.prescription_documents WHERE id = '{rxDocId}' """));
         Assert.Equal("Dr. ClinicianOne MD", await ScalarStringAsync(v2, $"""SELECT prescriber_name FROM public.prescription_documents WHERE id = '{rxDocId}' """));
         Assert.Equal("PRC-998877", await ScalarStringAsync(v2, $"""SELECT prescriber_prc_license FROM public.prescription_documents WHERE id = '{rxDocId}' """));
         Assert.Equal(rxDocId, await ScalarStringAsync(v2, $"""SELECT prescription_document_id::text FROM public.prescriptions WHERE patient_id = '{auth0PatientId}' """));
+        Assert.Equal("500mg q6h PRN", await ScalarStringAsync(v2, $"""SELECT frequency FROM public.prescriptions WHERE patient_id = '{auth0PatientId}' """));
         Assert.Equal("5", await ScalarStringAsync(v2, $"""SELECT duration FROM public.prescriptions WHERE patient_id = '{auth0PatientId}' """));
 
         // Group B: medical_certificates real clinician name/PRC/PTR
@@ -332,7 +335,7 @@ public sealed class Track2AndCdcIntegrationTests
         var interopCertId = Guid.NewGuid();
         var interopSlipId = Guid.NewGuid();
 
-        var rxBizId = DeterministicUuid.Create(DeterministicUuid.SharedClinicalNamespace, $"clinic:{V2ClinicId:D}:v1_rxdoc:1");
+        var rxBizId = DeterministicUuid.SharedConsultationId(V2ClinicId, 901);
         var certBizId = DeterministicUuid.SharedMedicalCertificateId(V2ClinicId, 1);
         var reqBizId = DeterministicUuid.SharedLabOrderId(V2ClinicId, "lab", 1);
 
@@ -359,7 +362,7 @@ public sealed class Track2AndCdcIntegrationTests
         Assert.Equal(interopMembershipId, membershipMap["6001"]);
 
         var (conflicts, _) = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open, 50, 0);
-        var rxConflict = Assert.Single(conflicts, c => c.EntityType == "PatientPrescriptionDocument" && c.V1Id == "1");
+        var rxConflict = Assert.Single(conflicts, c => c.EntityType == "PatientPrescriptionDocument" && c.V1Id == "901");
         var certConflict = Assert.Single(conflicts, c => c.EntityType == "PatientMedicalCertificate" && c.V1Id == "1");
         var slipConflict = Assert.Single(conflicts, c => c.EntityType == "PatientLabRequestSlip" && c.V1Id == "lab:1");
         Assert.Equal(interopRxDocId, rxConflict.V2Id);
@@ -368,13 +371,13 @@ public sealed class Track2AndCdcIntegrationTests
 
         // Resolving FORCE_V1 updates the adopted Interop row in place (zero duplicate rows!) & records sync_id_map
         await fx.Coordinator.ResolveConflictAsync(rxConflict.Id, "FORCE_V1", "test-t4", CancellationToken.None);
-        var rxDocMap = await fx.Ledger.GetIdMappingsByV1IdsAsync(binding.Id, "PatientPrescriptionDocument", new[] { "1" });
-        Assert.Equal(interopRxDocId, rxDocMap["1"]);
+        var rxDocMap = await fx.Ledger.GetIdMappingsByV1IdsAsync(binding.Id, "PatientPrescriptionDocument", new[] { "901" });
+        Assert.Equal(interopRxDocId, rxDocMap["901"]);
 
         await using var v2 = new NpgsqlConnection(fx.PatientConnectionString);
         await v2.OpenAsync();
         Assert.Equal(1L, await ScalarInt64Async(v2, "SELECT COUNT(*) FROM public.prescription_documents"));
-        Assert.Equal("RX-1-V1-1", await ScalarStringAsync(v2, $"""SELECT prescription_number FROM public.prescription_documents WHERE id = '{interopRxDocId}' """));
+        Assert.Equal("RX-1", await ScalarStringAsync(v2, $"""SELECT prescription_number FROM public.prescription_documents WHERE id = '{interopRxDocId}' """));
 
         // VitalSign attribution checks
         Assert.Equal(V2ClinicId.ToString("D"), await ScalarStringAsync(v2, $"""SELECT clinic_id::text FROM public.vital_signs WHERE id = '{DeterministicUuid.SharedVitalsId(V2ClinicId, 8001)}' """));
@@ -636,13 +639,15 @@ public sealed class Track2AndCdcIntegrationTests
             INSERT INTO public."HPProfile" (id, "healthcareProviderId", title, name, suffix) VALUES (1, 4701, 'Dr.', 'Prescriber', 'MD');
             INSERT INTO public."ProfessionalDetails" (id, "healthcareProverId", "licenseNumber") VALUES (1, 4701, 'PRC-4002');
             INSERT INTO public."ConsultationTicket" (id, "clinicId", "clinicPatientId", subject, "isActive")
-            VALUES (4901, 101, 4501, 'Rx Consult', true);
+            VALUES
+                (4901, 101, 4501, 'Rx Consult Partial', true),
+                (4902, 101, 4501, 'Rx Consult Full', true);
 
-            -- Partial Rx: 2 active medicines, only Med 1 has MedicineDispenseRecord(isDispensed=true), Med 2 has NULL
+            -- Partial Rx: 2 active medicines on ticket 4901, only Med 1 has MedicineDispenseRecord(isDispensed=true), Med 2 has NULL
             INSERT INTO public."Prescription" (id, "clinicId", "patientId", "consultationTicketId", "hpId", "serialNumber", remarks)
             VALUES
                 (101, 101, 4501, 4901, 4701, 'RX-PARTIAL', 'Partial dispense'),
-                (102, 101, 4501, 4901, 4701, 'RX-FULL', 'Full dispense');
+                (102, 101, 4501, 4902, 4701, 'RX-FULL', 'Full dispense');
 
             INSERT INTO public."Medicine" (id, "prescriptionId", name, "genericName", dosage, frequency, unit, duration, qty)
             VALUES
@@ -663,8 +668,8 @@ public sealed class Track2AndCdcIntegrationTests
 
         await using var v2 = new NpgsqlConnection(fx.PatientConnectionString);
         await v2.OpenAsync();
-        Assert.Equal("Issued", await ScalarStringAsync(v2, "SELECT stage FROM public.prescription_documents WHERE prescription_number = 'RX-PARTIAL-V1-101'"));
-        Assert.Equal("Dispensed", await ScalarStringAsync(v2, "SELECT stage FROM public.prescription_documents WHERE prescription_number = 'RX-FULL-V1-102'"));
+        Assert.Equal("Issued", await ScalarStringAsync(v2, "SELECT stage FROM public.prescription_documents WHERE prescription_number = 'RX-PARTIAL'"));
+        Assert.Equal("Dispensed", await ScalarStringAsync(v2, "SELECT stage FROM public.prescription_documents WHERE prescription_number = 'RX-FULL'"));
     }
 
     [Fact]
@@ -692,7 +697,7 @@ public sealed class Track2AndCdcIntegrationTests
         // Pre-seed diverging Interop prescription_documents row without any ledger hash/map
         var pid5001 = DeterministicUuid.PatientAccountId(5001);
         var interopRxDocId = Guid.NewGuid();
-        var rxBizId = DeterministicUuid.Create(DeterministicUuid.SharedClinicalNamespace, $"clinic:{V2ClinicId:D}:v1_rxdoc:201");
+        var rxBizId = DeterministicUuid.SharedConsultationId(V2ClinicId, 5901);
         await Pg17TestFixture.ExecuteSqlAsync(fx.PatientConnectionString, $"""
             INSERT INTO public.clinics (id, name, tenant_id, specialties_json, required_share_fields_json)
             VALUES ('{V2ClinicId}', 'Clinic 101', '{V2TenantId}', '[]', '[]');
@@ -712,15 +717,15 @@ public sealed class Track2AndCdcIntegrationTests
         Assert.Equal(SyncRunStatus.Completed, run1.Status);
 
         var (conflicts, _) = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open, 50, 0);
-        var rxConflict = Assert.Single(conflicts, c => c.EntityType == "PatientPrescriptionDocument" && c.V1Id == "201");
+        var rxConflict = Assert.Single(conflicts, c => c.EntityType == "PatientPrescriptionDocument" && c.V1Id == "5901");
 
         // Resolve KEEP_V2 -> sync_id_map MUST be populated immediately!
         var keepRes = await fx.Coordinator.ResolveConflictAsync(rxConflict.Id, "KEEP_V2", "test-t10-keep", CancellationToken.None);
         Assert.Equal(SyncConflictStatus.ResolvedKeepV2, keepRes!.Conflict.Status);
 
-        var idMapAfterKeep = await fx.Ledger.GetIdMappingsByV1IdsAsync(binding.Id, "PatientPrescriptionDocument", new[] { "201" });
-        Assert.True(idMapAfterKeep.ContainsKey("201"));
-        Assert.Equal(interopRxDocId, idMapAfterKeep["201"]);
+        var idMapAfterKeep = await fx.Ledger.GetIdMappingsByV1IdsAsync(binding.Id, "PatientPrescriptionDocument", new[] { "5901" });
+        Assert.True(idMapAfterKeep.ContainsKey("5901"));
+        Assert.Equal(interopRxDocId, idMapAfterKeep["5901"]);
 
         var parityAfterKeep = await fx.Coordinator.GetParityReportAsync(binding.Id, CancellationToken.None);
         var rxDocCheck = Assert.Single(parityAfterKeep.Checks, c => c.EntityType == "PrescriptionDocuments");
@@ -745,7 +750,7 @@ public sealed class Track2AndCdcIntegrationTests
         var (shieldConflicts, _) = await fx.Ledger.ListConflictsAsync(binding.Id, SyncConflictStatus.Open, 50, 0);
         Assert.Contains(shieldConflicts, c =>
             c.EntityType == "PatientPrescriptionDocument" &&
-            c.V1Id == "201" &&
+            c.V1Id == "5901" &&
             c.ConflictType == SyncConflictType.V1SoftDeletedShielded);
     }
 
@@ -1353,6 +1358,85 @@ public sealed class Track2AndCdcIntegrationTests
             await ScalarStringAsync(v2, $"SELECT raw_json FROM public.appointments WHERE id = '{appt9801Id}'")));
         Assert.Equal("Dr. V2 Assigned", Track2PatientSyncEngine.ExtractAppointmentProviderNameFromRawJson(
             await ScalarStringAsync(v2, $"SELECT raw_json FROM public.appointments WHERE id = '{appt9803Id}'")));
+    }
+
+    [Fact]
+    public async Task T20_MultiPrescriptionConsultation_MergesIntoOneDocumentPopulatesSigAndSoftDeletesLegacySplitDocs()
+    {
+        await using var fx = await CreateInitializedTrack2FixtureAsync();
+        var binding = await CreateScopedTrack2BindingAsync(fx, "Track2 Multi-Rx Merge & Sig T20");
+
+        await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
+            INSERT INTO public."Clinic" (id, name) VALUES (101, 'Clinic 101 Main') ON CONFLICT (id) DO NOTHING;
+            INSERT INTO public."User" (id, auth0, "firstName", "lastName", "isActive")
+            VALUES
+                (6001, 'auth0|p_6001', 'Ana', 'Mendoza', true),
+                (6002, 'auth0|doc_6002', 'Elena', 'Santos', true);
+            INSERT INTO public."ClinicPatient" (id, "clinicId", "patientId") VALUES (6501, 101, 6001);
+            INSERT INTO public."HealthcareProvider" (id, "userId") VALUES (6701, 6002);
+            INSERT INTO public."HPProfile" (id, "healthcareProviderId", title, name, suffix) VALUES (1, 6701, 'Dr.', 'Santos', 'MD');
+            INSERT INTO public."ProfessionalDetails" (id, "healthcareProverId", "licenseNumber") VALUES (1, 6701, 'PRC-6002');
+            INSERT INTO public."ConsultationTicket" (id, "clinicId", "clinicPatientId", subject, "isActive")
+            VALUES (6901, 101, 6501, 'Unified Consult', true);
+
+            INSERT INTO public."Prescription" (id, "clinicId", "patientId", "consultationTicketId", "hpId", "serialNumber", remarks, "createdAt", "updatedAt")
+            VALUES
+                (301, 101, 6501, 6901, 6701, 'EZN3LIZH0', 'Take with food', '2026-09-01T08:00:00Z', '2026-09-01T08:00:00Z'),
+                (302, 101, 6501, 6901, 6701, 'EZA91B2C3', 'Evening dose', '2026-09-01T08:05:00Z', '2026-09-01T08:05:00Z'),
+                (303, 101, 6501, 6901, 6701, NULL, NULL, '2026-09-01T08:10:00Z', '2026-09-01T08:10:00Z');
+
+            INSERT INTO public."Medicine" (id, "prescriptionId", name, "genericName", dosage, frequency, unit, notes, duration, qty)
+            VALUES
+                (401, 301, 'Losartan', 'Losartan', '50 mg', NULL, 'tablet', NULL, 1, 30),
+                (402, 301, 'Cetirizine', 'Cetirizine', NULL, NULL, 'tablet', NULL, 1, 10),
+                (403, 302, 'Atorvastatin', 'Atorvastatin', '20 mg', 'ODHS', 'tablet', 'Bedtime', 1, 30),
+                (404, 303, 'Vitamin C', 'Ascorbic Acid', '500mg', 'OD', 'tablet', NULL, 7, 14);
+            """);
+
+        // Pre-seed a legacy split v1_rxdoc:302 row from an older sync run to verify self-heal soft-deletion
+        var pid6001 = DeterministicUuid.PatientAccountId(6001);
+        var legacySplitId = Guid.NewGuid();
+        var legacySplitBizId = DeterministicUuid.Create(DeterministicUuid.SharedClinicalNamespace, $"clinic:{V2ClinicId:D}:v1_rxdoc:302");
+        await Pg17TestFixture.ExecuteSqlAsync(fx.PatientConnectionString, $"""
+            INSERT INTO public.clinics (id, name, tenant_id, specialties_json, required_share_fields_json)
+            VALUES ('{V2ClinicId}', 'Clinic 101', '{V2TenantId}', '[]', '[]') ON CONFLICT (id) DO NOTHING;
+            INSERT INTO public.patients (id, client_id, clinic_ez_id, first_name, last_name, consent_to_share_info, created_by)
+            VALUES ('{pid6001}', '{pid6001}', '{DeterministicUuid.GenerateClinicEzId(6001)}', 'Ana', 'Mendoza', true, 'legacy_sync');
+            INSERT INTO public.prescription_documents (
+                id, patient_id, prescription_id, prescription_number, ordering_tenant_id, ordering_facility_id,
+                ordering_facility_name, prescriber_name, prescriber_prc_license, stage, issued_at, has_details, created_by
+            ) VALUES (
+                '{legacySplitId}', '{pid6001}', '{legacySplitBizId}', 'EZA91B2C3-V1-302', '{V2TenantId}', '{V2ClinicId}',
+                'Clinic 101', 'Dr. Santos MD', 'PRC-6002', 'Issued', now(), true, 'v1_sync_engine'
+            );
+            """);
+
+        var run = await fx.Coordinator.ExecuteAsync(binding.Id, SyncRunMode.Backfill, null, false, "test-t20", CancellationToken.None);
+        Assert.Equal(SyncRunStatus.Completed, run.Status);
+
+        await using var v2 = new NpgsqlConnection(fx.PatientConnectionString);
+        await v2.OpenAsync();
+
+        var expectedDocId = DeterministicUuid.SharedConsultationId(V2ClinicId, 6901);
+        Assert.Equal(1L, await ScalarInt64Async(v2, $"""SELECT COUNT(*) FROM public.prescription_documents WHERE patient_id = '{pid6001}' AND is_deleted = false"""));
+        Assert.Equal(expectedDocId.ToString("D"), await ScalarStringAsync(v2, $"""SELECT id::text FROM public.prescription_documents WHERE patient_id = '{pid6001}' AND is_deleted = false"""));
+        Assert.Equal("EZN3LIZH0", await ScalarStringAsync(v2, $"""SELECT prescription_number FROM public.prescription_documents WHERE id = '{expectedDocId}' """));
+
+        // Legacy split doc MUST be soft-deleted automatically
+        Assert.Equal("true", (await ScalarStringAsync(v2, $"""SELECT is_deleted::text FROM public.prescription_documents WHERE id = '{legacySplitId}' """))?.ToLowerInvariant());
+
+        // All 4 medicines belong to the 1 merged prescription_document with populated frequency strings
+        Assert.Equal(4L, await ScalarInt64Async(v2, $"""SELECT COUNT(*) FROM public.prescriptions WHERE prescription_document_id = '{expectedDocId}' AND is_deleted = false"""));
+        Assert.Equal("50 mg As directed", await ScalarStringAsync(v2, $"""SELECT frequency FROM public.prescriptions WHERE id = '{DeterministicUuid.SharedPrescriptionId(V2ClinicId, 401)}' """));
+        Assert.Equal("As directed", await ScalarStringAsync(v2, $"""SELECT frequency FROM public.prescriptions WHERE id = '{DeterministicUuid.SharedPrescriptionId(V2ClinicId, 402)}' """));
+        Assert.Equal("20 mg ODHS", await ScalarStringAsync(v2, $"""SELECT frequency FROM public.prescriptions WHERE id = '{DeterministicUuid.SharedPrescriptionId(V2ClinicId, 403)}' """));
+        Assert.Equal("500mg OD", await ScalarStringAsync(v2, $"""SELECT frequency FROM public.prescriptions WHERE id = '{DeterministicUuid.SharedPrescriptionId(V2ClinicId, 404)}' """));
+
+        var parity = await fx.Coordinator.GetParityReportAsync(binding.Id, CancellationToken.None);
+        var rxDocCheck = Assert.Single(parity.Checks, c => c.EntityType == "PrescriptionDocuments");
+        Assert.Equal(1L, rxDocCheck.V1ExpectedCount);
+        Assert.Equal(1L, rxDocCheck.V2ActualCount);
+        Assert.True(rxDocCheck.IsMatched);
     }
 
     // -------------------------------------------------------------------------

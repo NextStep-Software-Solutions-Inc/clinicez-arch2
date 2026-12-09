@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Application.Features.LabOrders.Commands;
 using ClinicEz.Clinic.Application.Features.LabOrders.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
+using ClinicEz.Clinic.Infrastructure.Services;
 using ClinicEz.Interop.E2E.Support;
 using ClinicEz.Patient.Application.Features.Documents.Queries;
 using ClinicEz.Patient.Application.Features.Sync.Queries.GetSyncChanges;
@@ -19,6 +20,7 @@ using ClinicEz.Shared.Interoperability;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using PatientDomain = ClinicEz.Patient.Domain.Enums;
 
 namespace ClinicEz.Interop.E2E;
@@ -525,6 +527,297 @@ public class DocumentPropagationE2ETests
         pdf.FileName.Should().Be("external-urinalysis.pdf");
         var downloaded = await ReadAllBytesAsync(pdf.Stream);
         downloaded.Should().Equal(uploadedPdf);
+    }
+
+    [Fact]
+    public async Task V1SyncedDocuments_BackfillOfficialPdfsInPlace_WithoutDuplicatesOrDuplicateNotifications()
+    {
+        await using var cell = new TestCell();
+        var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-v1-398", "Grace V1 Migrated Clinic"));
+        var accountId = await PatientSeed.AccountAsync(cell.Patient, "Elena", "Vega");
+        var clinicPatient = await ClinicSeed.PatientAsync(cell.Clinic, clinic, accountId, "Elena", "Vega");
+        var doctor = await ClinicSeed.DoctorAsync(cell.Clinic, clinic);
+
+        var consultId = Guid.NewGuid();
+        var rxLineId = Guid.NewGuid();
+        var certId = Guid.NewGuid();
+        var refId = Guid.NewGuid();
+        var labId = Guid.NewGuid();
+        var issuedAt = new DateTime(2026, 9, 10, 8, 30, 0, DateTimeKind.Utc);
+        var longSig = "Take 1 tablet by mouth twice daily with food for 30 days — monitor blood pressure weekly at home or clinic";
+
+        // Seed clinic-api side as Track 1 V1 sync leaves it (signed/dispensed, PatientDocumentSyncedAt = null)
+        await cell.Clinic.DbAsync(async db =>
+        {
+            var encounter = new ConsultationEncounter
+            {
+                Id = consultId,
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                PatientId = clinicPatient.Id,
+                PatientName = "Elena Vega",
+                DoctorId = doctor.Id,
+                DoctorName = "Dr. Ana Cruz",
+                DoctorPrcLicense = doctor.PrcLicenseNumber,
+                EncounterDate = issuedAt,
+                PrescriptionNumber = "EZN3LIZH0",
+                IsSigned = true,
+                SignedAt = issuedAt,
+                PatientDocumentSyncedAt = null
+            };
+            encounter.Prescriptions.Add(new PrescriptionItem
+            {
+                Id = rxLineId,
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                ConsultationEncounterId = consultId,
+                GenericName = "Losartan",
+                Dosage = "50 mg",
+                Form = "tablet",
+                Sig = longSig,
+                Quantity = 30,
+                DurationDays = 30
+            });
+            db.Consultations.Add(encounter);
+
+            db.MedicalCertificates.Add(new ClinicEz.Clinic.Domain.Entities.MedicalCertificate
+            {
+                Id = certId,
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                CertificateNumber = "MC-V1-881",
+                PatientId = clinicPatient.Id,
+                PatientName = "Elena Vega",
+                DoctorId = doctor.Id,
+                DoctorName = "Dr. Ana Cruz",
+                PrcLicenseNumber = doctor.PrcLicenseNumber ?? "0123456",
+                Diagnosis = "Essential hypertension",
+                FitnessStatus = "FitToWork",
+                Purpose = "Annual Physical",
+                IsSigned = true,
+                SignedAt = issuedAt,
+                CreatedAt = issuedAt,
+                PatientDocumentSyncedAt = null
+            });
+
+            db.ReferralLetters.Add(new ClinicEz.Clinic.Domain.Entities.ReferralLetter
+            {
+                Id = refId,
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                ReferralNumber = "REF-V1-881",
+                PatientId = clinicPatient.Id,
+                PatientName = "Elena Vega",
+                ReferringDoctorId = doctor.Id,
+                ReferringDoctorName = "Dr. Ana Cruz",
+                ReferringDoctorPrcNumber = doctor.PrcLicenseNumber,
+                ReferredToFacility = "Cardio Specialty Institute",
+                ReferredDepartment = "Cardiology",
+                Urgency = "Routine",
+                ReasonForReferral = "Echocardiogram evaluation",
+                ProvisionalDiagnosis = "Hypertension",
+                ClinicalSummary = "Baseline workup",
+                ReferralDate = DateOnly.FromDateTime(issuedAt),
+                IsSigned = true,
+                SignedAt = issuedAt,
+                CreatedAt = issuedAt,
+                PatientDocumentSyncedAt = null
+            });
+
+            var labOrder = new LabOrder
+            {
+                Id = labId,
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                OrderNumber = "LAB-V1-881",
+                PatientId = clinicPatient.Id,
+                PatientName = "Elena Vega",
+                OrderedByDoctorId = doctor.Id,
+                OrderedByDoctorName = "Dr. Ana Cruz",
+                RequestingPhysicianPrcNo = doctor.PrcLicenseNumber,
+                ClinicalDiagnosis = "Hypertension panel",
+                OrderDate = issuedAt,
+                IsSigned = true,
+                Stage = LabOrderStage.Issued,
+                StageChangedAt = issuedAt,
+                PatientDocumentSyncedAt = null
+            };
+            labOrder.Items.Add(new LabOrderItem
+            {
+                Id = Guid.NewGuid(),
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                LabOrderId = labId,
+                TestName = "Serum Creatinine",
+                Category = "Chemistry"
+            });
+            db.LabOrders.Add(labOrder);
+
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        // Seed patient-api side as Track 2 V1 sync leaves it (documents exist without .cez official PDFs)
+        await cell.Patient.DbAsync(async db =>
+        {
+            var rxDoc = new PrescriptionDocument
+            {
+                Id = consultId,
+                PatientId = accountId,
+                PrescriptionId = consultId,
+                PrescriptionNumber = "EZN3LIZH0",
+                OrderingTenantId = clinic.Tenant,
+                OrderingFacilityId = clinic.FacilityId,
+                OrderingFacilityName = clinic.Name,
+                PrescriberName = "Dr. Ana Cruz",
+                PrescriberPrcLicense = doctor.PrcLicenseNumber ?? "0123456",
+                Stage = PatientDomain.PrescriptionStage.Issued,
+                IssuedAt = issuedAt,
+                HasDetails = true
+            };
+            rxDoc.Lines.Add(new ClinicEz.Patient.Domain.Entities.Prescription
+            {
+                Id = rxLineId,
+                PrescriptionDocumentId = consultId,
+                PatientId = accountId,
+                ClinicId = clinic.Id,
+                MedicationName = "Losartan",
+                GenericName = "Losartan",
+                SortOrder = 0,
+                Dosage = "50 mg",
+                Frequency = "As directed",
+                Quantity = 30,
+                IssuedAt = issuedAt
+            });
+            db.PrescriptionDocuments.Add(rxDoc);
+
+            db.MedicalCertificates.Add(new ClinicEz.Patient.Domain.Entities.MedicalCertificate
+            {
+                Id = certId,
+                PatientId = accountId,
+                CertificateId = certId,
+                CertificateNumber = "MC-V1-881",
+                IssuerTenantId = clinic.Tenant,
+                IssuerFacilityId = clinic.FacilityId,
+                IssuerName = clinic.Name,
+                DoctorName = "Dr. Ana Cruz",
+                DoctorPrcLicense = doctor.PrcLicenseNumber ?? "0123456",
+                Purpose = "Annual Physical",
+                Diagnosis = "Essential hypertension",
+                IssuedAt = issuedAt
+            });
+
+            db.ReferralLetters.Add(new ClinicEz.Patient.Domain.Entities.ReferralLetter
+            {
+                Id = refId,
+                PatientId = accountId,
+                ReferralId = refId,
+                ReferralNumber = "REF-V1-881",
+                IssuerTenantId = clinic.Tenant,
+                IssuerFacilityId = clinic.FacilityId,
+                IssuerName = clinic.Name,
+                ReferringDoctorName = "Dr. Ana Cruz",
+                ReferringDoctorPrcLicense = doctor.PrcLicenseNumber ?? "0123456",
+                ReferredToFacility = "Cardio Specialty Institute",
+                ReferredDepartment = "Cardiology",
+                Urgency = "Routine",
+                ReasonForReferral = "Echocardiogram evaluation",
+                ProvisionalDiagnosis = "Hypertension",
+                ClinicalSummary = "Baseline workup",
+                ReferralDate = issuedAt,
+                IssuedAt = issuedAt
+            });
+
+            db.LabRequestSlips.Add(new LabRequestSlip
+            {
+                Id = labId,
+                PatientId = accountId,
+                RequisitionId = labId,
+                OrderingTenantId = clinic.Tenant,
+                OrderingFacilityId = clinic.FacilityId,
+                OrderingFacilityName = clinic.Name,
+                AccessionNumber = "LAB-V1-881",
+                Title = "Serum Creatinine",
+                Urgency = "Routine",
+                ItemsJson = "[]",
+                Stage = PatientDomain.LabSlipStage.Issued,
+                PaymentRequired = false,
+                IssuedAt = issuedAt,
+                HasDetails = true
+            });
+
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        var notifsBefore = await cell.Patient.DbAsync(db =>
+            db.Notifications.IgnoreQueryFilters().CountAsync(n => n.PatientId == accountId));
+
+        var hostedService = new ClinicPortalStartupBackfillHostedService(
+            cell.Clinic.Provider,
+            NullLogger<ClinicPortalStartupBackfillHostedService>.Instance);
+
+        var synced = await hostedService.BackfillPendingPatientDocumentsAsync(CancellationToken.None);
+        synced.Should().Be(4);
+
+        await cell.PumpAsync();
+        foreach (var host in cell.Hosts) await host.AssertNothingStuckAsync();
+
+        // Zero duplicate documents, zero duplicate notifications, and Rx line Id + truncation preserved
+        await cell.Patient.DbAsync(async db =>
+        {
+            var rxDocs = await db.PrescriptionDocuments.IgnoreQueryFilters()
+                .Include(d => d.Lines)
+                .Where(d => d.PatientId == accountId && d.PrescriptionId == consultId)
+                .ToListAsync();
+            rxDocs.Should().ContainSingle();
+            rxDocs[0].FileStorageKey.Should().NotBeNullOrWhiteSpace().And.EndWith(".cez");
+            rxDocs[0].Lines.Should().ContainSingle();
+            rxDocs[0].Lines.Single().Id.Should().Be(rxLineId);
+            rxDocs[0].Lines.Single().Frequency!.Length.Should().BeLessThanOrEqualTo(100);
+
+            var certs = await db.MedicalCertificates.IgnoreQueryFilters()
+                .Where(c => c.PatientId == accountId && c.CertificateId == certId)
+                .ToListAsync();
+            certs.Should().ContainSingle();
+            certs[0].FileStorageKey.Should().NotBeNullOrWhiteSpace().And.EndWith(".cez");
+
+            var refs = await db.ReferralLetters.IgnoreQueryFilters()
+                .Where(r => r.PatientId == accountId && r.ReferralId == refId)
+                .ToListAsync();
+            refs.Should().ContainSingle();
+            refs[0].FileStorageKey.Should().NotBeNullOrWhiteSpace().And.EndWith(".cez");
+
+            var labs = await db.LabRequestSlips.IgnoreQueryFilters()
+                .Where(l => l.PatientId == accountId && l.RequisitionId == labId)
+                .ToListAsync();
+            labs.Should().ContainSingle();
+            labs[0].FileStorageKey.Should().NotBeNullOrWhiteSpace().And.EndWith(".cez");
+
+            var notifsAfter = await db.Notifications.IgnoreQueryFilters().CountAsync(n => n.PatientId == accountId);
+            notifsAfter.Should().Be(notifsBefore);
+            return 0;
+        });
+
+        var queuedPayloads = await cell.Clinic.DbAsync(async db =>
+            (await db.InteropOutbox.IgnoreQueryFilters()
+                .Where(m => m.Type == InteropTypes.PatientDocumentIssued)
+                .ToListAsync())
+            .Select(m => InteropEnvelope.FromJson(m.EnvelopeJson).GetPayload<PatientDocumentIssuedPayload>())
+            .ToDictionary(p => p.DocumentId));
+
+        foreach (var (pdfKind, docId) in new[]
+        {
+            (PatientDocumentPdfKind.Prescription, consultId),
+            (PatientDocumentPdfKind.MedicalCertificate, certId),
+            (PatientDocumentPdfKind.ReferralLetter, refId),
+            (PatientDocumentPdfKind.LabRequest, labId),
+        })
+        {
+            var pdf = await cell.Patient.SendAsync(new GetPatientDocumentPdfQuery(accountId, pdfKind, docId));
+            var actualBytes = await ReadAllBytesAsync(pdf.Stream);
+            actualBytes.Should().Equal(Convert.FromBase64String(queuedPayloads[docId].OfficialPdfBase64!));
+        }
     }
 
     private static string DecodeQuestPdfText(byte[] pdfBytes)

@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Npgsql;
 
 namespace ClinicEz.V1Sync.Api.Services;
@@ -634,6 +636,89 @@ public static class SyncTransforms
 
     public static string GenerateClinicEzId(int v1UserId, int salt = 0) =>
         DeterministicUuid.GenerateClinicEzId(v1UserId, salt);
+
+    /// <summary>
+    /// Computes canonical Sig instructions matching Track 1 V2 Clinic App rules:
+    /// preserves dosage (e.g. "50 mg") + frequency ("As directed" when blank) + notes/remarks,
+    /// avoiding duplicate "As directed As directed" or falling back to bare duration days.
+    /// </summary>
+    public static string BuildPrescriptionSig(string? rawDosage, string? rawFrequency, string? rawNotes, string? rawRxRemarks, int maxLength = 255)
+    {
+        var dosage = Clean(rawDosage, 50);
+        var freq = Clean(rawFrequency, 50) ?? "As directed";
+        var notes = Clean(rawNotes) ?? Clean(rawRxRemarks);
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(dosage)) parts.Add(dosage);
+        if (!string.IsNullOrWhiteSpace(freq) && !string.Equals(freq, dosage, StringComparison.OrdinalIgnoreCase)) parts.Add(freq);
+        if (!string.IsNullOrWhiteSpace(notes)) parts.Add(notes);
+        var sig = parts.Count > 0 ? string.Join(" ", parts) : "As directed";
+        return sig.Length > maxLength ? sig[..maxLength] : sig;
+    }
+
+    /// <summary>
+    /// Matches <c>ClinicOfficialDocumentPdfHelper</c>'s fallback prescription number format when V1 serialNumber is blank.
+    /// </summary>
+    public static string BuildFallbackPrescriptionNumber(DateTimeOffset issuedAtUtc, Guid consultationId) =>
+        $"RX-{issuedAtUtc.UtcDateTime:yyyyMMdd}-{consultationId.ToString("N")[..6].ToUpperInvariant()}";
+
+    /// <summary>
+    /// Safely populates <c>Patients.CloudPatientId</c> and <c>Patients.ClinicEzId</c> in <c>clinic_db</c>
+    /// for V1-migrated patients when both IDs are known and unclaimed, respecting V2-wins and the unique
+    /// <c>(ClinicId, CloudPatientId)</c> partial index.
+    /// </summary>
+    public static async Task BackfillClinicPatientCloudLinksAsync(
+        NpgsqlConnection clinicDb,
+        Guid v2ClinicId,
+        IReadOnlyCollection<(Guid ClinicPatientId, Guid CloudPatientId, string? ClinicEzId)> links,
+        CancellationToken ct)
+    {
+        if (links.Count == 0) return;
+
+        await using (var colCmd = new NpgsqlCommand("""
+            SELECT COUNT(*) = 2
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'Patients'
+              AND column_name IN ('CloudPatientId', 'ClinicEzId')
+            """, clinicDb))
+        {
+            if (await colCmd.ExecuteScalarAsync(ct) is not true) return;
+        }
+
+        await using var batch = new NpgsqlBatch(clinicDb);
+        foreach (var (clinicPatientId, cloudPatientId, clinicEzId) in links)
+        {
+            if (clinicPatientId == Guid.Empty || cloudPatientId == Guid.Empty) continue;
+            var cmd = new NpgsqlBatchCommand("""
+                UPDATE public."Patients" p
+                SET "CloudPatientId" = @cloudId,
+                    "ClinicEzId" = COALESCE(NULLIF(BTRIM(p."ClinicEzId"), ''), @ezId),
+                    "UpdatedAt" = now(),
+                    "UpdatedBy" = @actor
+                WHERE p."Id" = @clinicPatientId
+                  AND p."ClinicId" = @cid
+                  AND p."IsDeleted" = false
+                  AND p."CloudPatientId" IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public."Patients" p2
+                      WHERE p2."ClinicId" = @cid
+                        AND p2."CloudPatientId" = @cloudId
+                        AND p2."IsDeleted" = false
+                  )
+                """);
+            cmd.Parameters.AddWithValue("clinicPatientId", clinicPatientId);
+            cmd.Parameters.AddWithValue("cloudId", cloudPatientId);
+            cmd.Parameters.AddWithValue("ezId", (object?)Clean(clinicEzId, 40) ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("cid", v2ClinicId);
+            cmd.Parameters.AddWithValue("actor", SyncActor);
+            batch.BatchCommands.Add(cmd);
+        }
+
+        if (batch.BatchCommands.Count > 0)
+        {
+            await batch.ExecuteNonQueryAsync(ct);
+        }
+    }
 
     /// <summary>
     /// Produces a strictly zero-PHI summary for persistence in `sync_runs.error_message`.

@@ -315,7 +315,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 pdfFileName = $"LabRequest-{order.OrderNumber}.pdf";
             }
 
-            await _documents.PublishAsync(new PatientDocumentDraft(
+            if (await _documents.PublishAsync(new PatientDocumentDraft(
                 order.ClinicId,
                 order.PatientId,
                 order.Id,
@@ -326,7 +326,10 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 ClaimToken: order.ClaimToken,
                 Body: requisition,
                 OfficialPdfBytes: pdfBytes,
-                OfficialPdfFileName: pdfFileName), cancellationToken);
+                OfficialPdfFileName: pdfFileName), cancellationToken))
+            {
+                order.PatientDocumentSyncedAt = order.OrderDate;
+            }
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);

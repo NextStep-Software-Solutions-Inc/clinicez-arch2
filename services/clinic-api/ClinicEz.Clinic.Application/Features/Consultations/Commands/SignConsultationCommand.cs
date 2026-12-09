@@ -493,7 +493,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                         _pdfService, encounter, patientWithAllergies, doctor, settings, _configuration, out _);
                 }
 
-                await _documents.PublishAsync(new PatientDocumentDraft(
+                if (await _documents.PublishAsync(new PatientDocumentDraft(
                     encounter.ClinicId,
                     encounter.PatientId,
                     encounter.Id,
@@ -506,7 +506,10 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                     ClaimToken: encounter.RxClaimToken,
                     Body: rxEvent,
                     OfficialPdfBytes: rxPdfBytes,
-                    OfficialPdfFileName: rxPdfFileName), cancellationToken);
+                    OfficialPdfFileName: rxPdfFileName), cancellationToken))
+                {
+                    encounter.PatientDocumentSyncedAt = rxEvent.IssuedAt;
+                }
             }
         }
 
@@ -703,74 +706,15 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 : null;
         }
 
-        var diagnosisSummary = !string.IsNullOrWhiteSpace(encounter.Assessment)
-            ? encounter.Assessment.Trim()
-            : encounter.Diagnoses != null && encounter.Diagnoses.Count > 0
-                ? string.Join("; ", encounter.Diagnoses.Select(d =>
-                    string.IsNullOrWhiteSpace(d.Icd10Code) ? d.Description : $"{d.Icd10Code} - {d.Description}"))
-                : !string.IsNullOrWhiteSpace(encounter.SpecificDiagnosisCodes)
-                    ? encounter.SpecificDiagnosisCodes.Trim()
-                    : null;
-
-        var portalBase = VerificationUrlResolver.Resolve(_configuration);
-        var rxVerifyUrl = !string.IsNullOrWhiteSpace(encounter.RxPublicVerificationToken)
-            ? PublicRoutes.VerifyRx(encounter.RxPublicVerificationToken, portalBase)
-            : null;
-
-        return new Interop.PrescriptionIssuedEvent
-        {
-            PrescriptionId = encounter.Id,
-            PrescriptionNumber = encounter.PrescriptionNumber!,
-            OrderingFacilityId = clinic.ClinicId.ToString(),
-            OrderingFacilityName = clinic.Name,
-            TenantId = clinic.TenantId,
-            BranchId = _clinicContext.BranchId?.ToString(),
-            VisitKey = (encounter.QueueItemId ?? encounter.Id).ToString(),
-            TargetPharmacyFacilityId = pharmacy?.FacilityId.ToString(),
-            TargetPharmacyTenantId = pharmacy?.TenantId,
-            PrescriberDoctor = new Interop.PrescriberDoctorDto
-            {
-                DoctorId = encounter.DoctorId.ToString(),
-                DoctorName = encounter.DoctorName,
-                PrcLicenseNumber = effectivePrc,
-                PtrNumber = encounter.DoctorPtr ?? doctor?.PtrNumber,
-                S2LicenseNumber = encounter.DoctorS2License ?? doctor?.S2LicenseNumber,
-                Specialization = doctor?.Specialty
-            },
-            Patient = new Interop.PrescriptionPatientDto
-            {
-                PatientId = patient.CloudPatientId ?? Guid.Empty,
-                FullName = encounter.PatientName,
-                PhilHealthPin = patient.PhilHealthNumber,
-                NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
-                Age = patient.DateOfBirth.HasValue ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
-                Gender = patient.Sex.ToString(),
-                Allergies = patient.Allergies != null && patient.Allergies.Count > 0
-                    ? string.Join(", ", patient.Allergies.Select(a => a.Allergen))
-                    : "None"
-            },
-            ClinicalDiagnosis = diagnosisSummary,
-            SpecialInstructions = !string.IsNullOrWhiteSpace(encounter.Plan) ? encounter.Plan.Trim() : null,
-            PublicVerificationToken = encounter.RxPublicVerificationToken ?? string.Empty,
-            PublicVerificationUrl = rxVerifyUrl ?? string.Empty,
-            QrPayload = rxVerifyUrl ?? string.Empty,
-            IssuedAt = encounter.SignedAt ?? DateTime.UtcNow,
-            Items = encounter.Prescriptions.Select(p => new Interop.PrescriptionItemDto
-            {
-                ItemId = p.Id,
-                GenericName = p.GenericName,
-                BrandName = p.BrandName,
-                Dosage = p.Dosage,
-                Form = p.Form,
-                Sig = p.Sig,
-                Quantity = p.Quantity,
-                DurationDays = p.DurationDays,
-                Refills = p.Refills,
-                IsDangerousDrug = p.IsDangerousDrug,
-                Remarks = p.Remarks
-            }).ToList()
-        };
+        return ClinicOfficialDocumentPdfHelper.BuildPrescriptionIssuedEvent(
+            encounter,
+            clinic,
+            patient,
+            doctor,
+            effectivePrc,
+            _clinicContext.BranchId?.ToString(),
+            pharmacy,
+            _configuration);
     }
 
     private async Task FinalizePendingConsultationArtifactsAsync(
@@ -814,11 +758,6 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                 {
                     var verifyUrl = security.GenerateVerificationUrl(
                         VerificationUrlResolver.Resolve(_configuration), "med-cert", cert.CertificateNumber, cert.SecurityDigest);
-                    var validFromDate = cert.RestStartDate ?? cert.IssueDate;
-                    var validToDate = cert.RestEndDate
-                        ?? (cert.RecommendedRestDays is > 0
-                            ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
-                            : (DateOnly?)null);
 
                     byte[]? certPdfBytes = null;
                     string? certPdfFileName = null;
@@ -829,7 +768,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                             _pdfService, cert, patient, certDoctor, settings);
                     }
 
-                    await _documents.PublishAsync(new PatientDocumentDraft(
+                    if (await _documents.PublishAsync(new PatientDocumentDraft(
                         cert.ClinicId,
                         cert.PatientId,
                         cert.Id,
@@ -839,30 +778,13 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                         Status: "Issued",
                         VerificationToken: cert.CertificateNumber,
                         VerificationUrl: verifyUrl,
-                        Body: new Interop.MedicalCertificateIssuedPayload
-                        {
-                            CertificateId = cert.Id,
-                            CertificateNumber = cert.CertificateNumber,
-                            PatientId = cert.PatientId,
-                            PatientName = cert.PatientName,
-                            IssuerTenantId = clinic.TenantId,
-                            IssuerFacilityId = clinic.ClinicId.ToString(),
-                            IssuerName = clinic.Name,
-                            DoctorName = cert.DoctorName,
-                            DoctorPrcLicense = cert.PrcLicenseNumber,
-                            DoctorPtrNumber = cert.PtrNumber,
-                            Purpose = cert.Purpose,
-                            Diagnosis = cert.Diagnosis,
-                            Remarks = cert.Remarks,
-                            RestDays = cert.RecommendedRestDays,
-                            ValidFrom = validFromDate.ToDateTime(TimeOnly.MinValue),
-                            ValidTo = validToDate?.ToDateTime(TimeOnly.MinValue),
-                            IssuedAtUtc = signedAt,
-                            VerificationToken = cert.CertificateNumber,
-                            VerificationUrl = verifyUrl
-                        },
+                        Body: ClinicOfficialDocumentPdfHelper.BuildMedicalCertificateIssuedPayload(
+                            cert, clinic, signedAt, verifyUrl),
                         OfficialPdfBytes: certPdfBytes,
-                        OfficialPdfFileName: certPdfFileName), cancellationToken);
+                        OfficialPdfFileName: certPdfFileName), cancellationToken))
+                    {
+                        cert.PatientDocumentSyncedAt = signedAt;
+                    }
                 }
             }
         }
@@ -902,7 +824,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                             _pdfService, referral, patient, refDoctor, settings);
                     }
 
-                    await _documents.PublishAsync(new PatientDocumentDraft(
+                    if (await _documents.PublishAsync(new PatientDocumentDraft(
                         referral.ClinicId,
                         referral.PatientId,
                         referral.Id,
@@ -912,33 +834,13 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                         Status: "Issued",
                         VerificationToken: referral.ReferralNumber,
                         VerificationUrl: verifyUrl,
-                        Body: new Interop.ReferralLetterIssuedPayload
-                        {
-                            ReferralId = referral.Id,
-                            ReferralNumber = referral.ReferralNumber,
-                            PatientId = referral.PatientId,
-                            PatientName = referral.PatientName,
-                            IssuerTenantId = clinic.TenantId,
-                            IssuerFacilityId = clinic.ClinicId.ToString(),
-                            IssuerName = clinic.Name,
-                            ReferringDoctorName = referral.ReferringDoctorName,
-                            ReferringDoctorPrcLicense = prc,
-                            ReferredToDoctor = referral.ReferredToDoctor,
-                            ReferredToFacility = referral.ReferredToFacility,
-                            ReferredDepartment = referral.ReferredDepartment,
-                            Urgency = referral.Urgency,
-                            ReasonForReferral = referral.ReasonForReferral,
-                            ProvisionalDiagnosis = referral.ProvisionalDiagnosis,
-                            ClinicalSummary = referral.ClinicalSummary,
-                            CurrentMedications = referral.CurrentMedications,
-                            AttachedDiagnostics = referral.AttachedDiagnostics,
-                            ReferralDate = referral.ReferralDate.ToDateTime(TimeOnly.MinValue),
-                            IssuedAtUtc = signedAt,
-                            VerificationToken = referral.ReferralNumber,
-                            VerificationUrl = verifyUrl
-                        },
+                        Body: ClinicOfficialDocumentPdfHelper.BuildReferralLetterIssuedPayload(
+                            referral, clinic.TenantId, clinic.ClinicId, clinic.Name, prc, signedAt, verifyUrl),
                         OfficialPdfBytes: refPdfBytes,
-                        OfficialPdfFileName: refPdfFileName), cancellationToken);
+                        OfficialPdfFileName: refPdfFileName), cancellationToken))
+                    {
+                        referral.PatientDocumentSyncedAt = signedAt;
+                    }
                 }
             }
         }
@@ -1004,7 +906,7 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                                 labPdfFileName = $"LabRequest-{order.OrderNumber}.pdf";
                             }
 
-                            await _documents.PublishAsync(new PatientDocumentDraft(
+                            if (await _documents.PublishAsync(new PatientDocumentDraft(
                                 order.ClinicId,
                                 order.PatientId,
                                 order.Id,
@@ -1015,7 +917,10 @@ public sealed class SignConsultationCommandHandler : IRequestHandler<SignConsult
                                 ClaimToken: order.ClaimToken,
                                 Body: requisition,
                                 OfficialPdfBytes: labPdfBytes,
-                                OfficialPdfFileName: labPdfFileName), cancellationToken);
+                                OfficialPdfFileName: labPdfFileName), cancellationToken))
+                            {
+                                order.PatientDocumentSyncedAt = signedAt;
+                            }
                         }
                     }
 

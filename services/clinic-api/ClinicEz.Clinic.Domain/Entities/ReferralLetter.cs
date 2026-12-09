@@ -41,6 +41,7 @@ public sealed class ReferralLetter : ClinicScopedEntity
     public DateTime? SignedAt { get; set; }
     public string? SecurityDigest { get; set; }
     public DateTime? PortalAttestedAt { get; set; }
+    public DateTime? PatientDocumentSyncedAt { get; set; }
 
     public string? ReferringDoctorPrcNumber { get; set; }
 
