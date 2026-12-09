@@ -66,7 +66,8 @@ public sealed record RegisterClinicPatientCommand(
     List<PatientAddressDto>? Addresses = null,
     List<PatientGuardianDto>? Guardians = null,
     string? PatientCode = null,
-    string? SeriesPrefix = null) : IRequest<ClinicPatientDto>;
+    string? SeriesPrefix = null,
+    bool AllowDuplicateActive = false) : IRequest<ClinicPatientDto>;
 
 public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<RegisterClinicPatientCommand, ClinicPatientDto>
 {
@@ -473,13 +474,38 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         }
 
         // 3. 1-Click "Send to Triage" Flow (serialized per clinic + date to prevent duplicate queue numbers under concurrency)
-        async Task<ClinicPatientDto> PersistPatientAndOptionalQueueAsync()
+        async Task<ClinicPatientDto> PersistPatientAndOptionalQueueAsync(DateOnly? resolvedQueueDate = null)
         {
             QueueItem? queueItem = null;
             if (request.SendToTriage && _queueRepo != null)
             {
-                var today = request.QueueDate
+                var today = resolvedQueueDate
+                    ?? request.QueueDate
                     ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
+
+                if (!request.AllowDuplicateActive &&
+                    effectiveCloudPatientId is { } activeCheckCloudId &&
+                    activeCheckCloudId != Guid.Empty)
+                {
+                    var existingActive = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+                        _queueRepo.Query(),
+                        _patientRepo.Query(),
+                        _clinicContext.ClinicId,
+                        today,
+                        patientId: null,
+                        cloudPatientId: activeCheckCloudId,
+                        ct);
+
+                    if (existingActive != null)
+                    {
+                        throw new ActiveQueueTicketConflictException(
+                            existingActive.Id,
+                            existingActive.QueueNumber,
+                            existingActive.Status,
+                            existingActive.PatientName);
+                    }
+                }
+
                 var isSeniorOrPwd = PatientPriorityHelper.IsSeniorOrPwd(patient, today);
                 var seriesPrefix = PatientPriorityHelper.ResolveSeriesPrefix(
                     VisitType.RoutineCheckup,
@@ -669,7 +695,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             var queueDate = request.QueueDate
                 ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
             var queueGateKey = ClinicConcurrencyGate.QueueKey(_clinicContext.ClinicId, queueDate);
-            return await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, PersistPatientAndOptionalQueueAsync, ct);
+            return await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, () => PersistPatientAndOptionalQueueAsync(queueDate), ct);
         }
 
         return await PersistPatientAndOptionalQueueAsync();

@@ -13,6 +13,7 @@ using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
+using ClinicEz.Shared.Workspace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -31,17 +32,20 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
     private readonly ClinicRecipientResolver _recipient;
     private readonly IPatientCodeGenerator _codeGenerator;
     private readonly ILogger<PatientJoinRequestedHandler> _logger;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
 
     public PatientJoinRequestedHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         ILogger<PatientJoinRequestedHandler> logger,
-        IPatientCodeGenerator? codeGenerator = null)
+        IPatientCodeGenerator? codeGenerator = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _logger = logger;
         _codeGenerator = codeGenerator ?? new PatientCodeGenerator(dbContext);
+        _workspaceProfiles = workspaceProfiles;
     }
 
     public async Task HandleAsync(PatientJoinRequestedPayload message, InteropMessageContext context, CancellationToken ct)
@@ -241,39 +245,27 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             }
         }
 
-        // Daily sequential QueueItem token generation: Q-{seq:D3}
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var lastQueueSeq = await _dbContext.QueueItems
-            .IgnoreQueryFilters()
-            .Where(q => q.ClinicId == clinic.ClinicId && q.QueueDate == today)
-            .MaxAsync(q => (int?)q.SequenceNumber, ct) ?? 0;
+        DateOnly today;
+        if (!string.IsNullOrWhiteSpace(clinic.TimeZoneId) || _workspaceProfiles != null)
+        {
+            WorkspaceProfile? workspaceProfile = null;
+            if (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(clinic.TenantId))
+            {
+                workspaceProfile = await _workspaceProfiles.GetAsync(clinic.TenantId, ct);
+            }
 
-        var nextQueueSeq = lastQueueSeq + 1;
-        var queueNumber = $"Q-{nextQueueSeq:D3}";
+            var effectiveTzId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(clinic, workspaceProfile);
+            var tz = ClinicTimeZoneResolver.ResolveTimeZone(effectiveTzId);
+            today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        }
+        else
+        {
+            today = DateOnly.FromDateTime(DateTime.UtcNow);
+        }
 
         var middleInitial = !string.IsNullOrWhiteSpace(clinicPatient.MiddleName) ? $" {clinicPatient.MiddleName[0]}." : "";
         var suffixStr = !string.IsNullOrWhiteSpace(clinicPatient.Suffix) ? $" {clinicPatient.Suffix}" : "";
         var fullPatientName = $"{clinicPatient.LastName}, {clinicPatient.FirstName}{middleInitial}{suffixStr}";
-
-        var queueItem = new QueueItem
-        {
-            Id = Guid.NewGuid(),
-            TenantId = clinic.TenantId,
-            ClinicId = clinic.ClinicId,
-            QueueNumber = queueNumber,
-            SequenceNumber = nextQueueSeq,
-            QueueDate = today,
-            PatientId = clinicPatient.Id,
-            PatientName = fullPatientName,
-            Priority = QueuePriority.Routine,
-            Status = QueueStatus.Waiting,
-            CheckInTime = DateTime.UtcNow,
-            ChiefComplaint = message.ReasonForVisit?.Trim(),
-            CreatedAt = DateTime.UtcNow,
-            CreatedBy = "System:PatientJoin"
-        };
-
-        await _dbContext.QueueItems.AddAsync(queueItem, ct);
 
         // Quarantined attachments persistence into ClinicRecordAttachments
         if (message.Attachments != null && message.Attachments.Count > 0)
@@ -318,66 +310,118 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
 
         await _dbContext.Patients.AddAsync(clinicPatient, ct);
 
-        var joinSourceId = clinicPatient.Id.ToString();
-        var joinNotifExists = await _dbContext.StaffNotifications
-            .IgnoreQueryFilters()
-            .AnyAsync(n =>
-                n.ClinicId == clinic.ClinicId &&
-                n.SourceType == "PatientJoin" &&
-                n.SourceId == joinSourceId,
+        string queueNumber = string.Empty;
+        var queueGateKey = ClinicConcurrencyGate.QueueKey(clinic.ClinicId, today);
+        await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, async () =>
+        {
+            var existingActive = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+                _dbContext.QueueItems.IgnoreQueryFilters(),
+                _dbContext.Patients.IgnoreQueryFilters(),
+                clinic.ClinicId,
+                today,
+                clinicPatient.Id,
+                clinicPatient.CloudPatientId,
                 ct);
 
-        if (!joinNotifExists)
-        {
-            var dupCount = duplicateMatches.Count;
-            var notifTitle = dupCount > 0
-                ? $"Verification Required ({dupCount} possible duplicate{(dupCount == 1 ? "" : "s")}): {fullPatientName}"
-                : $"Verification Required: {fullPatientName}";
-            var notifBody = dupCount > 0
-                ? $"{fullPatientName} self-registered via reception link/QR ({queueNumber}). {dupCount} existing active chart match(es) detected — review whether to verify as new or attach visit to an existing chart."
-                : $"{fullPatientName} self-registered via reception link/QR ({queueNumber}) and requires staff verification.";
-
-            await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+            if (existingActive != null)
             {
-                Id = Guid.NewGuid(),
-                TenantId = clinic.TenantId,
-                ClinicId = clinic.ClinicId,
-                RecipientStaffId = null,
-                RecipientRole = null,
-                Title = notifTitle,
-                Body = notifBody,
-                Category = StaffNotificationCategory.Queue,
-                Urgency = NotificationUrgency.Urgent,
-                ActionRoute = "Patients",
-                ActionParamsJson = $"{{\"patientId\":\"{clinicPatient.Id}\",\"verificationFilter\":\"PendingVerification\"}}",
-                SourceType = "PatientJoin",
-                SourceId = joinSourceId,
-                IsRead = false,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = "System:PatientJoin"
-            }, ct);
-        }
-
-        const int maxAttempts = 3;
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            try
-            {
-                await _dbContext.SaveChangesAsync(ct);
-                break;
+                queueNumber = existingActive.QueueNumber;
             }
-            catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
+            else
             {
-                if (attempt >= maxAttempts)
+                var (nextQueueSeq, allocatedQueueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
+                    _dbContext.QueueItems
+                        .IgnoreQueryFilters()
+                        .Where(q => !q.IsDeleted && q.ClinicId == clinic.ClinicId && q.QueueDate == today),
+                    "Q",
+                    ct);
+
+                queueNumber = allocatedQueueNumber;
+
+                var queueItem = new QueueItem
                 {
-                    throw new InvalidOperationException($"Failed to ingest patient join request after {maxAttempts} sequence allocation attempts.", ex);
-                }
+                    Id = Guid.NewGuid(),
+                    TenantId = clinic.TenantId,
+                    ClinicId = clinic.ClinicId,
+                    QueueNumber = queueNumber,
+                    SequenceNumber = nextQueueSeq,
+                    QueueDate = today,
+                    PatientId = clinicPatient.Id,
+                    CloudPatientId = clinicPatient.CloudPatientId,
+                    PatientName = fullPatientName,
+                    Priority = QueuePriority.Routine,
+                    Status = QueueStatus.Waiting,
+                    VisitType = VisitType.RoutineCheckup,
+                    CheckInTime = DateTime.UtcNow,
+                    ChiefComplaint = message.ReasonForVisit?.Trim(),
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "System:PatientJoin"
+                };
 
-                await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(clinic.TenantId, clinic.ClinicId, year, ct);
-                var nextCode = await _codeGenerator.GenerateNextCodeAsync(clinic.TenantId, clinic.ClinicId, year, ct);
-                clinicPatient.PatientCode = nextCode;
+                await _dbContext.QueueItems.AddAsync(queueItem, ct);
             }
-        }
+
+            var joinSourceId = clinicPatient.Id.ToString();
+            var joinNotifExists = await _dbContext.StaffNotifications
+                .IgnoreQueryFilters()
+                .AnyAsync(n =>
+                    n.ClinicId == clinic.ClinicId &&
+                    n.SourceType == "PatientJoin" &&
+                    n.SourceId == joinSourceId,
+                    ct);
+
+            if (!joinNotifExists)
+            {
+                var dupCount = duplicateMatches.Count;
+                var notifTitle = dupCount > 0
+                    ? $"Verification Required ({dupCount} possible duplicate{(dupCount == 1 ? "" : "s")}): {fullPatientName}"
+                    : $"Verification Required: {fullPatientName}";
+                var notifBody = dupCount > 0
+                    ? $"{fullPatientName} self-registered via reception link/QR ({queueNumber}). {dupCount} existing active chart match(es) detected — review whether to verify as new or attach visit to an existing chart."
+                    : $"{fullPatientName} self-registered via reception link/QR ({queueNumber}) and requires staff verification.";
+
+                await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = clinic.TenantId,
+                    ClinicId = clinic.ClinicId,
+                    RecipientStaffId = null,
+                    RecipientRole = null,
+                    Title = notifTitle,
+                    Body = notifBody,
+                    Category = StaffNotificationCategory.Queue,
+                    Urgency = NotificationUrgency.Urgent,
+                    ActionRoute = "Patients",
+                    ActionParamsJson = $"{{\"patientId\":\"{clinicPatient.Id}\",\"verificationFilter\":\"PendingVerification\"}}",
+                    SourceType = "PatientJoin",
+                    SourceId = joinSourceId,
+                    IsRead = false,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "System:PatientJoin"
+                }, ct);
+            }
+
+            const int maxAttempts = 3;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    await _dbContext.SaveChangesAsync(ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
+                {
+                    if (attempt >= maxAttempts)
+                    {
+                        throw new InvalidOperationException($"Failed to ingest patient join request after {maxAttempts} sequence allocation attempts.", ex);
+                    }
+
+                    await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(clinic.TenantId, clinic.ClinicId, year, ct);
+                    var nextCode = await _codeGenerator.GenerateNextCodeAsync(clinic.TenantId, clinic.ClinicId, year, ct);
+                    clinicPatient.PatientCode = nextCode;
+                }
+            }
+        }, ct);
 
         _logger.LogInformation(
             "[PatientJoinRequestedHandler] Successfully ingested join request for patient {PatientId} ({PatientCode}) at clinic {ClinicId} with queue ticket {QueueNumber}.",

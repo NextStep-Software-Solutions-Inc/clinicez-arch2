@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -15,6 +16,7 @@ using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Workspace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -92,19 +94,22 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
     private readonly ILogger<PatientShareSnapshotHandler> _logger;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
     private readonly ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? _queueNotificationDispatcher;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
 
     public PatientShareSnapshotHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         ILogger<PatientShareSnapshotHandler> logger,
         ICommsEligibilityPublisher? eligibilityPublisher = null,
-        ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? queueNotificationDispatcher = null)
+        ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? queueNotificationDispatcher = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _logger = logger;
         _eligibilityPublisher = eligibilityPublisher;
         _queueNotificationDispatcher = queueNotificationDispatcher;
+        _workspaceProfiles = workspaceProfiles;
     }
 
     public async Task HandleAsync(PatientShareSnapshotPayload message, InteropMessageContext context, CancellationToken ct)
@@ -271,42 +276,70 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
 
         if (import.AddToQueue)
         {
-            var (queueItem, isNewlyMinted) = await QueuePatientAsync(clinic, patient, import, now, ct);
-            import.QueueItemId = queueItem.Id;
-            import.QueueNumber = queueItem.QueueNumber;
-
-            if (isNewlyMinted && _queueNotificationDispatcher != null)
+            WorkspaceProfile? workspaceProfile = null;
+            if (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(clinic.TenantId))
             {
-                await _queueNotificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+                workspaceProfile = await _workspaceProfiles.GetAsync(clinic.TenantId, ct);
             }
 
-            if (_eligibilityPublisher != null)
+            var effectiveTzId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(clinic, workspaceProfile);
+            var tz = ClinicTimeZoneResolver.ResolveTimeZone(effectiveTzId);
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, tz));
+            var queueGateKey = ClinicConcurrencyGate.QueueKey(clinic.ClinicId, today);
+
+            await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, async () =>
             {
-                await _eligibilityPublisher.EnqueueGrantAsync(
+                var (queueItem, isNewlyMinted) = await QueuePatientAsync(clinic, patient, import, message.PatientId, today, now, ct);
+                import.QueueItemId = queueItem.Id;
+                import.QueueNumber = queueItem.QueueNumber;
+
+                if (isNewlyMinted && _queueNotificationDispatcher != null)
+                {
+                    await _queueNotificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+                }
+
+                if (_eligibilityPublisher != null && (isNewlyMinted || (wasUnlinked && queueItem.PatientId != patient.Id)))
+                {
+                    await _eligibilityPublisher.EnqueueGrantAsync(
+                        clinic.TenantId,
+                        clinic.ClinicId,
+                        patient.Id,
+                        "QueueVisit",
+                        queueItem.Id.ToString(),
+                        now,
+                        now.AddDays(7),
+                        CommsEligibilityVersions.Initial,
+                        cloudPatientIdOverride: message.PatientId,
+                        ct: ct);
+                }
+
+                if (wasUnlinked && _eligibilityPublisher != null)
+                {
+                    await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
+                        clinic.TenantId,
+                        clinic.ClinicId,
+                        patient.Id,
+                        message.PatientId,
+                        ct);
+                }
+
+                await _dbContext.SaveChangesAsync(ct);
+            }, ct);
+        }
+        else
+        {
+            if (wasUnlinked && _eligibilityPublisher != null)
+            {
+                await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
                     clinic.TenantId,
                     clinic.ClinicId,
                     patient.Id,
-                    "QueueVisit",
-                    queueItem.Id.ToString(),
-                    now,
-                    now.AddDays(7),
-                    CommsEligibilityVersions.Initial,
-                    cloudPatientIdOverride: message.PatientId,
-                    ct: ct);
+                    message.PatientId,
+                    ct);
             }
-        }
 
-        if (wasUnlinked && _eligibilityPublisher != null)
-        {
-            await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
-                clinic.TenantId,
-                clinic.ClinicId,
-                patient.Id,
-                message.PatientId,
-                ct);
+            await _dbContext.SaveChangesAsync(ct);
         }
-
-        await _dbContext.SaveChangesAsync(ct);
 
         _logger.LogInformation("[ClinicEz.Clinic] Share import {ImportId} completed for clinic patient {PatientId} ({Count} items).",
             import.Id, patient.Id, import.ItemsImported);
@@ -1787,32 +1820,57 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
-    private async Task<(QueueItem QueueItem, bool IsNewlyMinted)> QueuePatientAsync(FacilitySettings clinic, Patient patient, ShareImport import, DateTime now, CancellationToken ct)
+    private async Task<(QueueItem QueueItem, bool IsNewlyMinted)> QueuePatientAsync(
+        FacilitySettings clinic,
+        Patient patient,
+        ShareImport import,
+        Guid cloudPatientId,
+        DateOnly today,
+        DateTime now,
+        CancellationToken ct)
     {
-        var today = DateOnly.FromDateTime(now);
-        var lastSequence = await _dbContext.QueueItems
-            .IgnoreQueryFilters()
-            .Where(q => !q.IsDeleted && q.ClinicId == clinic.ClinicId && q.QueueDate == today)
-            .MaxAsync(q => (int?)q.SequenceNumber, ct) ?? 0;
+        var existingActive = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+            _dbContext.QueueItems.IgnoreQueryFilters(),
+            _dbContext.Patients.IgnoreQueryFilters(),
+            clinic.ClinicId,
+            today,
+            patient.Id,
+            cloudPatientId,
+            ct);
 
-        var sequence = lastSequence + 1;
+        if (existingActive != null)
+        {
+            _logger.LogInformation(
+                "[ClinicEz.Clinic] Share import {ImportId} reusing existing active queue ticket {QueueNumber} ({QueueItemId}) for patient {PatientId}.",
+                import.Id, existingActive.QueueNumber, existingActive.Id, patient.Id);
+            return (existingActive, false);
+        }
+
+        var (sequence, queueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
+            _dbContext.QueueItems
+                .IgnoreQueryFilters()
+                .Where(q => !q.IsDeleted && q.ClinicId == clinic.ClinicId && q.QueueDate == today),
+            "Q",
+            ct);
+
         var queueItem = new QueueItem
         {
             Id = Guid.NewGuid(),
             TenantId = clinic.TenantId,
             ClinicId = clinic.ClinicId,
-            QueueNumber = $"Q-{sequence:D3}",
+            QueueNumber = queueNumber,
             SequenceNumber = sequence,
             QueueDate = today,
             PatientId = patient.Id,
-            CloudPatientId = patient.CloudPatientId,
+            CloudPatientId = cloudPatientId,
             PatientName = DisplayName(patient),
             Priority = QueuePriority.Routine,
             Status = QueueStatus.Waiting,
+            VisitType = VisitType.RoutineCheckup,
             CheckInTime = now,
             ChiefComplaint = import.ChiefComplaint,
             CreatedAt = now,
-            CreatedBy = import.RequestedByStaffId?.ToString() ?? "System:PatientShareImport"
+            CreatedBy = import.RequestedByStaffId?.ToString() ?? ImportAuthor
         };
 
         await _dbContext.QueueItems.AddAsync(queueItem, ct);

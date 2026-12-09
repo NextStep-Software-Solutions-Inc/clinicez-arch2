@@ -119,40 +119,6 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
     private async Task<QueueItemDto> HandleCoreAsync(CheckInPatientCommand request, DateOnly today, CancellationToken cancellationToken)
     {
 
-        // Enforce active queue day uniqueness: prevent duplicate active tickets today across clinical visits unless explicitly allowed by staff.
-        // Terminal tickets (Completed, Cancelled, NoShow, DischargedNonDoctor, Diverted) do not conflict.
-        if (!request.AllowDuplicateActive)
-        {
-            QueueStatus[] activeStatuses =
-            [
-                QueueStatus.Waiting,
-                QueueStatus.Triaged,
-                QueueStatus.InConsultation,
-                QueueStatus.PendingProcedure,
-                QueueStatus.ReEvaluation,
-                QueueStatus.OnHold
-            ];
-
-            var activeCandidates = await _queueRepository.Query(q =>
-                q.ClinicId == _clinicContext.ClinicId &&
-                q.QueueDate == today &&
-                q.PatientId == request.PatientId &&
-                activeStatuses.Contains(q.Status))
-                .OrderByDescending(q => q.CheckInTime)
-                .ToListAsync(cancellationToken);
-
-            var activeTicket = activeCandidates.FirstOrDefault(q => Enum.IsDefined(q.VisitType));
-
-            if (activeTicket != null)
-            {
-                throw new ActiveQueueTicketConflictException(
-                    activeTicket.Id,
-                    activeTicket.QueueNumber,
-                    activeTicket.Status,
-                    activeTicket.PatientName);
-            }
-        }
-
         Patient? patient = null;
         if (_patientRepository != null)
         {
@@ -176,6 +142,30 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
             {
                 throw new ConflictException(
                     $"Patient '{request.PatientName}' has verification status '{patient.VerificationStatus}'. Verify the patient's identity before checking them in.");
+            }
+        }
+
+        // Enforce active queue day uniqueness: prevent duplicate active tickets today across clinical visits
+        // (including sibling non-deleted charts in this clinic sharing CloudPatientId) unless explicitly allowed by staff.
+        // Terminal tickets (Completed, Cancelled, NoShow, DischargedNonDoctor, Diverted) do not conflict.
+        if (!request.AllowDuplicateActive)
+        {
+            var activeTicket = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+                _queueRepository.Query(),
+                _patientRepository?.Query(),
+                _clinicContext.ClinicId,
+                today,
+                request.PatientId,
+                patient?.CloudPatientId,
+                cancellationToken);
+
+            if (activeTicket != null)
+            {
+                throw new ActiveQueueTicketConflictException(
+                    activeTicket.Id,
+                    activeTicket.QueueNumber,
+                    activeTicket.Status,
+                    activeTicket.PatientName);
             }
         }
 

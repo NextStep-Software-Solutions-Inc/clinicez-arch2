@@ -96,6 +96,19 @@ export default function DuplicatePatientWarningModal({
                       size="sm"
                     />
                   ) : null}
+                  {item.activeQueueTicket ? (
+                    <Badge
+                      label={`In Queue: ${item.activeQueueTicket}`}
+                      variant="info"
+                      size="sm"
+                      icon="ticket"
+                      tooltip={
+                        item.activeQueueStatus
+                          ? `Active queue ticket ${item.activeQueueTicket} (${item.activeQueueStatus})`
+                          : `Active queue ticket ${item.activeQueueTicket}`
+                      }
+                    />
+                  ) : null}
                 </View>
               </View>
 

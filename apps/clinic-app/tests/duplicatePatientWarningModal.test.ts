@@ -72,6 +72,9 @@ mock.module('../constants/fonts', () => ({
 const { default: DuplicatePatientWarningModal } = await import(
   '../components/patient/DuplicatePatientWarningModal'
 );
+const { default: DebouncedDuplicateChecker } = await import(
+  '../components/patient/DebouncedDuplicateChecker'
+);
 import type { DuplicateMatch } from '../services/clinicService';
 
 describe('DuplicatePatientWarningModal Component Tests', () => {
@@ -86,6 +89,8 @@ describe('DuplicatePatientWarningModal Component Tests', () => {
       matchReason: 'PhilHealth Identification Number (PIN) match • Contact Number match',
       similarityScore: 1.0,
       confidence: 'High',
+      activeQueueTicket: 'Q-009',
+      activeQueueStatus: 'Waiting',
     },
     {
       patientId: 'pat-002-uuid',
@@ -183,5 +188,41 @@ describe('DuplicatePatientWarningModal Component Tests', () => {
         expect(percentage).toBe(92);
       }
     }
+  });
+
+  test('6. renders In Queue badge in DuplicatePatientWarningModal when activeQueueTicket is present', () => {
+    const rendered = DuplicatePatientWarningModal({
+      visible: true,
+      matches: mockMatches,
+      onUseExistingProfile: () => {},
+      onCreateNewProfileAnyway: () => {},
+      onClose: () => {},
+      isRegistering: false,
+    });
+
+    const serialized = JSON.stringify(rendered);
+    expect(serialized).toContain('In Queue: Q-009');
+    expect(serialized).toContain('Active queue ticket Q-009 (Waiting)');
+  });
+
+  test('7. omits In Queue badge when no match has activeQueueTicket', () => {
+    const withoutQueue = mockMatches.map((m) => ({
+      ...m,
+      activeQueueTicket: null,
+      activeQueueStatus: null,
+    }));
+
+    const rendered = DuplicatePatientWarningModal({
+      visible: true,
+      matches: withoutQueue,
+      onUseExistingProfile: () => {},
+      onCreateNewProfileAnyway: () => {},
+      onClose: () => {},
+      isRegistering: false,
+    });
+
+    const serialized = JSON.stringify(rendered);
+    expect(serialized).not.toContain('In Queue:');
+    expect(DebouncedDuplicateChecker).toBeDefined();
   });
 });

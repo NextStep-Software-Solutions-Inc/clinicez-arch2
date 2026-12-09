@@ -186,6 +186,19 @@ export default function DebouncedDuplicateChecker({
                   </ThemedText>
 
                   <View style={styles.badgeRow}>
+                    {item.activeQueueTicket ? (
+                      <Badge
+                        label={`In Queue: ${item.activeQueueTicket}`}
+                        variant="info"
+                        size="sm"
+                        icon="ticket"
+                        tooltip={
+                          item.activeQueueStatus
+                            ? `Active queue ticket ${item.activeQueueTicket} (${item.activeQueueStatus})`
+                            : `Active queue ticket ${item.activeQueueTicket}`
+                        }
+                      />
+                    ) : null}
                     {reasons.map((reason, idx) => (
                       <Badge
                         key={`${item.patientId}-reason-${idx}`}
