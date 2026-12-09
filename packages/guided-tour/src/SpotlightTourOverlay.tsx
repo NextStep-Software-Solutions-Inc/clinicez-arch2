@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as ReactNative from 'react-native';
 import type * as SvgModuleType from 'react-native-svg';
-import * as SafeAreaModule from 'react-native-safe-area-context';
 import type * as LucideType from 'lucide-react-native';
 
 const AccessibilityInfo =
@@ -39,8 +38,25 @@ function getLucideModule(): typeof LucideType | null {
 }
 
 const FallbackSafeAreaContext = React.createContext<TourSafeInsets | null>(null);
-const SafeAreaInsetsContext: React.Context<TourSafeInsets | null> =
-  (SafeAreaModule as any).SafeAreaInsetsContext ?? FallbackSafeAreaContext;
+let cachedSafeAreaContext: React.Context<TourSafeInsets | null> | null = null;
+
+function getSafeAreaInsetsContext(): React.Context<TourSafeInsets | null> {
+  if (cachedSafeAreaContext) {
+    return cachedSafeAreaContext;
+  }
+  try {
+    // Load lazily so headless unit tests that mock react-native without
+    // react-native-safe-area-context do not evaluate Flow codegen syntax at module import time.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-safe-area-context') as {
+      SafeAreaInsetsContext?: React.Context<TourSafeInsets | null>;
+    };
+    cachedSafeAreaContext = mod?.SafeAreaInsetsContext ?? FallbackSafeAreaContext;
+  } catch {
+    cachedSafeAreaContext = FallbackSafeAreaContext;
+  }
+  return cachedSafeAreaContext;
+}
 
 function useSafeWindowDimensions() {
   return typeof rnUseWindowDimensions === 'function'
@@ -102,7 +118,7 @@ function resolveFontFamily(weight: '400' | '500' | '600' | '700'): string | unde
 
 export function SpotlightTourOverlay() {
   const tour = useOptionalTour();
-  const safeInsets = useContext(SafeAreaInsetsContext) ?? {
+  const safeInsets = useContext(getSafeAreaInsetsContext()) ?? {
     top: 0,
     right: 0,
     bottom: 0,

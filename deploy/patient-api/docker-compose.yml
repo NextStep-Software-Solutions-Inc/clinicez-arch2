@@ -1,5 +1,5 @@
 # docker-compose.yml
-# Deploy compose for Patient API on Server (Dev environment).
+# Deploy compose for Patient API on Server.
 #
 # - PostgreSQL: external (managed PostgreSQL or internal postgres)
 # - API:        this file manages only the patient-api container
@@ -16,7 +16,7 @@ services:
     container_name: ${CONTAINER_NAME:-patient-api}
     labels:
       - "project=clinicez"
-      - "environment=dev"
+      - "environment=${ENVIRONMENT_LABEL:-dev}"
     expose:
       - "8080"
     networks:
@@ -67,6 +67,10 @@ services:
       # Payload encryption (disabled by default; set PATIENT_ENCRYPTION_ENABLED=true only when client transport encryption is active).
       - Encryption__Enabled=${PATIENT_ENCRYPTION_ENABLED:-false}
       - Encryption__Base64Key=${PATIENT_ENCRYPTION_KEY:-}
+      # Envelope encryption master secret wrapping per-file .cez DEKs (must match v1-sync-api Track 3).
+      - PatientEncryption__MasterSecret=${PATIENT_ENCRYPTION_MASTER_SECRET:-dev-patient-encryption-master-secret-32chars-min-ok!}
+      - PatientEncryption__PreviousMasterSecrets__0=${PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_0:-}
+      - PatientEncryption__PreviousMasterSecrets__1=${PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_1:-}
       # Signs the share tokens patients hand to facilities (at least 32 characters; the service refuses to start without it).
       - Sharing__SigningKey=${SHARING_SIGNING_KEY:?SHARING_SIGNING_KEY must be set (at least 32 characters)}
       # Shared HMAC-SHA256 signing key (at least 32 characters) for progressive patient intake claim tokens (must match portal-api).
