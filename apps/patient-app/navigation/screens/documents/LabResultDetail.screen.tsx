@@ -21,7 +21,7 @@ import { inboxLabResults, type InboxLabResult } from '@db/schema/inboxLabResults
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
-import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
+import { useDocumentsPull, useLocalQuery, useSyncIfMissing } from 'hooks/useDocuments';
 import { parseObservations } from 'services/sync/documentMappers';
 import {
   fileKindFromUrl,
@@ -86,6 +86,7 @@ export default function LabResultDetailScreen({ route }: Props) {
     fileKind === 'image' ? 'jpg' : 'pdf',
   );
   const pdfActions = useDocumentPdfActions(authenticatedFileUrl, downloadFileName, getToken);
+  const resolving = useSyncIfMissing(loaded, result !== null, id);
 
   useEffect(() => {
     if (!rawFileUrl || fileKind !== 'image' || !authenticatedFileUrl) {
@@ -119,7 +120,7 @@ export default function LabResultDetailScreen({ route }: Props) {
     };
   }, [authenticatedFileUrl, downloadFileName, fileKind, getToken, rawFileUrl]);
 
-  if (!loaded) {
+  if (!loaded || resolving) {
     return (
       <DetailScreenScaffold headerTitle="Lab Result" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
         <SkeletonCard />

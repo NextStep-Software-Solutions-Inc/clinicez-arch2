@@ -77,7 +77,7 @@ public sealed class LabOrderStatusChangedInteropHandler : IInteropHandler<LabOrd
 
         if (stageChanged && NotifiedStages.Contains(payload.Stage))
             await _notifier.NotifyAsync(
-                patientId, NotificationType.LabResult, Title(payload.Stage), Body(payload), "labRequest", payload.RequisitionId, ct);
+                patientId, NotificationType.LabResult, Title(payload.Stage), Body(payload), "labRequest", slip.Id, ct);
 
         await _unitOfWork.SaveChangesAsync(ct);
     }

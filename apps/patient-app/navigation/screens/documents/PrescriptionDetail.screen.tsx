@@ -23,7 +23,7 @@ import { useBreakpoint } from 'hooks/useBreakpoint';
 import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
-import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
+import { useDocumentsPull, useLocalQuery, useSyncIfMissing } from 'hooks/useDocuments';
 import { parsePrescriptionItems } from 'services/sync/documentMappers';
 import {
   canDispenseElsewhere,
@@ -76,8 +76,9 @@ export default function PrescriptionDetailScreen({ route }: Props) {
     : null;
   const pdfFileName = buildClinicDocumentFilename('prescriptions', prescription?.prescriptionNumber ?? id);
   const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
+  const resolving = useSyncIfMissing(loaded, prescription !== null, id);
 
-  if (!loaded) {
+  if (!loaded || resolving) {
     return (
       <DetailScreenScaffold headerTitle="Prescription" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
         <SkeletonCard />

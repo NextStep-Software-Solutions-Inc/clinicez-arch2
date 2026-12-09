@@ -447,6 +447,8 @@ export async function upsertRemoteNotifications(
           readAt: n.readAt ? new Date(n.readAt) : null,
           title: n.title,
           body: n.body,
+          data: n.payload ?? null,
+          sourceId: n.sourceId ?? null,
         },
       });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from 'contexts/AuthContext';
@@ -61,4 +61,46 @@ export function useDocumentsPull() {
   }, [patientId, getToken]);
 
   return { refreshing, refresh };
+}
+
+/**
+ * Triggers a single incremental document pull when a detail screen opens and the requested row
+ * is not yet in local SQLite (e.g. opened from a newly arrived notification before the next sync).
+ * Returns true while that one-shot pull is still in flight so the caller keeps showing its skeleton.
+ */
+export function useSyncIfMissing(loaded: boolean, found: boolean, key: string): boolean {
+  const patientId = usePatientId();
+  const { getToken } = useAuth();
+  const attemptedRef = useRef<Set<string>>(new Set());
+  const [resolving, setResolving] = useState(false);
+
+  const attemptKey = patientId && key ? `${patientId}:${key}` : '';
+
+  useEffect(() => {
+    if (found) {
+      setResolving(false);
+      return;
+    }
+    if (!loaded || !attemptKey || attemptedRef.current.has(attemptKey)) {
+      return;
+    }
+
+    attemptedRef.current.add(attemptKey);
+    let cancelled = false;
+    setResolving(true);
+
+    void pullDocumentChanges(patientId, getToken)
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setResolving(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [attemptKey, found, getToken, loaded, patientId]);
+
+  return resolving && !found;
 }

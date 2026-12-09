@@ -1,7 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
 import { useAuth as useClerkAuth } from '@clerk/expo';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, or } from 'drizzle-orm';
 import { format } from 'date-fns';
 import ThemedText from '@ui/ThemedText';
 import Badge from '@ui/Badge';
@@ -22,7 +22,7 @@ import QrCodeView from 'components/sharing/QrCodeView';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { usePatientId } from 'hooks/usePatientId';
-import { useDocumentsPull, useLocalQuery } from 'hooks/useDocuments';
+import { useDocumentsPull, useLocalQuery, useSyncIfMissing } from 'hooks/useDocuments';
 import { parseLabRequestItems } from 'services/sync/documentMappers';
 import {
   canUploadLabResult,
@@ -63,12 +63,18 @@ export default function LabRequestDetailScreen({ route }: Props) {
 
   const { data, loaded } = useLocalQuery<LabRequestView>(
     async () => {
+      if (!patientId) return EMPTY_VIEW;
       const [request] = await db
         .select()
         .from(inboxLabRequests)
-        .where(eq(inboxLabRequests.id, id))
+        .where(
+          and(
+            eq(inboxLabRequests.patientId, patientId),
+            or(eq(inboxLabRequests.id, id), eq(inboxLabRequests.requisitionId, id)),
+          ),
+        )
         .limit(1);
-      if (!request || request.patientId !== patientId) return EMPTY_VIEW;
+      if (!request) return EMPTY_VIEW;
       const results = await db
         .select()
         .from(inboxLabResults)
@@ -86,8 +92,9 @@ export default function LabRequestDetailScreen({ route }: Props) {
     : null;
   const pdfFileName = buildClinicDocumentFilename('lab-requests', request?.accessionNumber ?? id);
   const pdfActions = useDocumentPdfActions(pdfUrl, pdfFileName, getToken);
+  const resolving = useSyncIfMissing(loaded, request !== null, id);
 
-  if (!loaded) {
+  if (!loaded || resolving) {
     return (
       <DetailScreenScaffold headerTitle="Lab Request" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
         <SkeletonCard />
