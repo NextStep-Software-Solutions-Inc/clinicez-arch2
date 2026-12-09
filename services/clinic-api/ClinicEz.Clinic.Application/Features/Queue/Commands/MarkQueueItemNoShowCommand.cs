@@ -1,8 +1,10 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Consultations.Commands;
 using ClinicEz.Clinic.Application.Features.Queue.DTOs;
+using ClinicEz.Clinic.Application.Features.Queue.Services;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -36,6 +38,8 @@ public sealed class MarkQueueItemNoShowCommandHandler : IRequestHandler<MarkQueu
     private readonly IRepository<Procedure>? _procedureRepository;
     private readonly IRepository<Invoice>? _invoiceRepository;
     private readonly IRepository<InvoiceLineItem>? _invoiceLineItemRepository;
+    private readonly IRepository<Appointment>? _appointmentRepository;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
 
     public MarkQueueItemNoShowCommandHandler(
         IRepository<QueueItem> queueRepository,
@@ -57,7 +61,9 @@ public sealed class MarkQueueItemNoShowCommandHandler : IRequestHandler<MarkQueu
         IRepository<DentalToothRecord>? dentalRepository = null,
         IRepository<Procedure>? procedureRepository = null,
         IRepository<Invoice>? invoiceRepository = null,
-        IRepository<InvoiceLineItem>? invoiceLineItemRepository = null)
+        IRepository<InvoiceLineItem>? invoiceLineItemRepository = null,
+        IRepository<Appointment>? appointmentRepository = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null)
     {
         _queueRepository = queueRepository;
         _unitOfWork = unitOfWork;
@@ -79,6 +85,8 @@ public sealed class MarkQueueItemNoShowCommandHandler : IRequestHandler<MarkQueu
         _procedureRepository = procedureRepository;
         _invoiceRepository = invoiceRepository;
         _invoiceLineItemRepository = invoiceLineItemRepository;
+        _appointmentRepository = appointmentRepository;
+        _appointmentPublisher = appointmentPublisher;
     }
 
     public async Task<QueueItemDto> Handle(MarkQueueItemNoShowCommand request, CancellationToken cancellationToken)
@@ -114,14 +122,30 @@ public sealed class MarkQueueItemNoShowCommandHandler : IRequestHandler<MarkQueu
             unitOfWork: _unitOfWork,
             ct: cancellationToken);
 
+        var wasAlreadyNoShow = item.Status == QueueStatus.NoShow;
+
         item.Status = QueueStatus.NoShow;
         item.CompletedTime = DateTime.UtcNow;
         item.UpdatedAt = DateTime.UtcNow;
         item.UpdatedBy = _clinicContext.StaffId?.ToString() ?? "Staff";
 
-        if (_notificationDispatcher != null)
+        if (!wasAlreadyNoShow)
         {
-            await _notificationDispatcher.EvaluateAndDispatchApproachingAlertsAsync(item.ClinicId, item.QueueDate, cancellationToken);
+            if (_notificationDispatcher != null)
+            {
+                await _notificationDispatcher.DispatchNoShowAlertAsync(item, cancellationToken);
+                await _notificationDispatcher.EvaluateAndDispatchApproachingAlertsAsync(item.ClinicId, item.QueueDate, cancellationToken);
+            }
+
+            await QueueAppointmentSyncHelper.SyncTerminalStatusAsync(
+                item,
+                AppointmentStatus.NoShow,
+                null,
+                item.UpdatedBy,
+                _appointmentRepository,
+                _unitOfWork,
+                _appointmentPublisher,
+                cancellationToken);
         }
 
         _queueRepository.Update(item);
