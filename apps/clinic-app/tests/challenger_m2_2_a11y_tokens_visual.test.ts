@@ -245,6 +245,13 @@ mock.module('../hooks/useClinicNotifications', () => ({
 }));
 
 mock.module('../utils/feedback', () => ({
+  Alert: { alert: () => {} },
+  subscribeFeedback: () => () => {},
+  getFeedbackState: () => ({ alerts: [], toasts: [] }),
+  dismissAlert: () => {},
+  dismissToast: () => {},
+  dismissAllToasts: () => {},
+  resetFeedbackState: () => {},
   notify: {
     success: () => {},
     error: () => {},

@@ -17,9 +17,9 @@ using Microsoft.Extensions.Logging;
 namespace ClinicEz.Patient.Infrastructure.Interop;
 
 /// <summary>
-/// Handles <c>patient.queue.alert</c>: clinic called the patient to a consultation room or notified
-/// the patient that their turn is approaching. Idempotently records an in-app notification and dispatches
-/// an FCM mobile push notification.
+/// Handles <c>patient.queue.alert</c>: clinic called the patient, notified that their turn is approaching,
+/// cancelled the ticket, marked no-show, or placed the visit on hold. Idempotently records an in-app notification
+/// and dispatches an FCM mobile push notification.
 /// </summary>
 public sealed class PatientQueueAlertInteropHandler : IInteropHandler<PatientQueueAlertPayload>
 {
@@ -75,9 +75,7 @@ public sealed class PatientQueueAlertInteropHandler : IInteropHandler<PatientQue
             return;
         }
 
-        string title = QueueAlertKinds.IsCalled(message.AlertKind)
-            ? $"Called: Ticket {message.TicketNumber}"
-            : $"Queue Update: Ticket {message.TicketNumber}";
+        string title = ResolveTitle(message);
 
         string payloadJson = JsonSerializer.Serialize(new
         {
@@ -133,5 +131,30 @@ public sealed class PatientQueueAlertInteropHandler : IInteropHandler<PatientQue
         {
             _logger.LogWarning(ex, "Failed to resolve active device sessions for push delivery to patient {PatientId}.", targetPatientId);
         }
+    }
+
+    private static string ResolveTitle(PatientQueueAlertPayload message)
+    {
+        if (QueueAlertKinds.IsCalled(message.AlertKind))
+        {
+            return $"Called: Ticket {message.TicketNumber}";
+        }
+
+        if (QueueAlertKinds.IsTicketCancelled(message.AlertKind))
+        {
+            return $"Visit Cancelled: Ticket {message.TicketNumber}";
+        }
+
+        if (QueueAlertKinds.IsTicketNoShow(message.AlertKind))
+        {
+            return $"Marked No-Show: Ticket {message.TicketNumber}";
+        }
+
+        if (QueueAlertKinds.IsTicketOnHold(message.AlertKind))
+        {
+            return $"Visit On Hold: Ticket {message.TicketNumber}";
+        }
+
+        return $"Queue Update: Ticket {message.TicketNumber}";
     }
 }

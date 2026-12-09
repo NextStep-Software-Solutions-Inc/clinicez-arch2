@@ -268,12 +268,18 @@ let mockNotify = {
   info: mock((msg: string) => {}),
   warn: mock((msg: string) => {}),
 };
-mock.module('../utils/feedback', () => ({
+const createFeedbackStub = () => ({
+  Alert: { alert: () => {} },
+  subscribeFeedback: () => () => {},
+  getFeedbackState: () => ({ alerts: [], toasts: [] }),
+  dismissAlert: () => {},
+  dismissToast: () => {},
+  dismissAllToasts: () => {},
+  resetFeedbackState: () => {},
   notify: mockNotify,
-}));
-mock.module('../../utils/feedback', () => ({
-  notify: mockNotify,
-}));
+});
+mock.module('../utils/feedback', createFeedbackStub);
+mock.module('../../utils/feedback', createFeedbackStub);
 
 mock.module('../components/notifications/ClinicNotificationCenterModal', () => ({
   default: createMockComponent('ClinicNotificationCenterModal'),
