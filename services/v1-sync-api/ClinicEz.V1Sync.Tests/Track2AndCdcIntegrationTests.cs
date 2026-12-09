@@ -1368,7 +1368,7 @@ public sealed class Track2AndCdcIntegrationTests
 
         await Pg17TestFixture.ExecuteSqlAsync(fx.V1ConnectionString, """
             INSERT INTO public."Clinic" (id, name) VALUES (101, 'Clinic 101 Main') ON CONFLICT (id) DO NOTHING;
-            INSERT INTO public."User" (id, auth0, "firstName", "lastName", "isActive")
+            INSERT INTO public."User" (id, "userId", "firstName", "lastName", "isActive")
             VALUES
                 (6001, 'auth0|p_6001', 'Ana', 'Mendoza', true),
                 (6002, 'auth0|doc_6002', 'Elena', 'Santos', true);

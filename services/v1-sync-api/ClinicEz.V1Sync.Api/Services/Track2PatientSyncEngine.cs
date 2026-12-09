@@ -6122,7 +6122,7 @@ public sealed class Track2PatientSyncEngine
         await using var cmd = new NpgsqlCommand("""
             UPDATE public.prescription_documents
             SET is_deleted = true,
-                deleted_at = now(),
+                deleted_by = @actor,
                 updated_at = now(),
                 updated_by = @actor
             WHERE patient_id = ANY(@pids)
