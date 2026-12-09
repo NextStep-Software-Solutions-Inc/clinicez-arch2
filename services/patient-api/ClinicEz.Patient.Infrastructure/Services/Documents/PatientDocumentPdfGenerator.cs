@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.Appointments;
 using ClinicEz.Patient.Application.Features.Documents;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Shared.Documents;
@@ -451,8 +452,11 @@ public sealed class PatientDocumentPdfGenerator : IPatientDocumentPdfGenerator
                 });
                 row.ConstantItem(180).AlignRight().Column(right =>
                 {
+                    var localIssuedAt = TimeZoneInfo.ConvertTimeFromUtc(
+                        DateTime.SpecifyKind(issuedAt, DateTimeKind.Utc),
+                        BookingScheduleValidation.ResolveManilaTimeZone());
                     right.Item().AlignRight().Text(referenceNumber).Bold().FontSize(10.5f).FontColor("#0F172A");
-                    right.Item().AlignRight().Text($"Issued: {issuedAt:MMM d, yyyy h:mm tt} UTC").FontSize(8.5f).FontColor("#64748B");
+                    right.Item().AlignRight().Text($"Issued: {localIssuedAt:MMM d, yyyy h:mm tt} PHT").FontSize(8.5f).FontColor("#64748B");
                 });
             });
             col.Item().PaddingTop(8).LineHorizontal(1).LineColor("#CBD5E1");

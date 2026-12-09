@@ -44,6 +44,10 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
     private readonly IConfiguration _configuration;
     private readonly IRepository<ConsultationEncounter>? _consultationRepo;
     private readonly IRepository<QueueItem>? _queueRepo;
+    private readonly IClinicDocumentPdfService? _pdfService;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
+    private readonly IRepository<Patient>? _patientRepo;
+    private readonly IRepository<StaffMember>? _staffRepo;
 
     public IssueMedicalCertificateCommandHandler(
         IRepository<MedicalCertificate> medCertRepo,
@@ -54,7 +58,11 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
         IDocumentSecurityService security,
         IConfiguration configuration,
         IRepository<ConsultationEncounter>? consultationRepo = null,
-        IRepository<QueueItem>? queueRepo = null)
+        IRepository<QueueItem>? queueRepo = null,
+        IClinicDocumentPdfService? pdfService = null,
+        IRepository<FacilitySettings>? settingsRepo = null,
+        IRepository<Patient>? patientRepo = null,
+        IRepository<StaffMember>? staffRepo = null)
     {
         _medCertRepo = medCertRepo;
         _unitOfWork = unitOfWork;
@@ -65,6 +73,10 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
         _configuration = configuration;
         _consultationRepo = consultationRepo;
         _queueRepo = queueRepo;
+        _pdfService = pdfService;
+        _settingsRepo = settingsRepo;
+        _patientRepo = patientRepo;
+        _staffRepo = staffRepo;
     }
 
     /// <summary>
@@ -87,6 +99,20 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
             ?? (cert.RecommendedRestDays is > 0
                 ? validFromDate.AddDays(cert.RecommendedRestDays.Value - 1)
                 : (DateOnly?)null);
+
+        byte[]? pdfBytes = null;
+        string? pdfFileName = null;
+        if (_pdfService != null)
+        {
+            var settings = (_settingsRepo != null
+                    ? await ClinicOfficialDocumentPdfHelper.FirstOrDefaultSafeAsync(_settingsRepo.Query(), ct)
+                    : null)
+                ?? ClinicOfficialDocumentPdfHelper.BuildDefaultSettings(clinic.TenantId, clinic.ClinicId, clinic.Name);
+            var patient = _patientRepo != null ? await _patientRepo.GetByIdAsync(cert.PatientId, ct) : null;
+            var doctor = _staffRepo != null ? await _staffRepo.GetByIdAsync(cert.DoctorId, ct) : null;
+            (pdfBytes, pdfFileName) = ClinicOfficialDocumentPdfHelper.RenderMedicalCertificatePdf(
+                _pdfService, cert, patient, doctor, settings);
+        }
 
         await _documents.PublishAsync(new PatientDocumentDraft(
             cert.ClinicId,
@@ -119,7 +145,9 @@ public sealed class IssueMedicalCertificateCommandHandler : IRequestHandler<Issu
                 IssuedAtUtc = issuedAt,
                 VerificationToken = cert.CertificateNumber,
                 VerificationUrl = verifyUrl
-            }), ct);
+            },
+            OfficialPdfBytes: pdfBytes,
+            OfficialPdfFileName: pdfFileName), ct);
     }
 
     public Task<MedicalCertificateDto> Handle(IssueMedicalCertificateCommand request, CancellationToken ct)

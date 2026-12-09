@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.LabOrders.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -46,6 +47,8 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
     private readonly IRepository<ServiceItem>? _serviceRepo;
     private readonly IRepository<ConsultationEncounter>? _encounterRepo;
     private readonly IRepository<QueueItem>? _queueRepo;
+    private readonly IClinicDocumentPdfService? _pdfService;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
 
     public CreateClinicLabOrderCommandHandler(
         IRepository<LabOrder> orderRepo,
@@ -60,7 +63,9 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
         IPatientDocumentPublisher documents,
         IRepository<ServiceItem>? serviceRepo = null,
         IRepository<ConsultationEncounter>? encounterRepo = null,
-        IRepository<QueueItem>? queueRepo = null)
+        IRepository<QueueItem>? queueRepo = null,
+        IClinicDocumentPdfService? pdfService = null,
+        IRepository<FacilitySettings>? settingsRepo = null)
     {
         _orderRepo = orderRepo;
         _patientRepo = patientRepo;
@@ -75,6 +80,8 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
         _serviceRepo = serviceRepo;
         _encounterRepo = encounterRepo;
         _queueRepo = queueRepo;
+        _pdfService = pdfService;
+        _settingsRepo = settingsRepo;
     }
 
     public async Task<ClinicLabOrderDto> Handle(CreateClinicLabOrderCommand request, CancellationToken cancellationToken)
@@ -278,7 +285,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
 
         await _orderRepo.AddAsync(order, cancellationToken);
 
-        var requisition = await BuildRequisitionEventAsync(
+        var (requisition, clinic, patient, orderDoctor) = await BuildRequisitionEventAsync(
             request, order, items, targetFacilityId, targetTenantId, upload, isRouted, cancellationToken);
 
         // Everything below is queued in the interop outbox: it commits in the same SaveChanges as the order, or not at all.
@@ -295,6 +302,19 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 order.ClaimExpiresAt = claim.ExpiresAtUtc;
             }
 
+            byte[]? pdfBytes = null;
+            string? pdfFileName = null;
+            if (_pdfService != null && clinic != null)
+            {
+                var settings = (_settingsRepo != null
+                        ? await ClinicOfficialDocumentPdfHelper.FirstOrDefaultSafeAsync(_settingsRepo.Query(), cancellationToken)
+                        : null)
+                    ?? ClinicOfficialDocumentPdfHelper.BuildDefaultSettings(clinic.TenantId, clinic.ClinicId, clinic.Name);
+                (pdfBytes, _) = ClinicOfficialDocumentPdfHelper.RenderLabRequisitionPdf(
+                    _pdfService, order, patient, orderDoctor, settings, upload.Url);
+                pdfFileName = $"LabRequest-{order.OrderNumber}.pdf";
+            }
+
             await _documents.PublishAsync(new PatientDocumentDraft(
                 order.ClinicId,
                 order.PatientId,
@@ -304,7 +324,9 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 order.OrderDate,
                 Status: order.Stage.ToString(),
                 ClaimToken: order.ClaimToken,
-                Body: requisition), cancellationToken);
+                Body: requisition,
+                OfficialPdfBytes: pdfBytes,
+                OfficialPdfFileName: pdfFileName), cancellationToken);
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -317,7 +339,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
     /// when the clinic is provisioned and the patient and the ordering doctor's PRC license are on file; otherwise it stays
     /// a local paper slip without a claim.
     /// </summary>
-    private async Task<LabRequisitionIssuedEvent?> BuildRequisitionEventAsync(
+    private async Task<(LabRequisitionIssuedEvent? Event, ClinicIdentity? Clinic, Patient? Patient, StaffMember? Doctor)> BuildRequisitionEventAsync(
         CreateClinicLabOrderCommand request,
         LabOrder order,
         List<LabOrderItem> items,
@@ -332,7 +354,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
         {
             return isRouted
                 ? throw new BadRequestException("This clinic has not been provisioned on this server, so a requisition cannot be issued.")
-                : null;
+                : (null, null, null, null);
         }
 
         var patient = await _patientRepo.GetByIdAsync(request.PatientId, cancellationToken);
@@ -368,7 +390,7 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
 
         if (patient == null || doctor == null || string.IsNullOrWhiteSpace(doctor.PrcLicenseNumber))
         {
-            return null;
+            return (null, clinic, patient, doctor);
         }
 
         var doctorName = !string.IsNullOrWhiteSpace(request.OrderedByDoctorName)
@@ -385,54 +407,21 @@ public class CreateClinicLabOrderCommandHandler : IRequestHandler<CreateClinicLa
                 .FirstOrDefaultAsync(cancellationToken);
         }
         var visitKey = (resolvedQueueItemId ?? request.ConsultationId)?.ToString();
-        var cleanDiagnosis = MarkdownTextHelper.ToSingleLinePlainTextOrNull(request.ClinicalDiagnosis);
 
-        return new LabRequisitionIssuedEvent
-        {
-            RequisitionId = order.Id,
-            AccessionNumber = order.OrderNumber,
-            OrderingFacilityId = clinic.ClinicId.ToString(),
-            OrderingFacilityName = clinic.Name,
-            TenantId = clinic.TenantId,
-            BranchId = _clinicContext.BranchId?.ToString(),
-            VisitKey = visitKey,
-            TargetFacilityId = targetFacilityId?.ToString(),
-            TargetTenantId = targetTenantId,
-            OrderingDoctor = new OrderingDoctorDto
-            {
-                DoctorId = doctor.Id.ToString(),
-                DoctorName = doctorName,
-                PrcLicenseNumber = doctor.PrcLicenseNumber.Trim(),
-                PtrNumber = doctor.PtrNumber,
-                Specialization = doctor.Specialty
-            },
-            Patient = new RequisitionPatientDto
-            {
-                PatientId = patient.CloudPatientId ?? Guid.Empty,
-                FullName = request.PatientName.Trim(),
-                PhilHealthPin = patient.PhilHealthNumber,
-                NationalId = patient.SeniorCitizenId ?? patient.PwdId,
-                DateOfBirth = patient.DateOfBirth?.ToString("yyyy-MM-dd") ?? string.Empty,
-                Age = patient.DateOfBirth.HasValue ? PatientAge.InYears(patient.DateOfBirth.Value, DateOnly.FromDateTime(DateTime.UtcNow)) : 0,
-                Gender = patient.Sex.ToString(),
-                ContactNumber = patient.ContactNumber
-            },
-            Icd10Code = cleanDiagnosis,
-            ProvisionalDiagnosis = cleanDiagnosis,
-            FastingInstructions = request.Notes,
-            Urgency = "Routine",
-            Items = items.Select(i => new RequisitionItemDto
-            {
-                ItemCode = i.TestName.ToUpperInvariant().Replace(" ", "_")[..Math.Min(i.TestName.Length, 15)],
-                ItemName = i.TestName,
-                Category = i.Category,
-                Urgency = "Routine",
-                SpecimenRequirement = i.Instructions
-            }).ToList(),
-            PublicUploadToken = upload.Token,
-            PublicUploadUrl = upload.Url,
-            IssuedAt = order.OrderDate
-        };
+        var requisition = ClinicOfficialDocumentPdfHelper.BuildLabRequisitionIssuedEvent(
+            order,
+            clinic,
+            patient,
+            doctor,
+            doctor.PrcLicenseNumber,
+            doctor.PtrNumber,
+            doctorName,
+            _clinicContext.BranchId?.ToString(),
+            visitKey,
+            upload,
+            order.OrderDate);
+
+        return (requisition, clinic, patient, doctor);
     }
 
     /// <param name="results">The order's results, when loaded; null renders as none.</param>

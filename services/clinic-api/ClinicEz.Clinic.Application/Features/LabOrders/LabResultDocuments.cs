@@ -25,7 +25,7 @@ public static class LabResultDocuments
     /// The patient's copy of one result. The result id is the document id, so the copy is updated in place as the result is
     /// reviewed. <paramref name="body"/> replaces the default upload summary (the ClinicEZ lab's structured report).
     /// </summary>
-    public static PatientDocumentDraft For(LabOrder order, LabResult result, object? body = null) => new(
+    public static PatientDocumentDraft For(LabOrder order, LabResult result, object? body = null, byte[]? fileBytes = null) => new(
         order.ClinicId,
         order.PatientId,
         result.Id,
@@ -46,5 +46,8 @@ public static class LabResultDocuments
             result.SubmittedAt,
             result.VerifiedByName,
             result.VerifiedAt,
-            result.ReviewRemarks));
+            result.ReviewRemarks),
+        OfficialPdfBytes: fileBytes,
+        OfficialPdfFileName: string.IsNullOrWhiteSpace(result.FileName) ? $"LabReport-{order.OrderNumber}.pdf" : result.FileName,
+        OfficialPdfContentType: string.IsNullOrWhiteSpace(result.ContentType) ? "application/pdf" : result.ContentType);
 }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
@@ -51,6 +52,8 @@ public sealed class EmailConsultationDocumentsCommandHandler
     private readonly IClinicContext _clinicContext;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IConfiguration? _configuration;
+    private readonly IPatientDocumentPublisher? _documents;
+    private readonly IClinicIdentityProvider? _clinicIdentity;
 
     public EmailConsultationDocumentsCommandHandler(
         IRepository<ConsultationEncounter> encounterRepo,
@@ -67,7 +70,9 @@ public sealed class EmailConsultationDocumentsCommandHandler
         IPatientDocumentEmailService emailService,
         IClinicContext clinicContext,
         IUnitOfWork unitOfWork,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IPatientDocumentPublisher? documents = null,
+        IClinicIdentityProvider? clinicIdentity = null)
     {
         _encounterRepo = encounterRepo;
         _patientRepo = patientRepo;
@@ -84,6 +89,8 @@ public sealed class EmailConsultationDocumentsCommandHandler
         _clinicContext = clinicContext;
         _unitOfWork = unitOfWork;
         _configuration = configuration;
+        _documents = documents;
+        _clinicIdentity = clinicIdentity;
     }
 
     public async Task<EmailDocumentsResponseDto> Handle(
@@ -239,6 +246,10 @@ public sealed class EmailConsultationDocumentsCommandHandler
             .OrderBy(o => o.OrderDate)
             .ToListAsync(cancellationToken);
 
+        var clinicForSync = request.WetSignature == null && _documents != null && _clinicIdentity != null && labOrders.Count > 0
+            ? await _clinicIdentity.GetAsync(cancellationToken)
+            : null;
+
         foreach (var order in labOrders)
         {
             var orderDoctor = await GetDoctorAsync(order.OrderedByDoctorId);
@@ -246,6 +257,36 @@ public sealed class EmailConsultationDocumentsCommandHandler
             var upload = await _uploadGrants.MintAsync(order, UploaderKind.ExternalLab, cancellationToken);
             var slip = PatientDocumentEmailBuilder.BuildLabOrderSlip(order, patient, orderDoctor, settings, upload.Url);
             var reqPdf = _pdfService.GenerateLabRequisitionSlipPdf(slip, settings, doctor: orderDoctor, signatureMode: sigMode);
+
+            if (clinicForSync != null && _documents != null)
+            {
+                var prc = orderDoctor?.PrcLicenseNumber ?? order.RequestingPhysicianPrcNo ?? encounter.DoctorPrcLicense ?? "PRC-DOCTOR";
+                var requisition = ClinicOfficialDocumentPdfHelper.BuildLabRequisitionIssuedEvent(
+                    order,
+                    clinicForSync,
+                    patient,
+                    orderDoctor,
+                    prc,
+                    orderDoctor?.PtrNumber ?? encounter.DoctorPtr,
+                    order.OrderedByDoctorName ?? encounter.DoctorName,
+                    _clinicContext.BranchId?.ToString(),
+                    (order.QueueItemId ?? encounter.Id).ToString(),
+                    upload,
+                    encounter.SignedAt ?? order.OrderDate);
+
+                await _documents.PublishAsync(new PatientDocumentDraft(
+                    order.ClinicId,
+                    order.PatientId,
+                    order.Id,
+                    PatientDocumentKind.LabRequest,
+                    $"Laboratory request {order.OrderNumber}",
+                    encounter.SignedAt ?? order.OrderDate,
+                    Status: order.Stage.ToString(),
+                    ClaimToken: order.ClaimToken,
+                    Body: requisition,
+                    OfficialPdfBytes: reqPdf,
+                    OfficialPdfFileName: $"LabRequest-{order.OrderNumber}.pdf"), cancellationToken);
+            }
 
             attachments.Add(new PatientDocumentAttachment(
                 "LabRequisition",

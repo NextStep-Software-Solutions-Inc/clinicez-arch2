@@ -4,7 +4,7 @@ using ClinicEz.Patient.Domain.Enums;
 namespace ClinicEz.Patient.Domain.Entities;
 
 /// <summary>The patient's copy of a lab request issued by a clinic, with the live stage/payment state the laboratory reports.</summary>
-public sealed class LabRequestSlip : BaseEntity
+public sealed class LabRequestSlip : BaseEntity, IPatientEncryptedDocumentFile
 {
     public Guid PatientId { get; set; }
     public Patient Patient { get; set; } = null!;
@@ -36,4 +36,14 @@ public sealed class LabRequestSlip : BaseEntity
 
     /// <summary>False while the row only exists because a status update arrived before the slip itself.</summary>
     public bool HasDetails { get; set; }
+
+    public string? FileStorageKey { get; set; }
+    public string? FileName { get; set; }
+    public string? FileContentType { get; set; }
+    public string? EncryptionAlgorithm { get; set; } = "AES-256-GCM";
+    public string? EncryptionIvBase64 { get; set; }
+    public string? EncryptionTagBase64 { get; set; }
+    public string? EncryptedHash { get; set; }
+    public long? EncryptedSizeBytes { get; set; }
+    public string? WrappedKeyJson { get; set; }
 }
