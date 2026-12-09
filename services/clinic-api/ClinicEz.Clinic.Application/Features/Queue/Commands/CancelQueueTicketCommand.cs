@@ -1,8 +1,10 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Consultations.Commands;
 using ClinicEz.Clinic.Application.Features.Queue.DTOs;
+using ClinicEz.Clinic.Application.Features.Queue.Services;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
@@ -36,6 +38,8 @@ public sealed class CancelQueueTicketCommandHandler : IRequestHandler<CancelQueu
     private readonly IRepository<Procedure>? _procedureRepository;
     private readonly IRepository<Invoice>? _invoiceRepository;
     private readonly IRepository<InvoiceLineItem>? _invoiceLineItemRepository;
+    private readonly IRepository<Appointment>? _appointmentRepository;
+    private readonly IPatientAppointmentPublisher? _appointmentPublisher;
 
     public CancelQueueTicketCommandHandler(
         IRepository<QueueItem> queueRepository,
@@ -57,7 +61,9 @@ public sealed class CancelQueueTicketCommandHandler : IRequestHandler<CancelQueu
         IRepository<DentalToothRecord>? dentalRepository = null,
         IRepository<Procedure>? procedureRepository = null,
         IRepository<Invoice>? invoiceRepository = null,
-        IRepository<InvoiceLineItem>? invoiceLineItemRepository = null)
+        IRepository<InvoiceLineItem>? invoiceLineItemRepository = null,
+        IRepository<Appointment>? appointmentRepository = null,
+        IPatientAppointmentPublisher? appointmentPublisher = null)
     {
         _queueRepository = queueRepository;
         _unitOfWork = unitOfWork;
@@ -79,6 +85,8 @@ public sealed class CancelQueueTicketCommandHandler : IRequestHandler<CancelQueu
         _procedureRepository = procedureRepository;
         _invoiceRepository = invoiceRepository;
         _invoiceLineItemRepository = invoiceLineItemRepository;
+        _appointmentRepository = appointmentRepository;
+        _appointmentPublisher = appointmentPublisher;
     }
 
     public async Task<QueueItemDto> Handle(CancelQueueTicketCommand request, CancellationToken cancellationToken)
@@ -131,14 +139,30 @@ public sealed class CancelQueueTicketCommandHandler : IRequestHandler<CancelQueu
             }
         }
 
+        var wasAlreadyCancelled = item.Status == QueueStatus.Cancelled;
+
         item.Status = QueueStatus.Cancelled;
         item.CompletedTime = DateTime.UtcNow;
         item.UpdatedAt = DateTime.UtcNow;
         item.UpdatedBy = _clinicContext.StaffId?.ToString() ?? "Staff";
 
-        if (_notificationDispatcher != null)
+        if (!wasAlreadyCancelled)
         {
-            await _notificationDispatcher.EvaluateAndDispatchApproachingAlertsAsync(item.ClinicId, item.QueueDate, cancellationToken);
+            if (_notificationDispatcher != null)
+            {
+                await _notificationDispatcher.DispatchCancelledAlertAsync(item, request.Reason, cancellationToken);
+                await _notificationDispatcher.EvaluateAndDispatchApproachingAlertsAsync(item.ClinicId, item.QueueDate, cancellationToken);
+            }
+
+            await QueueAppointmentSyncHelper.SyncTerminalStatusAsync(
+                item,
+                AppointmentStatus.Cancelled,
+                request.Reason,
+                item.UpdatedBy,
+                _appointmentRepository,
+                _unitOfWork,
+                _appointmentPublisher,
+                cancellationToken);
         }
 
         _queueRepository.Update(item);
