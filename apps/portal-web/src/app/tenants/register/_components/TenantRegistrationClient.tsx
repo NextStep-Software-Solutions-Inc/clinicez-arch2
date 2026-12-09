@@ -11,10 +11,12 @@ import {
   Sparkles,
   ShieldCheck,
   ArrowRight,
+  LogOut,
+  Loader2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useUser, useAuth } from "@clerk/nextjs";
+import { useUser, useAuth, useClerk } from "@clerk/nextjs";
 import { SelectField } from "@/components/ui/select";
 import { tenantService } from "@/services/tenant.service";
 import { apiErrorCode, apiErrorMessage } from "@/lib/apiError";
@@ -34,6 +36,7 @@ export function TenantRegistrationClient() {
   const billingParam = searchParams.get("billing");
   const { isLoaded, isSignedIn, user } = useUser();
   const { getToken } = useAuth();
+  const { signOut } = useClerk();
 
   const baseDomain = getConsoleBaseDomain();
   const localHost =
@@ -54,6 +57,7 @@ export function TenantRegistrationClient() {
 
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existingWorkspace, setExistingWorkspace] = useState<{ slug: string; name: string } | null>(null);
 
@@ -85,6 +89,37 @@ export function TenantRegistrationClient() {
       }));
     }
   }, [isSignedIn, user]);
+
+  const resetAuthenticatedState = () => {
+    setFormData((prev) => ({
+      ...prev,
+      firstName: "",
+      lastName: "",
+      email: "",
+      password: "",
+    }));
+    setExistingWorkspace(null);
+    setError(null);
+    setStep(1);
+  };
+
+  const handleSignOut = async () => {
+    if (isLoading || isSigningOut) return;
+    setIsSigningOut(true);
+    setError(null);
+    try {
+      // Pass callback without redirectUrl so Clerk stays on /tenants/register
+      // (preserving ?plan & ?billing params) instead of redirecting to "/".
+      await signOut(() => {
+        resetAuthenticatedState();
+      });
+      resetAuthenticatedState();
+    } catch (err: unknown) {
+      setError(apiErrorMessage(err, "Failed to sign out. Please try again."));
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
 
   // Generate slug suggestion from name
   const handleNameChange = (val: string) => {
@@ -225,10 +260,30 @@ export function TenantRegistrationClient() {
               const dest = getTenantWorkspaceUrl(existingWorkspace.slug, "/dashboard");
               navigateToDestination(dest);
             }}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-bold text-primary-foreground shadow-sm hover:bg-primary/90 cursor-pointer"
+            disabled={isSigningOut}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-bold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-60 cursor-pointer"
           >
             <span>Open your workspace</span>
             <ArrowRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            disabled={isSigningOut}
+            data-testid="tenant-register-existing-sign-out-btn"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 py-2.5 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            {isSigningOut ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Signing out...</span>
+              </>
+            ) : (
+              <>
+                <LogOut className="h-4 w-4" />
+                <span>Switch Account / Sign Out</span>
+              </>
+            )}
           </button>
         </div>
       </main>
@@ -285,7 +340,7 @@ export function TenantRegistrationClient() {
             {isSignedIn ? (
               <div className="space-y-6 animate-in fade-in duration-300">
                 {/* User identity badge */}
-                <div className="flex items-center justify-between gap-2 p-3 sm:p-3.5 bg-primary/5 rounded-2xl border border-primary/15 mb-2">
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-3 sm:p-3.5 bg-primary/5 rounded-2xl border border-primary/15 mb-2">
                   <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                     <div className="h-10 w-10 rounded-full bg-primary/15 flex items-center justify-center text-primary font-bold text-sm shrink-0 overflow-hidden">
                       {user?.imageUrl ? (
@@ -311,9 +366,32 @@ export function TenantRegistrationClient() {
                       </p>
                     </div>
                   </div>
-                  <span className="text-[11px] font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full shrink-0">
-                    Verified
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full shrink-0">
+                      Verified
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      disabled={isLoading || isSigningOut}
+                      data-testid="tenant-register-sign-out-btn"
+                      aria-label="Sign out or switch account"
+                      title="Sign out or switch account"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSigningOut ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Signing out...</span>
+                        </>
+                      ) : (
+                        <>
+                          <LogOut className="h-3.5 w-3.5" />
+                          <span>Sign Out</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -337,7 +415,7 @@ export function TenantRegistrationClient() {
                         className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                         placeholder="e.g. Dr. Jane Smith Practice"
                         required
-                        disabled={isLoading}
+                        disabled={isLoading || isSigningOut}
                       />
                     </div>
                   </div>
@@ -370,7 +448,7 @@ export function TenantRegistrationClient() {
                         className="h-11 flex-1 bg-transparent px-3 text-sm font-mono text-foreground placeholder:text-muted-foreground/60 focus:outline-none min-w-0"
                         placeholder="my-workplace"
                         required
-                        disabled={isLoading}
+                        disabled={isLoading || isSigningOut}
                         aria-invalid={Boolean(slugReservedError)}
                       />
                       {baseDomain && (
@@ -399,7 +477,7 @@ export function TenantRegistrationClient() {
                       ariaLabel="Entity Classification"
                       value={formData.tenantType}
                       onValueChange={(v) => setFormData({ ...formData, tenantType: v })}
-                      disabled={isLoading}
+                      disabled={isLoading || isSigningOut}
                       size="lg"
                       className="text-sm"
                       options={[
@@ -412,7 +490,7 @@ export function TenantRegistrationClient() {
 
                   <button
                     type="submit"
-                    disabled={isLoading || Boolean(slugReservedError)}
+                    disabled={isLoading || isSigningOut || Boolean(slugReservedError)}
                     className="w-full mt-4 h-11 inline-flex items-center justify-center rounded-xl bg-primary px-8 text-sm font-bold text-primary-foreground shadow-sm shadow-primary/20 hover:bg-primary/90 transition-all disabled:opacity-50"
                   >
                     {isLoading ? (

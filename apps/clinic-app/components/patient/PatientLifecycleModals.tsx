@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Badge, Button, Icon, Input, Modal, ThemedText } from '@ui';
 import { theme } from '@constants/theme';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import { notify } from '../../utils/feedback';
 import {
   clinicService,
@@ -387,13 +388,18 @@ export function VerifyPendingPatientModal({
 }: VerifyPendingPatientModalProps) {
   const [declining, setDeclining] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const { isBusy, runAction, busyMap } = useIsolatedActionState();
+  const inFlightRef = useRef(false);
+
+  const isApproving = isBusy('approveNew');
+  const isDecliningSubmit = isBusy('confirmDecline');
+  const isAnyBusy = Object.values(busyMap).some(Boolean);
 
   useEffect(() => {
     if (visible) {
       setDeclining(false);
       setDeclineReason('');
-      setSubmitting(false);
+      inFlightRef.current = false;
     }
   }, [visible, patient?.id]);
 
@@ -403,56 +409,72 @@ export function VerifyPendingPatientModal({
   );
 
   const handleVerifyNew = async () => {
-    if (!patient || submitting) return;
-    setSubmitting(true);
-    const [updated, err] = await clinicService.verifyPatient(patient.id, true);
-    setSubmitting(false);
-    if (err || !updated) {
-      notify.error(err?.message || 'Unable to verify patient chart.');
-      return;
+    if (!patient || inFlightRef.current || isAnyBusy) return;
+    inFlightRef.current = true;
+    try {
+      await runAction('approveNew', async () => {
+        const [updated, err] = await clinicService.verifyPatient(patient.id, true);
+        if (err || !updated) {
+          notify.error(err?.message || 'Unable to verify patient chart.');
+          return;
+        }
+        notify.success(`${updated.fullName} verified as an active chart.`);
+        onResolved(updated);
+        onClose();
+      });
+    } finally {
+      inFlightRef.current = false;
     }
-    notify.success(`${updated.fullName} verified as an active chart.`);
-    onResolved(updated);
-    onClose();
   };
 
   const handleAttachToExisting = async (existingId: string, code: string) => {
-    if (!patient || submitting) return;
-    setSubmitting(true);
-    const [updated, err] = await clinicService.verifyPatient(patient.id, true, undefined, existingId);
-    setSubmitting(false);
-    if (err || !updated) {
-      notify.error(err?.message || 'Unable to attach registration to existing chart.');
-      return;
+    if (!patient || inFlightRef.current || isAnyBusy) return;
+    inFlightRef.current = true;
+    try {
+      await runAction(`attach:${existingId}`, async () => {
+        const [updated, err] = await clinicService.verifyPatient(patient.id, true, undefined, existingId);
+        if (err || !updated) {
+          notify.error(err?.message || 'Unable to attach registration to existing chart.');
+          return;
+        }
+        notify.success(`Attached pending visit and linked records onto existing chart ${code}.`);
+        onResolved(updated);
+        onClose();
+      });
+    } finally {
+      inFlightRef.current = false;
     }
-    notify.success(`Attached pending visit and linked records onto existing chart ${code}.`);
-    onResolved(updated);
-    onClose();
   };
 
   const handleConfirmDecline = async () => {
-    if (!patient || submitting) return;
+    if (!patient || inFlightRef.current || isAnyBusy) return;
     const trimmed = declineReason.trim();
     if (!trimmed) {
       notify.error('Please provide a reason for declining verification.');
       return;
     }
-    setSubmitting(true);
-    const [updated, err] = await clinicService.verifyPatient(patient.id, false, trimmed);
-    setSubmitting(false);
-    if (err || !updated) {
-      notify.error(err?.message || 'Unable to decline patient verification.');
-      return;
+    inFlightRef.current = true;
+    try {
+      await runAction('confirmDecline', async () => {
+        const [updated, err] = await clinicService.verifyPatient(patient.id, false, trimmed);
+        if (err || !updated) {
+          notify.error(err?.message || 'Unable to decline patient verification.');
+          return;
+        }
+        notify.success(`Verification declined for ${patient.fullName}.`);
+        onResolved(updated);
+        onClose();
+      });
+    } finally {
+      inFlightRef.current = false;
     }
-    notify.success(`Verification declined for ${patient.fullName}.`);
-    onResolved(updated);
-    onClose();
   };
 
   return (
     <Modal
       visible={visible}
-      onClose={submitting ? undefined : onClose}
+      onClose={isAnyBusy ? undefined : onClose}
+      backdropDismissible={!isAnyBusy}
       title="Review Pending Patient Verification"
       subtitle={
         patient
@@ -466,8 +488,9 @@ export function VerifyPendingPatientModal({
             title="Cancel"
             variant="ghost"
             size="md"
-            disabled={submitting}
+            disabled={isAnyBusy}
             onPress={onClose}
+            testID="verify-pending-cancel-btn"
           />
           {!declining ? (
             <>
@@ -475,17 +498,19 @@ export function VerifyPendingPatientModal({
                 title="Decline"
                 variant="dangerOutline"
                 size="md"
-                disabled={submitting}
+                disabled={isAnyBusy}
                 onPress={() => setDeclining(true)}
+                testID="verify-pending-decline-btn"
               />
               <Button
                 title="Approve as New Chart"
                 variant="primary"
                 size="md"
                 icon="patientVerified"
-                loading={submitting}
-                disabled={submitting}
+                loading={isApproving}
+                disabled={isAnyBusy}
                 onPress={() => void handleVerifyNew()}
+                testID="verify-pending-approve-new-btn"
               />
             </>
           ) : (
@@ -493,9 +518,10 @@ export function VerifyPendingPatientModal({
               title="Confirm Decline"
               variant="danger"
               size="md"
-              loading={submitting}
-              disabled={submitting || !declineReason.trim()}
+              loading={isDecliningSubmit}
+              disabled={isAnyBusy || !declineReason.trim()}
               onPress={() => void handleConfirmDecline()}
+              testID="verify-pending-confirm-decline-btn"
             />
           )}
         </View>
@@ -529,8 +555,10 @@ export function VerifyPendingPatientModal({
                   title="Attach Visit"
                   variant="secondary"
                   size="sm"
-                  disabled={submitting}
+                  loading={isBusy(`attach:${m.patientId}`)}
+                  disabled={isAnyBusy}
                   onPress={() => void handleAttachToExisting(m.patientId, m.patientCode)}
+                  testID={`verify-pending-attach-btn-${m.patientId}`}
                 />
               </View>
             ))}
