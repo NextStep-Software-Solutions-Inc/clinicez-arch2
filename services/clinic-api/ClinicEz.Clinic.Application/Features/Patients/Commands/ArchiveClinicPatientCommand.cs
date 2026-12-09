@@ -83,7 +83,7 @@ public sealed class ArchiveClinicPatientCommandHandler : IRequestHandler<Archive
         if (patient.CloudPatientId.HasValue && patient.CloudPatientId.Value != Guid.Empty)
         {
             throw new ConflictException(
-                $"Cannot archive patient chart '{patient.PatientCode}' while linked to an active ClinicEZ mobile account.");
+                $"Cannot archive patient chart '{patient.PatientCode}' while linked to an active ClinicEZ patient account.");
         }
 
         var repoProvider = _unitOfWork as IRepositoryProvider;

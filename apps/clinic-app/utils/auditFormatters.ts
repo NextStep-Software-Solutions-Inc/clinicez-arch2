@@ -86,7 +86,7 @@ const KNOWN_ACTION_TITLES: Record<string, string> = {
   'patient.chart.archived': 'Archived Patient Chart',
   'patient.chart.unarchived': 'Restored Patient Chart',
   'patient.chart.merged': 'Merged Patient Charts',
-  'patient.cloud_account.unlinked': 'Unlinked Mobile Account',
+  'patient.cloud_account.unlinked': 'Unlinked Patient Account',
   'queue.checked_in': 'Checked In Patient',
   'queue.completed': 'Completed Queue Visit',
   'queue.cancelled': 'Cancelled Queue Visit',

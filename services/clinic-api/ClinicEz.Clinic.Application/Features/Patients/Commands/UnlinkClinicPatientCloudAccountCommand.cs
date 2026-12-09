@@ -83,7 +83,7 @@ public sealed class UnlinkClinicPatientCloudAccountCommandHandler
         var rawReason = request.Reason?.Trim();
         if (string.IsNullOrWhiteSpace(rawReason))
         {
-            throw new BadRequestException("A reason is required to unlink a ClinicEZ mobile account.");
+            throw new BadRequestException("A reason is required to unlink a ClinicEZ patient account.");
         }
 
         var reason = rawReason.Length > MaxReasonLength ? rawReason[..MaxReasonLength] : rawReason;
@@ -116,7 +116,7 @@ public sealed class UnlinkClinicPatientCloudAccountCommandHandler
         if (!previousCloudPatientId.HasValue && previousClinicEzId is null)
         {
             throw new ConflictException(
-                $"Patient chart '{patient.PatientCode}' is not linked to a ClinicEZ mobile account.");
+                $"Patient chart '{patient.PatientCode}' is not linked to a ClinicEZ patient account.");
         }
 
         var now = DateTime.UtcNow;
@@ -129,7 +129,7 @@ public sealed class UnlinkClinicPatientCloudAccountCommandHandler
         patient.UpdatedAt = now;
         patient.UpdatedBy = staffName;
 
-        // Clear cached CloudPatientId on queue items so QueueNotificationDispatcher never pushes to the detached mobile account.
+        // Clear cached CloudPatientId on queue items so QueueNotificationDispatcher never pushes to the detached patient account.
         var repoProvider = _unitOfWork as IRepositoryProvider;
         var queueRepo = _queueRepo ?? repoProvider?.GetRepository<QueueItem>();
         if (queueRepo != null && previousCloudPatientId.HasValue)
@@ -269,7 +269,7 @@ public sealed class UnlinkClinicPatientCloudAccountCommandHandler
                 PatientId = patient.Id,
                 PatientName = $"{patient.LastName}, {patient.FirstName}",
                 Outcome = "Success",
-                Description = $"Unlinked ClinicEZ mobile account from patient chart '{patient.PatientCode}'. Reason: {reason}",
+                Description = $"Unlinked ClinicEZ patient account from patient chart '{patient.PatientCode}'. Reason: {reason}",
                 MetadataJson = JsonSerializer.Serialize(new
                 {
                     patientCode = patient.PatientCode,

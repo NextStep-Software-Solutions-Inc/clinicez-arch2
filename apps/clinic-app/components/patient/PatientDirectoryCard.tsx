@@ -404,7 +404,7 @@ export function buildPatientOverflowMenuItems(
   if (handlers.onUnlinkCloudAccount && isPatientCloudAccountLinked(patient)) {
     items.push({
       id: 'unlink-cloud-account',
-      label: 'Unlink mobile account',
+      label: 'Unlink patient account',
       icon: 'unlink',
       destructive: true,
       dividerBefore: !addedLifecycleDivider,
@@ -575,9 +575,9 @@ function PatientDirectoryCard({
               <View style={styles.inlineBadgesWrap}>
                 <Badge label={patient.patientCode} variant="neutral" size="sm" />
                 {patient.clinicEzId ? (
-                  <Badge label={patient.clinicEzId} variant="primary" size="sm" />
+                  <Badge label={patient.clinicEzId} variant="primary" size="sm" icon="link" />
                 ) : isPatientCloudAccountLinked(patient) ? (
-                  <Badge label="Mobile Linked" variant="primary" size="sm" icon="smartphone" />
+                  <Badge label="Cloud Linked" variant="primary" size="sm" icon="link" />
                 ) : null}
                 {compactActions && isQueued ? (
                   <Badge
@@ -817,9 +817,9 @@ function PatientDirectoryCard({
               </Pressable>
               <Badge label={patient.patientCode} variant="neutral" />
               {patient.clinicEzId ? (
-                <Badge label={patient.clinicEzId} variant="primary" />
+                <Badge label={patient.clinicEzId} variant="primary" icon="link" />
               ) : isPatientCloudAccountLinked(patient) ? (
-                <Badge label="Mobile Linked" variant="primary" icon="smartphone" />
+                <Badge label="Cloud Linked" variant="primary" icon="link" />
               ) : null}
               {isArchived ? (
                 <Badge

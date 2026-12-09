@@ -17,9 +17,9 @@ const ARCHIVE_REASON_PRESETS = [
 ];
 
 export const UNLINK_CLOUD_ACCOUNT_REASON_PRESETS = [
-  'Duplicate chart linked to wrong mobile account',
+  'Duplicate chart linked to wrong patient account',
   'Linked chart created in error',
-  'Patient requested mobile account disconnect',
+  'Patient requested account disconnect',
 ];
 
 export interface ArchivePatientModalProps {
@@ -105,15 +105,15 @@ export function ArchivePatientModal({
             <Icon name="unlink" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
             <View style={styles.flexText}>
               <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
-                Linked to ClinicEZ mobile account{patient.clinicEzId ? ` (${patient.clinicEzId})` : ''}
+                Linked to ClinicEZ patient account{patient.clinicEzId ? ` (${patient.clinicEzId})` : ''}
               </ThemedText>
               <ThemedText variant="caption" color={theme.colors.textSecondary}>
-                Unlink the mobile account first before archiving this chart. All clinical records remain intact after unlinking.
+                Unlink the patient account first before archiving this chart. All clinical records remain intact after unlinking.
               </ThemedText>
               {onRequestUnlink ? (
                 <View style={styles.inlineActionWrap}>
                   <Button
-                    title="Unlink Mobile Account First"
+                    title="Unlink Patient Account First"
                     variant="dangerOutline"
                     size="sm"
                     icon="unlink"
@@ -130,7 +130,7 @@ export function ArchivePatientModal({
           <View style={styles.infoNote}>
             <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.warningText} />
             <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flexText}>
-              Archiving blocks active queue tickets, unsigned consultations, open/unpaid invoices, and actively linked ClinicEZ mobile accounts.
+              Archiving blocks active queue tickets, unsigned consultations, open/unpaid invoices, and actively linked ClinicEZ patient accounts.
             </ThemedText>
           </View>
         )}
@@ -299,7 +299,7 @@ export function MergeDuplicatePatientsModal({
           <View style={styles.dangerNote}>
             <Icon name="unlink" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
             <ThemedText variant="caption" color={theme.colors.emergencyText} style={styles.flexText}>
-              Selected charts are linked to different ClinicEZ mobile accounts. Unlink the mobile account from one of the charts first, then retry the merge.
+              Selected charts are linked to different ClinicEZ patient accounts. Unlink the patient account from one of the charts first, then retry the merge.
             </ThemedText>
           </View>
         ) : null}
@@ -343,10 +343,10 @@ export function MergeDuplicatePatientsModal({
                         </ThemedText>
                         {isPatientCloudAccountLinked(cand) ? (
                           <Badge
-                            label={cand.clinicEzId || 'Mobile Linked'}
+                            label={cand.clinicEzId || 'Cloud Linked'}
                             variant="primary"
                             size="sm"
-                            icon="smartphone"
+                            icon="link"
                           />
                         ) : null}
                       </View>
@@ -507,7 +507,7 @@ export function VerifyPendingPatientModal({
             <View style={styles.infoNote}>
               <Icon name="alertCircle" size={theme.sizes.iconSm} color={theme.colors.warningText} />
               <ThemedText variant="captionBold" color={theme.colors.warningText} style={styles.flexText}>
-                {matches.length} potential duplicate active chart(s) matched. You can attach this walk-in/QR registration directly onto an existing chart (moving queue ticket, documents & mobile link without creating a duplicate) or verify it as a new chart.
+                {matches.length} potential duplicate active chart(s) matched. You can attach this walk-in/QR registration directly onto an existing chart (moving queue ticket, documents &amp; patient account link without creating a duplicate) or verify it as a new chart.
               </ThemedText>
             </View>
 
@@ -582,17 +582,17 @@ export function UnlinkCloudAccountModal({
     if (!patient || submitting) return;
     const trimmed = reason.trim();
     if (!trimmed) {
-      notify.error('Please enter a reason for unlinking this mobile account.');
+      notify.error('Please enter a reason for unlinking this patient account.');
       return;
     }
     setSubmitting(true);
     const [updated, err] = await clinicService.unlinkPatientCloudAccount(patient.id, trimmed);
     setSubmitting(false);
     if (err || !updated) {
-      notify.error(err?.message || 'Unable to unlink ClinicEZ mobile account.');
+      notify.error(err?.message || 'Unable to unlink ClinicEZ patient account.');
       return;
     }
-    notify.success(`Unlinked ClinicEZ mobile account from chart ${patient.patientCode}.`);
+    notify.success(`Unlinked ClinicEZ patient account from chart ${patient.patientCode}.`);
     onUnlinked(updated);
     onClose();
   };
@@ -601,7 +601,7 @@ export function UnlinkCloudAccountModal({
     <Modal
       visible={visible}
       onClose={submitting ? undefined : onClose}
-      title="Unlink ClinicEZ Mobile Account"
+      title="Unlink ClinicEZ Patient Account"
       subtitle={
         patient
           ? `${patient.fullName} (${patient.patientCode})${patient.clinicEzId ? ` · ${patient.clinicEzId}` : ''}`
@@ -618,7 +618,7 @@ export function UnlinkCloudAccountModal({
             onPress={onClose}
           />
           <Button
-            title="Unlink Mobile Account"
+            title="Unlink Patient Account"
             variant="danger"
             size="md"
             icon="unlink"
@@ -634,10 +634,10 @@ export function UnlinkCloudAccountModal({
           <Icon name="unlink" size={theme.sizes.iconSm} color={theme.colors.emergencyText} />
           <View style={styles.flexText}>
             <ThemedText variant="captionBold" color={theme.colors.emergencyText}>
-              Disconnects the mobile account while preserving this clinical chart
+              Disconnects the ClinicEZ patient account while preserving this clinical chart
             </ThemedText>
             <ThemedText variant="caption" color={theme.colors.textSecondary}>
-              Unlinking clears the ClinicEZ mobile link, revokes patient messaging eligibility for this clinic, and logs an audit entry. All clinical records stay intact so this chart can be archived or merged without conflict.
+              Unlinking clears the ClinicEZ cloud link, revokes patient messaging eligibility for this clinic, and logs an audit entry. All clinical records stay intact so this chart can be archived or merged without conflict.
             </ThemedText>
           </View>
         </View>
@@ -667,7 +667,7 @@ export function UnlinkCloudAccountModal({
           required
           value={reason}
           onChangeText={setReason}
-          placeholder="Specify why this ClinicEZ mobile account is being unlinked"
+          placeholder="Specify why this ClinicEZ patient account is being unlinked"
         />
       </View>
     </Modal>
