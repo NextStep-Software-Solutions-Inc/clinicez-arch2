@@ -10,7 +10,8 @@ namespace ClinicEz.Clinic.Application.Features.Patients.Commands;
 public sealed record MergeClinicPatientsCommand(
     Guid SurvivorPatientId,
     IReadOnlyList<Guid> SourcePatientIds,
-    string? Notes = null) : IRequest<MergeClinicPatientsResultDto>;
+    string? Notes = null,
+    DuplicateActiveQueueHandling DuplicateQueueHandling = DuplicateActiveQueueHandling.Reject) : IRequest<MergeClinicPatientsResultDto>;
 
 public sealed class MergeClinicPatientsCommandHandler : IRequestHandler<MergeClinicPatientsCommand, MergeClinicPatientsResultDto>
 {
@@ -27,6 +28,7 @@ public sealed class MergeClinicPatientsCommandHandler : IRequestHandler<MergeCli
             request.SurvivorPatientId,
             request.SourcePatientIds,
             request.Notes,
-            ct);
+            ct,
+            request.DuplicateQueueHandling);
     }
 }

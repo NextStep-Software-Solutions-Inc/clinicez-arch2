@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  DeviceEventEmitter,
   Platform,
   Pressable,
   RefreshControl,
@@ -43,6 +44,7 @@ import {
   markAllAsReadWithSync,
   markAsReadWithSync,
   deleteNotificationWithSync,
+  NOTIFICATIONS_CHANGED_EVENT,
   type NotificationFilter,
 } from '../../services/notifications/notificationService';
 import { inferNotificationCategoryFromType } from '../../services/notifications/wireMapping';
@@ -137,6 +139,23 @@ export default function NotificationScreenWeb() {
       void loadData();
     }, [loadData]),
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const sub = DeviceEventEmitter.addListener(NOTIFICATIONS_CHANGED_EVENT, () => {
+      void getNotifications(patientId, { filter: activeFilter })
+        .then((rows) => {
+          if (!cancelled) {
+            setItems(rows);
+          }
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [patientId, activeFilter]);
 
   const handleMarkAllRead = useCallback(async () => {
     if (isMarkingAll) return;
@@ -421,7 +440,10 @@ export default function NotificationScreenWeb() {
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
-            onRefresh={() => void loadData(true)}
+            onRefresh={() => {
+              refreshNotifications();
+              void loadData(true);
+            }}
             tintColor={colors.primary}
           />
         }

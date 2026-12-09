@@ -266,7 +266,12 @@ public sealed class PatientsController : ControllerBase
     {
         var approve = body?.Approve ?? true;
         var result = await _sender.Send(
-            new VerifyClinicPatientCommand(id, approve, body?.RejectionReason, body?.AttachToExistingPatientId),
+            new VerifyClinicPatientCommand(
+                id,
+                approve,
+                body?.RejectionReason,
+                body?.AttachToExistingPatientId,
+                body?.DuplicateQueueHandling ?? DuplicateActiveQueueHandling.Reject),
             ct);
         var message = approve
             ? (body?.AttachToExistingPatientId.HasValue == true
@@ -307,7 +312,13 @@ public sealed class PatientsController : ControllerBase
         [FromBody] MergeClinicPatientsBody body,
         CancellationToken ct)
     {
-        var result = await _sender.Send(new MergeClinicPatientsCommand(id, body.SourcePatientIds, body.Notes), ct);
+        var result = await _sender.Send(
+            new MergeClinicPatientsCommand(
+                id,
+                body.SourcePatientIds,
+                body.Notes,
+                body.DuplicateQueueHandling ?? DuplicateActiveQueueHandling.Reject),
+            ct);
         return Ok(ApiResponse<MergeClinicPatientsResultDto>.Success(result, "Duplicate patient chart(s) merged successfully."));
     }
 
@@ -911,12 +922,14 @@ public sealed record RejectPatientLinkBody(string Reason);
 public sealed record VerifyClinicPatientBody(
     bool Approve = true,
     string? RejectionReason = null,
-    Guid? AttachToExistingPatientId = null);
+    Guid? AttachToExistingPatientId = null,
+    DuplicateActiveQueueHandling? DuplicateQueueHandling = null);
 public sealed record ArchiveClinicPatientBody(string Reason);
 public sealed record UnlinkClinicPatientCloudAccountBody(string Reason);
 public sealed record MergeClinicPatientsBody(
     System.Collections.Generic.IReadOnlyList<Guid> SourcePatientIds,
-    string? Notes = null);
+    string? Notes = null,
+    DuplicateActiveQueueHandling? DuplicateQueueHandling = null);
 
 public sealed record UpdatePatientRequest(
     string FirstName,
