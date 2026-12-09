@@ -72,12 +72,20 @@ export interface SettingsSectionCanvasProps {
   setSlotDuration: (v: string) => void;
   consultationFee: string;
   setConsultationFee: (v: string) => void;
+  maxActiveBookings?: string;
+  setMaxActiveBookings?: (v: string) => void;
+  maxAdvanceBookingDays?: string;
+  setMaxAdvanceBookingDays?: (v: string) => void;
   letterheadHeader: string;
   setLetterheadHeader: (v: string) => void;
   letterheadAddress: string;
   setLetterheadAddress: (v: string) => void;
   letterheadContact: string;
   setLetterheadContact: (v: string) => void;
+  latitude?: number | null;
+  setLatitude?: (v: number | null) => void;
+  longitude?: number | null;
+  setLongitude?: (v: number | null) => void;
   preferredChartLayout?: 'modal' | 'split' | 'drawer';
   setPreferredChartLayout: (v: 'modal' | 'split' | 'drawer') => void;
   specialtyMode?: 'Medical' | 'Dental' | 'Multi-Specialty';
@@ -170,12 +178,20 @@ export default function SettingsSectionCanvas(props: SettingsSectionCanvasProps)
           setSlotDuration={props.setSlotDuration}
           consultationFee={props.consultationFee}
           setConsultationFee={props.setConsultationFee}
+          maxActiveBookings={props.maxActiveBookings}
+          setMaxActiveBookings={props.setMaxActiveBookings}
+          maxAdvanceBookingDays={props.maxAdvanceBookingDays}
+          setMaxAdvanceBookingDays={props.setMaxAdvanceBookingDays}
           letterheadHeader={props.letterheadHeader}
           setLetterheadHeader={props.setLetterheadHeader}
           letterheadAddress={props.letterheadAddress}
           setLetterheadAddress={props.setLetterheadAddress}
           letterheadContact={props.letterheadContact}
           setLetterheadContact={props.setLetterheadContact}
+          latitude={props.latitude}
+          setLatitude={props.setLatitude}
+          longitude={props.longitude}
+          setLongitude={props.setLongitude}
           savingSettings={props.savingSettings}
           onSavePreferences={props.onSavePreferences}
           showSkeletons={showSkeletons}

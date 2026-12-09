@@ -29,23 +29,18 @@ describe('Issue #324: Booking Confirmation Email & Channel Copy Accuracy', () =>
     expect(src.includes('SMS')).toBe(false);
     expect(src.includes('your registered email')).toBe(false);
     expect(src.includes('maskPatientEmail')).toBe(true);
-    expect(src.includes('You can review your booking details anytime in My Appointments.')).toBe(
+    expect(src.includes('You can track updates anytime in My Appointments.')).toBe(
       true,
     );
   });
 
-  test('3. BookingReviewStep and booking screens do not falsely claim SMS reminders', () => {
+  test('3. BookingReviewStep and booking flow do not falsely claim SMS reminders', () => {
     const reviewSrc = readAppFile('components/booking/BookingReviewStep.tsx');
     expect(reviewSrc.includes('SMS')).toBe(false);
     expect(reviewSrc.includes('Appointment reminders')).toBe(true);
 
-    for (const screenPath of [
-      'navigation/screens/BookingDraft.screen.tsx',
-      'navigation/screens/BookingDraft.screen.web.tsx',
-    ]) {
-      const screenSrc = readAppFile(screenPath);
-      expect(screenSrc.includes('SMS & Calendar reminders enabled')).toBe(false);
-      expect(screenSrc.includes('In-App & Push reminders enabled')).toBe(true);
-    }
+    const flowSrc = readAppFile('components/booking/useBookingFlow.ts');
+    expect(flowSrc.includes('SMS & Calendar reminders enabled')).toBe(false);
+    expect(flowSrc.includes('In-App & Push reminders enabled')).toBe(true);
   });
 });

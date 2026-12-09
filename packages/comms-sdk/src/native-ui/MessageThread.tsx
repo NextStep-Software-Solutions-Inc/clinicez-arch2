@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import * as ReactNative from 'react-native';
 import {
   ActivityIndicator,
   ScrollView,
@@ -28,6 +29,12 @@ import {
   MAX_ATTACHMENT_FILENAME_LENGTH,
   splitAttachmentFileName
 } from '../core/attachmentFileName';
+import { MAX_ATTACHMENTS_PER_MESSAGE } from '../core/attachments/AttachmentHelper';
+import {
+  COMPOSER_EMOJIS,
+  EMOJI_CATEGORIES,
+  type EmojiCategoryId,
+} from '../core/emojiPalette';
 import { OverlayTooltip } from './OverlayTooltip';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)(\?.*)?$/i;
@@ -391,6 +398,22 @@ function parseShiftHandoffSummary(text?: string | null): ParsedShiftHandoffSumma
   return hasStructuredField ? result : null;
 }
 
+function isMessageFromCurrentUser(
+  msg: ThreadMessage | undefined,
+  viewerType: 'Staff' | 'Patient',
+  currentUserId: string
+): boolean {
+  if (!msg) return false;
+  return viewerType === 'Patient'
+    ? msg.senderType === 'Patient' ||
+      (msg.senderType as string) === 'Guardian' ||
+      (Boolean(msg.senderId) &&
+        msg.senderId === currentUserId &&
+        msg.senderType !== 'Staff' &&
+        msg.senderType !== 'System')
+    : msg.senderType === 'Staff' && msg.senderId === currentUserId;
+}
+
 export const MessageThread: React.FC<MessageThreadProps> = ({
   conversationId,
   conversationTitle,
@@ -406,6 +429,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   loadAttachmentPreview,
   loadAttachmentThumbnail,
   onPickAttachment,
+  onPasteFiles,
+  maxAttachments = MAX_ATTACHMENTS_PER_MESSAGE,
+  onAttachmentLimitReached,
+  enableEmojiPicker = true,
+  renderEmojiIcon,
+  onRemovePendingAttachment,
   isRecordingVoice = false,
   isUploadingVoice = false,
   recordingDurationSec = 0,
@@ -428,6 +457,8 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   renderVoiceButton,
   renderRecordingControls,
   renderSendButton,
+  composerVariant = 'floating',
+  composerBottomInset = 0,
   composerTopSlot,
   renderSenderAvatar,
   canWriteInternalNotes = false,
@@ -455,6 +486,8 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     [c, shadowsProp]
   );
   const styles = useMemo(() => createStyles(c, s, brandLabelColor), [c, s, brandLabelColor]);
+  const isDockedComposer = composerVariant === 'docked';
+  const RNImage = (ReactNative as { Image?: React.ComponentType<any> }).Image;
 
   const [inputText, setInputText] = useState('');
   const [inputHeight, setInputHeight] = useState(38);
@@ -484,9 +517,29 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   }, [inputText]);
   const [pendingAttachments, setPendingAttachments] = useState<ThreadAttachment[]>([]);
+  const pendingAttachmentsRef = useRef<ThreadAttachment[]>([]);
+  pendingAttachmentsRef.current = pendingAttachments;
+  const onRemovePendingAttachmentRef = useRef(onRemovePendingAttachment);
+  onRemovePendingAttachmentRef.current = onRemovePendingAttachment;
+
+  useEffect(() => {
+    return () => {
+      const abandoned = pendingAttachmentsRef.current;
+      const removeCallback = onRemovePendingAttachmentRef.current;
+      if (!removeCallback || abandoned.length === 0) return;
+      for (const att of abandoned) {
+        void Promise.resolve(removeCallback(att)).catch(() => {});
+      }
+    };
+  }, []);
   const [editingAttachmentKey, setEditingAttachmentKey] = useState<string | null>(null);
   const [editingAttachmentDraft, setEditingAttachmentDraft] = useState('');
   const [isPickingAttachment, setIsPickingAttachment] = useState(false);
+  const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
+  const [activeEmojiCategory, setActiveEmojiCategory] = useState<EmojiCategoryId>('smileys');
+  const inputSelectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const inputTextRef = useRef('');
+  inputTextRef.current = inputText;
   const [peekingMessageId, setPeekingMessageId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
@@ -836,7 +889,14 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   }, [onStopVoiceRecording]);
 
   const scrollViewRef = useRef<ScrollView>(null);
+  const activeConversationIdRef = useRef<string>(conversationId);
   const isNearBottomRef = useRef(true);
+  const needsInitialScrollRef = useRef<boolean>(true);
+  const initialScrollGuardUntilRef = useRef<number>(Date.now() + 250);
+  const lastMeasuredContentHeightRef = useRef<number>(0);
+  const lastMeasuredViewportHeightRef = useRef<number>(0);
+  const pendingSmoothScrollRef = useRef<boolean>(false);
+  const scrollOwnSendPendingRef = useRef<boolean>(false);
   const [showNewMessagesPill, setShowNewMessagesPill] = useState(false);
   const prevMessagesCountRef = useRef(messages.length);
   const prevFirstMsgIdRef = useRef<string | null>(messages[0]?.id ?? null);
@@ -852,6 +912,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
   const historyTriggerLockRef = useRef<boolean>(false);
   const historyCooldownUntilRef = useRef<number>(0);
   const pendingBottomScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingScrollRafRef = useRef<number | null>(null);
   const [windowStartIdx, setWindowStartIdx] = useState<number>(() =>
     Math.max(0, messages.length - RENDER_WINDOW_SIZE)
   );
@@ -863,25 +924,19 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   }, []);
 
-  // Reset virtual window anchor when switching conversations
-  useEffect(() => {
-    clearPendingBottomScroll();
-    setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
-    historyTriggerLockRef.current = false;
-    isPrependingHistoryRef.current = false;
-    pendingAnchorRef.current = null;
-    historyCooldownUntilRef.current = 0;
-    isNearBottomRef.current = true;
-    prevFirstMsgIdRef.current = messages[0]?.id ?? null;
-    prevLastMsgIdRef.current = messages[messages.length - 1]?.id ?? null;
-    prevMessagesCountRef.current = messages.length;
-  }, [clearPendingBottomScroll, conversationId]);
+  const cancelPendingScrollRaf = useCallback(() => {
+    if (pendingScrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingScrollRafRef.current);
+      pendingScrollRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
       clearPendingBottomScroll();
+      cancelPendingScrollRaf();
     };
-  }, [clearPendingBottomScroll]);
+  }, [cancelPendingScrollRaf, clearPendingBottomScroll]);
 
   const clampedWindowStart = useMemo(() => {
     if (messages.length <= RENDER_WINDOW_SIZE) return 0;
@@ -977,7 +1032,10 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     historyTriggerLockRef.current = true;
     isPrependingHistoryRef.current = true;
     isNearBottomRef.current = false;
+    needsInitialScrollRef.current = false;
+    pendingSmoothScrollRef.current = false;
     clearPendingBottomScroll();
+    cancelPendingScrollRaf();
 
     const scrollNode = getWebScrollNode();
     if (scrollNode) {
@@ -986,6 +1044,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
     onLoadMoreHistory();
   }, [
+    cancelPendingScrollRaf,
     captureVisibleTopAnchor,
     clearPendingBottomScroll,
     getWebScrollNode,
@@ -1009,11 +1068,38 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     return undefined;
   }, [isLoadingMoreHistory]);
 
+  const handleUserScrollIntent = useCallback(() => {
+    needsInitialScrollRef.current = false;
+    initialScrollGuardUntilRef.current = 0;
+    pendingSmoothScrollRef.current = false;
+    scrollOwnSendPendingRef.current = false;
+    clearPendingBottomScroll();
+    cancelPendingScrollRaf();
+  }, [cancelPendingScrollRaf, clearPendingBottomScroll]);
+
   const handleScroll = useCallback(
     (event: any) => {
       const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
       const paddingToBottom = 80;
       const isNearBottom = layoutMeasurement.height + contentOffset.y >= contentSize.height - paddingToBottom;
+
+      // Ignore synthetic y=0 scroll events fired while initial bottom positioning is settling
+      // (e.g. initial mount or Web DOM scrollTop clamping when switching to a shorter thread).
+      if (
+        !isNearBottom &&
+        contentOffset.y === 0 &&
+        (needsInitialScrollRef.current || Date.now() < initialScrollGuardUntilRef.current)
+      ) {
+        return;
+      }
+
+      if (!isNearBottom && contentOffset.y > 0) {
+        needsInitialScrollRef.current = false;
+        initialScrollGuardUntilRef.current = 0;
+        pendingSmoothScrollRef.current = false;
+        cancelPendingScrollRaf();
+      }
+
       isNearBottomRef.current = isNearBottom;
       if (isNearBottom) {
         setShowNewMessagesPill(false);
@@ -1041,8 +1127,10 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         }
       }
 
-      // Auto-trigger backward cursor pagination when scrolled near the top
+      // Auto-trigger backward cursor pagination when scrolled near the top (never during initial snap)
       if (
+        !needsInitialScrollRef.current &&
+        Date.now() >= initialScrollGuardUntilRef.current &&
         contentOffset.y <= 140 &&
         hasMoreHistory &&
         onLoadMoreHistory &&
@@ -1053,6 +1141,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
       }
     },
     [
+      cancelPendingScrollRaf,
       clampedWindowStart,
       clearPendingBottomScroll,
       hasMoreHistory,
@@ -1065,11 +1154,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
 
   const scrollToBottom = useCallback((animated: boolean = true) => {
     if (messages.length > RENDER_WINDOW_SIZE) {
-      setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
+      const maxStart = Math.max(0, messages.length - RENDER_WINDOW_SIZE);
+      setWindowStartIdx((prev) => (prev === maxStart ? prev : maxStart));
     }
     if (!animated && isLiveWebDom) {
       const scrollNode = getWebScrollNode();
-      if (scrollNode) {
+      if (scrollNode && typeof scrollNode.scrollHeight === 'number') {
         scrollNode.scrollTop = scrollNode.scrollHeight;
       } else {
         scrollViewRef.current?.scrollToEnd({ animated: false });
@@ -1081,23 +1171,276 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     isNearBottomRef.current = true;
   }, [getWebScrollNode, messages.length]);
 
+  const attemptInitialScrollToBottom = useCallback(
+    (source: 'effect' | 'contentSize' | 'layout', contentHeight?: number) => {
+      if (!needsInitialScrollRef.current) return;
+      if (isLoading || Boolean(error) || messages.length === 0) return;
+      if (isPrependingHistoryRef.current || pendingAnchorRef.current !== null) return;
+
+      // For deep cached threads (> RENDER_WINDOW_SIZE), align to bottom window before clearing pending flag
+      const targetWindowStart =
+        messages.length > RENDER_WINDOW_SIZE
+          ? Math.max(0, messages.length - RENDER_WINDOW_SIZE)
+          : 0;
+      if (clampedWindowStart !== targetWindowStart) {
+        setWindowStartIdx(targetWindowStart);
+        return;
+      }
+
+      if (!scrollViewRef.current) return;
+
+      scrollToBottom(false);
+
+      if (source === 'contentSize') {
+        if (typeof contentHeight === 'number' && contentHeight > 0) {
+          lastMeasuredContentHeightRef.current = contentHeight;
+          if (isLiveWebDom) {
+            const scrollNode = getWebScrollNode();
+            if (!scrollNode || typeof scrollNode.clientHeight !== 'number' || scrollNode.clientHeight > 0) {
+              needsInitialScrollRef.current = false;
+              initialScrollGuardUntilRef.current = Date.now() + 200;
+            }
+          } else {
+            needsInitialScrollRef.current = false;
+            initialScrollGuardUntilRef.current = Date.now() + 200;
+          }
+        }
+        return;
+      }
+
+      if (source === 'layout') {
+        if (lastMeasuredContentHeightRef.current > 0) {
+          needsInitialScrollRef.current = false;
+          initialScrollGuardUntilRef.current = Date.now() + 200;
+        } else if (isLiveWebDom) {
+          const scrollNode = getWebScrollNode();
+          if (
+            scrollNode &&
+            typeof scrollNode.scrollHeight === 'number' &&
+            scrollNode.scrollHeight > 0 &&
+            scrollNode.clientHeight > 0
+          ) {
+            lastMeasuredContentHeightRef.current = scrollNode.scrollHeight;
+            needsInitialScrollRef.current = false;
+            initialScrollGuardUntilRef.current = Date.now() + 200;
+          }
+        }
+        return;
+      }
+
+      // source === 'effect':
+      // On Web DOM, useLayoutEffect runs synchronously before browser paint so scrollTop is set
+      // without a visible jump; schedule a single rAF follow-up for late frame-1 layout shifts.
+      // On Native (iOS/Android), keep needsInitialScrollRef pending until onContentSizeChange fires
+      // with measured height > 0 after Yoga layout completes.
+      if (isLiveWebDom) {
+        const scrollNode = getWebScrollNode();
+        if (
+          scrollNode &&
+          typeof scrollNode.scrollHeight === 'number' &&
+          scrollNode.scrollHeight > 0 &&
+          scrollNode.clientHeight > 0
+        ) {
+          lastMeasuredContentHeightRef.current = scrollNode.scrollHeight;
+          lastMeasuredViewportHeightRef.current = scrollNode.clientHeight;
+          needsInitialScrollRef.current = false;
+          initialScrollGuardUntilRef.current = Date.now() + 200;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          cancelPendingScrollRaf();
+          const targetConversationId = conversationId;
+          pendingScrollRafRef.current = requestAnimationFrame(() => {
+            pendingScrollRafRef.current = null;
+            if (activeConversationIdRef.current !== targetConversationId) return;
+            if (
+              (needsInitialScrollRef.current || isNearBottomRef.current) &&
+              !isPrependingHistoryRef.current &&
+              pendingAnchorRef.current === null &&
+              !isLoadingMoreHistory &&
+              Date.now() >= historyCooldownUntilRef.current
+            ) {
+              const node = getWebScrollNode();
+              if (
+                node &&
+                typeof node.scrollHeight === 'number' &&
+                node.scrollHeight > 0 &&
+                node.clientHeight > 0
+              ) {
+                node.scrollTop = node.scrollHeight;
+                lastMeasuredContentHeightRef.current = node.scrollHeight;
+                lastMeasuredViewportHeightRef.current = node.clientHeight;
+                needsInitialScrollRef.current = false;
+              }
+            }
+          });
+        }
+      }
+    },
+    [
+      cancelPendingScrollRaf,
+      clampedWindowStart,
+      conversationId,
+      error,
+      getWebScrollNode,
+      isLoading,
+      isLoadingMoreHistory,
+      messages.length,
+      scrollToBottom,
+    ]
+  );
+
+  const handleContentSizeChange = useCallback(
+    (_width: number, height: number) => {
+      if (!Number.isFinite(height) || height <= 0) return;
+      const prevHeight = lastMeasuredContentHeightRef.current;
+
+      if (
+        isPrependingHistoryRef.current ||
+        pendingAnchorRef.current !== null ||
+        isLoadingMoreHistory ||
+        Date.now() < historyCooldownUntilRef.current
+      ) {
+        lastMeasuredContentHeightRef.current = height;
+        return;
+      }
+
+      if (needsInitialScrollRef.current) {
+        attemptInitialScrollToBottom('contentSize', height);
+        return;
+      }
+
+      if (pendingSmoothScrollRef.current && isNearBottomRef.current) {
+        pendingSmoothScrollRef.current = false;
+        clearPendingBottomScroll();
+        lastMeasuredContentHeightRef.current = height;
+        scrollToBottom(true);
+        return;
+      }
+
+      lastMeasuredContentHeightRef.current = height;
+      if (isNearBottomRef.current && height > prevHeight) {
+        scrollToBottom(false);
+      }
+    },
+    [
+      attemptInitialScrollToBottom,
+      clearPendingBottomScroll,
+      isLoadingMoreHistory,
+      scrollToBottom,
+    ]
+  );
+
+  const handleScrollViewLayout = useCallback(
+    (event: any) => {
+      const nextHeight = event?.nativeEvent?.layout?.height;
+      if (typeof nextHeight !== 'number' || !Number.isFinite(nextHeight) || nextHeight <= 0) {
+        return;
+      }
+      const prevHeight = lastMeasuredViewportHeightRef.current;
+      lastMeasuredViewportHeightRef.current = nextHeight;
+
+      if (
+        isPrependingHistoryRef.current ||
+        pendingAnchorRef.current !== null ||
+        isLoadingMoreHistory ||
+        Date.now() < historyCooldownUntilRef.current
+      ) {
+        return;
+      }
+
+      if (needsInitialScrollRef.current) {
+        attemptInitialScrollToBottom('layout');
+        return;
+      }
+
+      if (isNearBottomRef.current && (prevHeight === 0 || nextHeight < prevHeight)) {
+        scrollToBottom(false);
+      }
+    },
+    [attemptInitialScrollToBottom, isLoadingMoreHistory, scrollToBottom]
+  );
+
   const useIsomorphicLayoutEffect = isLiveWebDom ? useLayoutEffect : useEffect;
 
   useIsomorphicLayoutEffect(() => {
-    const prevCount = prevMessagesCountRef.current;
     const nextFirstId = messages[0]?.id ?? null;
     const nextLastId = messages[messages.length - 1]?.id ?? null;
+    const conversationChanged = activeConversationIdRef.current !== conversationId;
+
+    // 1. In-place conversation switch: synchronously reset per-thread scroll state before paint
+    if (conversationChanged) {
+      activeConversationIdRef.current = conversationId;
+      clearPendingBottomScroll();
+      cancelPendingScrollRaf();
+      historyTriggerLockRef.current = false;
+      isPrependingHistoryRef.current = false;
+      pendingAnchorRef.current = null;
+      historyCooldownUntilRef.current = 0;
+      pendingSmoothScrollRef.current = false;
+      scrollOwnSendPendingRef.current = false;
+      lastMeasuredContentHeightRef.current = 0;
+      lastMeasuredViewportHeightRef.current = 0;
+      isNearBottomRef.current = true;
+      needsInitialScrollRef.current = true;
+      initialScrollGuardUntilRef.current = Date.now() + 250;
+      setShowNewMessagesPill(false);
+      setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
+      prevMessagesCountRef.current = messages.length;
+      prevFirstMsgIdRef.current = nextFirstId;
+      prevLastMsgIdRef.current = nextLastId;
+
+      if (!isLoading && !error && messages.length > 0) {
+        attemptInitialScrollToBottom('effect');
+      }
+      return;
+    }
+
+    // 2. ScrollView unmounted during loading / error / empty state: re-arm initial bottom snap
+    if (isLoading || Boolean(error) || messages.length === 0) {
+      clearPendingBottomScroll();
+      cancelPendingScrollRaf();
+      historyTriggerLockRef.current = false;
+      isPrependingHistoryRef.current = false;
+      pendingAnchorRef.current = null;
+      historyCooldownUntilRef.current = 0;
+      pendingSmoothScrollRef.current = false;
+      lastMeasuredContentHeightRef.current = 0;
+      lastMeasuredViewportHeightRef.current = 0;
+      needsInitialScrollRef.current = true;
+      isNearBottomRef.current = true;
+      setShowNewMessagesPill(false);
+      prevMessagesCountRef.current = messages.length;
+      prevFirstMsgIdRef.current = nextFirstId;
+      prevLastMsgIdRef.current = nextLastId;
+      return;
+    }
+
+    // 3. Initial positioning still pending (cached mount, async hydration, or deep window alignment)
+    if (needsInitialScrollRef.current) {
+      prevMessagesCountRef.current = messages.length;
+      prevFirstMsgIdRef.current = nextFirstId;
+      prevLastMsgIdRef.current = nextLastId;
+      attemptInitialScrollToBottom('effect');
+      return;
+    }
+
+    // 4. Live updates within the active conversation after initial bottom positioning completed
+    const prevCount = prevMessagesCountRef.current;
 
     if (messages.length > prevCount) {
       const prependedEarlier =
         prevCount > 0 &&
         (isPrependingHistoryRef.current ||
           pendingAnchorRef.current !== null ||
-          (prevFirstMsgIdRef.current !== null && nextFirstId !== prevFirstMsgIdRef.current));
+          (prevFirstMsgIdRef.current !== null &&
+            nextFirstId !== prevFirstMsgIdRef.current &&
+            nextLastId === prevLastMsgIdRef.current));
 
       if (prependedEarlier) {
         // Older history prepended: NEVER scroll to bottom! Lock exact visible anchor pixel before paint.
         clearPendingBottomScroll();
+        cancelPendingScrollRaf();
+        pendingSmoothScrollRef.current = false;
         isNearBottomRef.current = false;
         if (clampedWindowStart !== 0) {
           setWindowStartIdx(0);
@@ -1133,47 +1476,66 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         pendingAnchorRef.current = null;
         isPrependingHistoryRef.current = false;
         historyCooldownUntilRef.current = Date.now() + 300;
-      } else if (prevCount === 0) {
-        // Initial thread hydration: snap immediately to newest messages without animated scroll race
-        if (messages.length > RENDER_WINDOW_SIZE) {
-          setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
-        }
-        scrollToBottom(false);
-      } else if (
-        nextLastId !== prevLastMsgIdRef.current &&
-        isNearBottomRef.current &&
-        !isLoadingMoreHistory &&
-        !isPrependingHistoryRef.current
-      ) {
-        // Brand-new message arrived at the bottom while user is at the bottom
-        if (messages.length > RENDER_WINDOW_SIZE) {
-          setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
-        }
-        clearPendingBottomScroll();
-        pendingBottomScrollTimerRef.current = setTimeout(() => {
-          pendingBottomScrollTimerRef.current = null;
-          if (isNearBottomRef.current && !isPrependingHistoryRef.current) {
-            scrollToBottom(true);
-          }
-        }, 40);
       } else if (nextLastId !== prevLastMsgIdRef.current) {
-        // User has scrolled up to read history: show subtle pill and NEVER yank scroll position!
-        setShowNewMessagesPill(true);
+        const lastMsg = messages[messages.length - 1];
+        const isFromCurrentUser = isMessageFromCurrentUser(lastMsg, viewerType, currentUserId);
+        const isOwnSend =
+          isFromCurrentUser &&
+          (scrollOwnSendPendingRef.current || lastMsg?.state === 'Sending');
+
+        if (isOwnSend) {
+          scrollOwnSendPendingRef.current = false;
+        }
+
+        if ((isOwnSend || isNearBottomRef.current) && !isLoadingMoreHistory && !isPrependingHistoryRef.current) {
+          // Brand-new message arrived while near bottom, or current user explicitly sent a message
+          isNearBottomRef.current = true;
+          setShowNewMessagesPill(false);
+          if (messages.length > RENDER_WINDOW_SIZE) {
+            setWindowStartIdx(Math.max(0, messages.length - RENDER_WINDOW_SIZE));
+          }
+          pendingSmoothScrollRef.current = true;
+          clearPendingBottomScroll();
+          pendingBottomScrollTimerRef.current = setTimeout(() => {
+            pendingBottomScrollTimerRef.current = null;
+            if (pendingSmoothScrollRef.current && isNearBottomRef.current && !isPrependingHistoryRef.current) {
+              pendingSmoothScrollRef.current = false;
+              scrollToBottom(true);
+            }
+          }, 40);
+        } else {
+          // User has scrolled up to read history: show subtle pill and NEVER yank scroll position!
+          setShowNewMessagesPill(true);
+        }
       }
     }
     prevMessagesCountRef.current = messages.length;
     prevFirstMsgIdRef.current = nextFirstId;
     prevLastMsgIdRef.current = nextLastId;
   }, [
+    attemptInitialScrollToBottom,
+    cancelPendingScrollRaf,
     clampedWindowStart,
     clearPendingBottomScroll,
+    conversationId,
+    currentUserId,
+    error,
     getWebScrollNode,
+    isLoading,
     isLoadingMoreHistory,
     messages,
     scrollToBottom,
+    viewerType,
   ]);
 
   const handleKeyPress = (e: any) => {
+    if (e.nativeEvent?.key === 'Escape' && isEmojiPickerOpen) {
+      if (typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+      setIsEmojiPickerOpen(false);
+      return;
+    }
     if (e.nativeEvent?.key === 'Enter' && !e.nativeEvent?.shiftKey) {
       if (typeof e.preventDefault === 'function') {
         e.preventDefault();
@@ -1182,24 +1544,42 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   };
 
+  const appendPendingAttachments = useCallback(
+    (picked: ThreadAttachment | ThreadAttachment[] | null) => {
+      if (!picked) return;
+      const items = Array.isArray(picked) ? picked : [picked];
+      let hitLimit = false;
+      const prev = pendingAttachmentsRef.current;
+      const seen = new Set(prev.map((a) => a.fileKey));
+      const next = [...prev];
+      for (const item of items) {
+        if (!item || seen.has(item.fileKey)) continue;
+        if (next.length >= maxAttachments) {
+          hitLimit = true;
+          break;
+        }
+        seen.add(item.fileKey);
+        next.push(item);
+      }
+      pendingAttachmentsRef.current = next;
+      setPendingAttachments(next);
+      if (hitLimit) {
+        onAttachmentLimitReached?.(maxAttachments);
+      }
+    },
+    [maxAttachments, onAttachmentLimitReached]
+  );
+
   const handlePickAttachment = async () => {
     if (!onPickAttachment || effectiveReadOnly || isPickingAttachment) return;
+    if (pendingAttachmentsRef.current.length >= maxAttachments) {
+      onAttachmentLimitReached?.(maxAttachments);
+      return;
+    }
     setIsPickingAttachment(true);
     try {
       const picked = await onPickAttachment();
-      if (!picked) return;
-      const items = Array.isArray(picked) ? picked : [picked];
-      setPendingAttachments((prev) => {
-        const seen = new Set(prev.map((a) => a.fileKey));
-        const next = [...prev];
-        for (const item of items) {
-          if (item && !seen.has(item.fileKey)) {
-            seen.add(item.fileKey);
-            next.push(item);
-          }
-        }
-        return next;
-      });
+      appendPendingAttachments(picked);
     } catch {
       // Handled by parent
     } finally {
@@ -1207,11 +1587,106 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     }
   };
 
+  const handleInsertEmoji = useCallback((emojiChar: string) => {
+    const current = inputTextRef.current;
+    const sel = inputSelectionRef.current;
+    const start = Math.max(0, Math.min(sel.start ?? current.length, current.length));
+    const end = Math.max(start, Math.min(sel.end ?? start, current.length));
+    const updated = `${current.slice(0, start)}${emojiChar}${current.slice(end)}`;
+    const nextCursor = start + emojiChar.length;
+    inputSelectionRef.current = { start: nextCursor, end: nextCursor };
+    setInputText(updated);
+    if (typeof inputRef.current?.focus === 'function') {
+      inputRef.current.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (effectiveReadOnly) {
+      setIsEmojiPickerOpen(false);
+    }
+  }, [effectiveReadOnly]);
+
+  useEffect(() => {
+    if (!isLiveWebDom || !onPasteFiles || effectiveReadOnly || isRecordingVoice) return;
+    const candidate = inputRef.current as any;
+    const domNode =
+      candidate && typeof candidate.addEventListener === 'function'
+        ? candidate
+        : candidate?._node && typeof candidate._node.addEventListener === 'function'
+          ? candidate._node
+          : null;
+    if (!domNode) return;
+
+    const onDomPaste = (event: ClipboardEvent) => {
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const files: File[] = [];
+      const seenKeys = new Set<string>();
+      const pushFile = (f: File | null) => {
+        if (!f) return;
+        const sig = `${f.name}|${f.size}|${f.type}`;
+        if (seenKeys.has(sig)) return;
+        seenKeys.add(sig);
+        files.push(f);
+      };
+      if (clipboard.items && clipboard.items.length > 0) {
+        for (let i = 0; i < clipboard.items.length; i += 1) {
+          const item = clipboard.items[i];
+          if (item.kind === 'file') {
+            pushFile(item.getAsFile());
+          }
+        }
+      }
+      if (files.length === 0 && clipboard.files && clipboard.files.length > 0) {
+        for (let i = 0; i < clipboard.files.length; i += 1) {
+          pushFile(clipboard.files[i] ?? null);
+        }
+      }
+      if (files.length === 0) return;
+
+      event.preventDefault();
+      const remainingSlots = maxAttachments - pendingAttachmentsRef.current.length;
+      if (remainingSlots <= 0) {
+        onAttachmentLimitReached?.(maxAttachments);
+        return;
+      }
+
+      const filesToUpload = files.slice(0, remainingSlots);
+      if (files.length > remainingSlots) {
+        onAttachmentLimitReached?.(maxAttachments);
+      }
+
+      setIsPickingAttachment(true);
+      void Promise.resolve(onPasteFiles(filesToUpload))
+        .then((uploaded) => {
+          appendPendingAttachments(uploaded);
+        })
+        .catch(() => {
+          // Handled by parent
+        })
+        .finally(() => {
+          setIsPickingAttachment(false);
+        });
+    };
+
+    domNode.addEventListener('paste', onDomPaste);
+    return () => {
+      domNode.removeEventListener('paste', onDomPaste);
+    };
+  }, [appendPendingAttachments, effectiveReadOnly, isRecordingVoice, maxAttachments, onAttachmentLimitReached, onPasteFiles]);
+
   const handleRemovePendingAttachment = (fileKey: string) => {
-    setPendingAttachments((prev) => prev.filter((a) => a.fileKey !== fileKey));
+    const removed = pendingAttachments.find((a) => a.fileKey === fileKey);
+    const remaining = pendingAttachments.filter((a) => a.fileKey !== fileKey);
+    pendingAttachmentsRef.current = remaining;
+    setPendingAttachments(remaining);
     if (editingAttachmentKey === fileKey) {
       setEditingAttachmentKey(null);
       setEditingAttachmentDraft('');
+    }
+    if (removed && onRemovePendingAttachment) {
+      void Promise.resolve(onRemovePendingAttachment(removed)).catch(() => {});
     }
   };
 
@@ -1270,13 +1745,17 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         attachmentsToSend && attachmentsToSend.length > 0 && attachmentsToSend.every(isAudioAttachment)
           ? 'Voice message'
           : 'Sent attachment';
+      scrollOwnSendPendingRef.current = true;
       await onSendMessage(trimmed || fallbackText, isInternal, attachmentsToSend);
+      pendingAttachmentsRef.current = [];
       setInputText('');
+      setIsEmojiPickerOpen(false);
       setIsInternal(false);
       setPendingAttachments([]);
       setEditingAttachmentKey(null);
       setEditingAttachmentDraft('');
     } catch {
+      scrollOwnSendPendingRef.current = false;
       // Handled by parent or queue
     } finally {
       setIsSubmitting(false);
@@ -1332,30 +1811,85 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
     [brandLabelColor, c.warningText, styles.messageLink, styles.messageLinkInternal]
   );
 
+  const renderDeliveryGlyph = (state: ThreadMessage['state']) => {
+    if (isLiveWebDom) {
+      const stroke =
+        state === 'Received'
+          ? c.primary
+          : state === 'NotReceived'
+            ? c.emergencyText
+            : c.textMuted;
+      const children =
+        state === 'Sending'
+          ? [
+              React.createElement('circle', { key: 'c', cx: 12, cy: 12, r: 9 }),
+              React.createElement('polyline', { key: 'p', points: '12 7 12 12 15.5 14' })
+            ]
+          : state === 'Waiting'
+            ? [React.createElement('polyline', { key: 'p', points: '20 6 9 17 4 12' })]
+            : state === 'Received'
+              ? [
+                  React.createElement('path', { key: 'p1', d: 'M18 6 7 17l-5-5' }),
+                  React.createElement('path', { key: 'p2', d: 'm22 10-7.5 7.5L13 16' })
+                ]
+              : [
+                  React.createElement('circle', { key: 'c', cx: 12, cy: 12, r: 9 }),
+                  React.createElement('line', { key: 'l1', x1: 12, y1: 8, x2: 12, y2: 12 }),
+                  React.createElement('line', { key: 'l2', x1: 12, y1: 16, x2: 12.01, y2: 16 })
+                ];
+      return React.createElement(
+        'svg',
+        {
+          width: 14,
+          height: 14,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke,
+          strokeWidth: 2.2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true
+        },
+        children
+      );
+    }
+
+    switch (state) {
+      case 'Sending':
+        return <Text style={styles.deliveryIconMuted}>{String.fromCodePoint(0x25f7)}</Text>;
+      case 'Waiting':
+        return <Text style={styles.deliveryIconMuted}>{String.fromCodePoint(0x2713)}</Text>;
+      case 'Received':
+        return <Text style={styles.deliveryIconTeal}>{String.fromCodePoint(0x2713, 0x2713)}</Text>;
+      case 'NotReceived':
+        return <Text style={styles.deliveryIconRed}>!</Text>;
+    }
+  };
+
   const renderDeliveryState = (msg: ThreadMessage) => {
     switch (msg.state) {
       case 'Sending':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Sending">
-            <Text style={styles.deliveryIconMuted}>• Sending</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Sending">
+            {renderDeliveryGlyph('Sending')}
           </View>
         );
       case 'Waiting':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Sent">
-            <Text style={styles.deliveryIconMuted}>• Sent</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Sent">
+            {renderDeliveryGlyph('Waiting')}
           </View>
         );
       case 'Received':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Delivered">
-            <Text style={styles.deliveryIconTeal}>• Delivered</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Delivered">
+            {renderDeliveryGlyph('Received')}
           </View>
         );
       case 'NotReceived':
         return (
-          <View style={styles.deliveryRow} accessibilityLabel="Not delivered">
-            <Text style={styles.deliveryIconRed}>!</Text>
+          <View style={styles.deliveryRow} accessibilityRole="image" accessibilityLabel="Not delivered">
+            {renderDeliveryGlyph('NotReceived')}
             <TouchableOpacity
               style={styles.resendButton}
               onPress={() => onResendMessage(msg.id)}
@@ -1605,11 +2139,20 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             contentContainerStyle={[
               styles.messageListContent,
               !effectiveReadOnly &&
-                (composerTopSlot
-                  ? styles.messageListContentWithComposerAndTopSlot
-                  : styles.messageListContentWithFloatingComposer)
+                (isDockedComposer
+                  ? styles.messageListContentDocked
+                  : composerTopSlot
+                    ? styles.messageListContentWithComposerAndTopSlot
+                    : styles.messageListContentWithFloatingComposer)
             ]}
             onScroll={handleScroll}
+            onContentSizeChange={handleContentSizeChange}
+            onLayout={handleScrollViewLayout}
+            onScrollBeginDrag={handleUserScrollIntent}
+            {...(!isLiveWebDom
+              ? ({ maintainVisibleContentPosition: { minIndexForVisible: 0 } } as Record<string, unknown>)
+              : {})}
+            {...(isLiveWebDom ? ({ onWheel: handleUserScrollIntent } as Record<string, unknown>) : {})}
             scrollEventThrottle={16}
           >
             {hasMoreHistory && onLoadMoreHistory ? (
@@ -1635,15 +2178,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
 
           {visibleMessages.map((msg, visibleIdx) => {
             const idx = clampedWindowStart + visibleIdx;
-            const isMe =
-              viewerType === 'Patient'
-                ? msg.senderType === 'Patient' ||
-                  (msg.senderType as string) === 'Guardian' ||
-                  (Boolean(msg.senderId) &&
-                    msg.senderId === currentUserId &&
-                    msg.senderType !== 'Staff' &&
-                    msg.senderType !== 'System')
-                : msg.senderType === 'Staff' && msg.senderId === currentUserId;
+            const isMe = isMessageFromCurrentUser(msg, viewerType, currentUserId);
             const isInternalNote = msg.visibility === 'Internal';
             const isObscured = privacyBlurEnabled && peekingMessageId !== msg.id;
 
@@ -1867,11 +2402,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                       const isLoadingThumb = Boolean(loadingPreviewKeys[attKey]);
                       const handleImagePress = () => {
                         if (isBlocked) return;
-                        if (!loadedThumb?.uri && loadAttachmentPreview) {
-                          void handleLoadOnDemandPreview(att);
-                        }
                         if (onOpenAttachment) {
                           onOpenAttachment(att, msg);
+                          return;
+                        }
+                        if (!loadedThumb?.uri && loadAttachmentPreview) {
+                          void handleLoadOnDemandPreview(att);
                         }
                       };
                       return (
@@ -1892,7 +2428,7 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                               accessibilityRole="button"
                               accessibilityLabel={`Open attachment ${att.fileName}`}
                             >
-                              {isLiveWebDom ? (
+                              {isLiveWebDom || !RNImage ? (
                                 React.createElement('img', {
                                   src: loadedThumb.uri,
                                   alt: att.fileName,
@@ -1907,7 +2443,15 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                                   }
                                 })
                               ) : (
-                                <Text style={styles.attachmentName}>{att.fileName}</Text>
+                                <RNImage
+                                  source={{ uri: loadedThumb.uri }}
+                                  style={[
+                                    styles.imageThumbNative,
+                                    compactGrid && styles.imageThumbNativeGrid
+                                  ]}
+                                  resizeMode="cover"
+                                  accessibilityLabel={att.fileName}
+                                />
                               )}
                             </TouchableOpacity>
                           ) : (
@@ -1943,7 +2487,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                                     React.createElement('path', { key: 'p', d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' })
                                   ]
                                 )
-                              ) : null}
+                              ) : (
+                                <View style={styles.imageNativeBadge}>
+                                  <Text style={styles.imageNativeBadgeText}>IMG</Text>
+                                </View>
+                              )}
                               <Text style={styles.imagePlaceholderLabel} numberOfLines={1}>
                                 {isObscured
                                   ? '[Hidden photo]'
@@ -2301,7 +2849,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
         <View
           style={[
             styles.newMessagesPillContainer,
-            !effectiveReadOnly && Boolean(composerTopSlot) && styles.newMessagesPillContainerWithTopSlot
+            isDockedComposer && styles.newMessagesPillContainerDocked,
+            !isDockedComposer &&
+              !effectiveReadOnly &&
+              Boolean(composerTopSlot) &&
+              styles.newMessagesPillContainerWithTopSlot
           ]}
           pointerEvents="box-none"
         >
@@ -2343,9 +2895,17 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           </View>
         )
       ) : (
-        <View style={styles.inputContainer} pointerEvents="box-none">
+        <View
+          style={[
+            styles.inputContainer,
+            isDockedComposer && styles.inputContainerDocked,
+            isDockedComposer && { paddingBottom: Math.max(composerBottomInset, spaceScale.sm) }
+          ]}
+          pointerEvents={isDockedComposer ? undefined : 'box-none'}
+        >
           {/* Quick-reply pills floating directly above the composer box (auto-hides while typing or recording) */}
           {composerTopSlot &&
+          !isEmojiPickerOpen &&
           !isRecordingVoice &&
           !inputText.trim() &&
           pendingAttachments.length === 0 ? (
@@ -2354,11 +2914,70 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
             </View>
           ) : null}
 
+          {isEmojiPickerOpen && enableEmojiPicker !== false && !isRecordingVoice ? (
+            <View style={styles.emojiPickerCard} testID="composer-emoji-picker">
+              <View style={styles.emojiPickerHeader}>
+                <View style={styles.emojiCategoryTabs}>
+                  {EMOJI_CATEGORIES.map((cat) => {
+                    const isCatActive = activeEmojiCategory === cat.id;
+                    return (
+                      <TouchableOpacity
+                        key={cat.id}
+                        testID={`emoji-category-${cat.id}`}
+                        style={[
+                          styles.emojiCategoryTab,
+                          isCatActive && styles.emojiCategoryTabActive
+                        ]}
+                        onPress={() => setActiveEmojiCategory(cat.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isCatActive }}
+                        accessibilityLabel={`${cat.label} emojis`}
+                      >
+                        <Text
+                          style={[
+                            styles.emojiCategoryTabText,
+                            isCatActive && styles.emojiCategoryTabTextActive
+                          ]}
+                        >
+                          {cat.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TouchableOpacity
+                  testID="composer-emoji-close"
+                  style={styles.emojiPickerCloseBtn}
+                  onPress={() => setIsEmojiPickerOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close emoji picker"
+                >
+                  <Text style={styles.pendingAttachmentRemoveText}>×</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.emojiGrid}>
+                {COMPOSER_EMOJIS.filter((item) => item.category === activeEmojiCategory).map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    testID={`emoji-option-${item.id}`}
+                    style={styles.emojiCellBtn}
+                    onPress={() => handleInsertEmoji(item.char)}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                  >
+                    <Text style={styles.emojiCellGlyph}>{item.char}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
           {/* Unified Floating Message Input Box Container (messages scroll cleanly behind it with breathing room) */}
           <View
             testID="message-composer-box"
             style={[
               styles.composerBox,
+              isDockedComposer && styles.composerBoxDocked,
               isInputFocused && !isInternal && styles.composerBoxFocused,
               isInternal && styles.composerBoxInternal,
               isRecordingVoice && styles.composerBoxRecording
@@ -2366,6 +2985,11 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
           >
             {pendingAttachments.length > 0 && (
               <View style={styles.pendingAttachmentsRow} testID="pending-attachments-row">
+                <View style={styles.pendingAttachmentCountBadge} testID="pending-attachments-count">
+                  <Text style={styles.pendingAttachmentCountText}>
+                    {pendingAttachments.length}/{maxAttachments}
+                  </Text>
+                </View>
                 {pendingAttachments.map((att) => {
                   const isEditing = allowAttachmentRename && editingAttachmentKey === att.fileKey;
                   const { extension } = splitAttachmentFileName(att.fileName);
@@ -2565,6 +3189,12 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                   ]}
                   value={inputText}
                   onChangeText={setInputText}
+                  onSelectionChange={(e: any) => {
+                    const sel = e?.nativeEvent?.selection;
+                    if (sel && typeof sel.start === 'number' && typeof sel.end === 'number') {
+                      inputSelectionRef.current = { start: sel.start, end: sel.end };
+                    }
+                  }}
                   onContentSizeChange={(e: any) => {
                     if (isLiveWebDom) return;
                     const h = e?.nativeEvent?.contentSize?.height;
@@ -2590,14 +3220,22 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                       (renderAttachButton ? (
                         renderAttachButton({
                           onPress: handlePickAttachment,
-                          disabled: isPickingAttachment || isSubmitting,
+                          disabled: isPickingAttachment || isSubmitting || pendingAttachments.length >= maxAttachments,
                           loading: isPickingAttachment
                         })
                       ) : (
                         <TouchableOpacity
-                          style={[styles.attachButton, isPickingAttachment && styles.sendButtonDisabled]}
+                          style={[
+                            styles.attachButton,
+                            (isPickingAttachment || pendingAttachments.length >= maxAttachments) &&
+                              styles.sendButtonDisabled
+                          ]}
                           onPress={handlePickAttachment}
-                          disabled={isPickingAttachment || isSubmitting}
+                          disabled={
+                            isPickingAttachment ||
+                            isSubmitting ||
+                            pendingAttachments.length >= maxAttachments
+                          }
                           accessibilityRole="button"
                           accessibilityLabel="Attach file"
                         >
@@ -2627,6 +3265,45 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                   </View>
 
                   <View style={styles.composerBottomRight}>
+                    {enableEmojiPicker !== false ? (
+                      <TouchableOpacity
+                        testID="composer-emoji-button"
+                        style={[styles.emojiButton, isEmojiPickerOpen && styles.emojiButtonActive]}
+                        onPress={() => setIsEmojiPickerOpen((prev) => !prev)}
+                        disabled={isSubmitting}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: isEmojiPickerOpen }}
+                        accessibilityLabel="Insert emoji"
+                      >
+                        {renderEmojiIcon ? (
+                          renderEmojiIcon(isEmojiPickerOpen)
+                        ) : isLiveWebDom ? (
+                          React.createElement(
+                            'svg',
+                            {
+                              width: 18,
+                              height: 18,
+                              viewBox: '0 0 24 24',
+                              fill: 'none',
+                              stroke: isEmojiPickerOpen ? brandLabelColor : c.textSecondary,
+                              strokeWidth: 2,
+                              strokeLinecap: 'round',
+                              strokeLinejoin: 'round',
+                              'aria-hidden': true
+                            },
+                            [
+                              React.createElement('circle', { key: 'c1', cx: 12, cy: 12, r: 10 }),
+                              React.createElement('path', { key: 'p1', d: 'M8 14s1.5 2 4 2 4-2 4-2' }),
+                              React.createElement('line', { key: 'l1', x1: 9, y1: 9, x2: 9.01, y2: 9 }),
+                              React.createElement('line', { key: 'l2', x1: 15, y1: 9, x2: 15.01, y2: 9 })
+                            ]
+                          )
+                        ) : (
+                          <Text style={styles.emojiFallbackGlyph}>:)</Text>
+                        )}
+                      </TouchableOpacity>
+                    ) : null}
+
                     {hasContentToSend ? (
                       renderSendButton ? (
                         renderSendButton({
@@ -2634,42 +3311,48 @@ export const MessageThread: React.FC<MessageThreadProps> = ({
                           disabled: isSendDisabled
                         })
                       ) : (
-                        <TouchableOpacity
-                          style={[
-                            styles.sendButton,
-                            isSendDisabled && styles.sendButtonDisabled
-                          ]}
-                          onPress={handleSend}
-                          disabled={isSendDisabled}
-                          accessibilityRole="button"
-                          accessibilityState={{ disabled: isSendDisabled }}
-                          accessibilityLabel="Send message"
-                        >
-                          {renderSendIcon ? (
-                            renderSendIcon()
-                          ) : isLiveWebDom ? (
-                            React.createElement(
-                              'svg',
-                              {
-                                width: 15,
-                                height: 15,
-                                viewBox: '0 0 24 24',
-                                fill: 'none',
-                                stroke: c.onPrimary,
-                                strokeWidth: 2,
-                                strokeLinecap: 'round',
-                                strokeLinejoin: 'round',
-                                'aria-hidden': true
-                              },
-                              [
-                                React.createElement('path', { key: 'p1', d: 'm22 2-7 20-4-9-9-4Z' }),
-                                React.createElement('path', { key: 'p2', d: 'M22 2 11 13' })
-                              ]
-                            )
-                          ) : (
-                            <Text style={styles.sendButtonText}>Send</Text>
-                          )}
-                        </TouchableOpacity>
+                        (() => {
+                          const usesTextSendFallback = !renderSendIcon && !isLiveWebDom;
+                          return (
+                            <TouchableOpacity
+                              style={[
+                                styles.sendButton,
+                                usesTextSendFallback && styles.sendButtonTextFallback,
+                                isSendDisabled && styles.sendButtonDisabled
+                              ]}
+                              onPress={handleSend}
+                              disabled={isSendDisabled}
+                              accessibilityRole="button"
+                              accessibilityState={{ disabled: isSendDisabled }}
+                              accessibilityLabel="Send message"
+                            >
+                              {renderSendIcon ? (
+                                renderSendIcon()
+                              ) : isLiveWebDom ? (
+                                React.createElement(
+                                  'svg',
+                                  {
+                                    width: 15,
+                                    height: 15,
+                                    viewBox: '0 0 24 24',
+                                    fill: 'none',
+                                    stroke: c.onPrimary,
+                                    strokeWidth: 2,
+                                    strokeLinecap: 'round',
+                                    strokeLinejoin: 'round',
+                                    'aria-hidden': true
+                                  },
+                                  [
+                                    React.createElement('path', { key: 'p1', d: 'm22 2-7 20-4-9-9-4Z' }),
+                                    React.createElement('path', { key: 'p2', d: 'M22 2 11 13' })
+                                  ]
+                                )
+                              ) : (
+                                <Text style={styles.sendButtonText}>Send</Text>
+                              )}
+                            </TouchableOpacity>
+                          );
+                        })()
                       )
                     ) : onStartVoiceRecording ? (
                       renderVoiceButton ? (
@@ -2922,6 +3605,9 @@ function createStyles(
     newMessagesPillContainerWithTopSlot: {
       bottom: 154,
     },
+    newMessagesPillContainerDocked: {
+      bottom: spaceScale.md,
+    },
     newMessagesPill: {
       backgroundColor: c.primary,
       paddingHorizontal: spaceScale.md,
@@ -2943,6 +3629,9 @@ function createStyles(
     },
     messageListContentWithComposerAndTopSlot: {
       paddingBottom: 158
+    },
+    messageListContentDocked: {
+      paddingBottom: spaceScale.md,
     },
     loadMoreRow: {
       alignItems: 'center',
@@ -3402,6 +4091,17 @@ function createStyles(
       backgroundColor: c.transparent,
       zIndex: 12,
     },
+    inputContainerDocked: {
+      position: 'relative',
+      left: undefined,
+      right: undefined,
+      bottom: undefined,
+      backgroundColor: c.background,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.borderLight,
+      paddingHorizontal: spaceScale.md,
+      paddingTop: spaceScale.sm,
+    },
     composerTopSlotWrap: {
       marginBottom: 6,
     },
@@ -3471,6 +4171,9 @@ function createStyles(
             WebkitBackdropFilter: 'blur(14px)',
           } as any)
         : {}),
+    },
+    composerBoxDocked: {
+      ...s.none,
     },
     composerBoxFocused: {
       borderColor: c.primaryBorder,
@@ -3657,6 +4360,29 @@ function createStyles(
       padding: 4,
       paddingBottom: 0,
     },
+    imageThumbNative: {
+      width: '100%',
+      height: 180,
+      borderRadius: radiusScale.sm,
+      backgroundColor: c.surfaceSubtle,
+    },
+    imageThumbNativeGrid: {
+      height: 112,
+    },
+    imageNativeBadge: {
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: 4,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+    },
+    imageNativeBadgeText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '700',
+      color: brandLabelColor,
+      letterSpacing: 0.4,
+    },
     imagePlaceholderFrame: {
       minHeight: 160,
       paddingHorizontal: spaceScale.md,
@@ -3796,6 +4522,7 @@ function createStyles(
     pendingAttachmentsRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
+      alignItems: 'center',
       gap: spaceScale.xs,
       paddingHorizontal: spaceScale.xs,
       paddingTop: 4,
@@ -3805,6 +4532,19 @@ function createStyles(
       borderBottomColor: c.borderLight,
       maxHeight: 96,
       ...(isLiveWebDom ? ({ overflowY: 'auto' } as any) : {}),
+    },
+    pendingAttachmentCountBadge: {
+      paddingHorizontal: spaceScale.xs,
+      paddingVertical: 3,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    pendingAttachmentCountText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '600',
+      color: c.textMuted,
     },
     pendingAttachmentPill: {
       flexDirection: 'row',
@@ -3909,6 +4649,90 @@ function createStyles(
       fontWeight: '600',
       color: c.textSecondary,
     },
+    emojiButton: {
+      width: 34,
+      height: 34,
+      minWidth: 34,
+      minHeight: 34,
+      borderRadius: radiusScale.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.transparent,
+    },
+    emojiButtonActive: {
+      backgroundColor: c.primarySubtle,
+    },
+    emojiFallbackGlyph: {
+      fontSize: fontSizeScale.sm,
+      fontWeight: '600',
+      color: c.textSecondary,
+    },
+    emojiPickerCard: {
+      backgroundColor: c.surface,
+      borderRadius: radiusScale.lg,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: spaceScale.sm,
+      marginBottom: spaceScale.xs,
+      gap: spaceScale.xs,
+      ...s.md,
+    },
+    emojiPickerHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spaceScale.xs,
+    },
+    emojiCategoryTabs: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 4,
+      flex: 1,
+    },
+    emojiCategoryTab: {
+      paddingHorizontal: spaceScale.sm,
+      paddingVertical: 4,
+      borderRadius: radiusScale.full,
+      backgroundColor: c.surfaceSubtle,
+    },
+    emojiCategoryTabActive: {
+      backgroundColor: c.primarySubtle,
+      borderWidth: 1,
+      borderColor: c.primaryBorder,
+    },
+    emojiCategoryTabText: {
+      fontSize: fontSizeScale.xs,
+      fontWeight: '600',
+      color: c.textSecondary,
+    },
+    emojiCategoryTabTextActive: {
+      color: brandLabelColor,
+    },
+    emojiPickerCloseBtn: {
+      width: 26,
+      height: 26,
+      borderRadius: radiusScale.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.surfaceSubtle,
+    },
+    emojiGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 4,
+    },
+    emojiCellBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: radiusScale.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.transparent,
+    },
+    emojiCellGlyph: {
+      fontSize: 20,
+      lineHeight: 24,
+    },
     input: {
       width: '100%',
       backgroundColor: c.transparent,
@@ -3927,15 +4751,20 @@ function createStyles(
       color: c.warningText,
     },
     sendButton: {
-      width: 34,
-      height: 34,
-      minWidth: 34,
-      minHeight: 34,
+      width: 36,
+      height: 36,
+      minWidth: 36,
+      minHeight: 36,
       backgroundColor: c.primary,
       borderRadius: radiusScale.full,
       justifyContent: 'center',
       alignItems: 'center',
       ...s.brandSm
+    },
+    sendButtonTextFallback: {
+      width: undefined,
+      minWidth: 64,
+      paddingHorizontal: spaceScale.md,
     },
     sendButtonDisabled: {
       opacity: 0.42,

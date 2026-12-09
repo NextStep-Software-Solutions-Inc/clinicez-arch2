@@ -20,8 +20,9 @@ import {
   Sparkles,
   UserCheck,
   Smartphone,
+  LogOut,
 } from "lucide-react";
-import { useUser, SignInButton, useAuth } from "@clerk/nextjs";
+import { useUser, SignInButton, useAuth, useClerk } from "@clerk/nextjs";
 import { publicRoutes } from "@shared/safe";
 import { SelectField } from "@/components/ui/select";
 import {
@@ -35,7 +36,9 @@ import {
   evaluateFieldVisibility,
   getCascadingChoices,
   sanitizeCustomFields,
+  findExistingFacilityRegistration,
   INSTITUTIONAL_CUSTOM_FIELDS,
+  type PatientClinicMembershipSummary,
 } from "@/lib/join";
 
 export { INSTITUTIONAL_CUSTOM_FIELDS };
@@ -44,9 +47,14 @@ import {
   validatePhilHealthPinMod11,
 } from "@/lib/philhealth";
 import { JoinCodeModal } from "@/components/join/JoinCodeModal";
+import { joinService } from "@/services/join.service";
 import { OutsideDocumentDropzone } from "@/components/join/OutsideDocumentDropzone";
 import { DigitalPassCard } from "@/components/join/DigitalPassCard";
-import { getPatientApiUrl, getPortalApiUrl } from "@/utils/domain";
+import {
+  getPatientApiUrl,
+  getPortalApiUrl,
+  MissingEnvironmentVariableError,
+} from "@/utils/domain";
 import PsgcAddressPicker, { type PsgcAddressValue } from "@/components/common/PsgcAddressPicker";
 import { useEhrOptions } from "@/hooks/useEhrOptions";
 
@@ -56,6 +64,7 @@ interface JoinClientProps {
   tenantName: string;
   facilityName: string;
   facilityAddress?: string;
+  facilityId?: string;
   initialJoinCode?: string;
   requiresJoinCode?: boolean;
 }
@@ -74,6 +83,7 @@ export default function JoinClient({
   tenantName,
   facilityName,
   facilityAddress,
+  facilityId,
   initialJoinCode,
   requiresJoinCode = true,
 }: JoinClientProps) {
@@ -173,12 +183,14 @@ export default function JoinClient({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmedPass, setConfirmedPass] = useState<DigitalRegistrationPass | null>(null);
+  const [isRefreshingPassStatus, setIsRefreshingPassStatus] = useState(false);
 
   // Clerk Authentication & Autofill State
   let clerkUser: ReturnType<typeof useUser>["user"] = null;
   let isSignedIn = false;
   let isInsideClerk = false;
   let getToken: (() => Promise<string | null>) | null = null;
+  let signOut: ((signOutCallback?: () => void | Promise<unknown>) => Promise<void>) | null = null;
   try {
     const userHook = useUser();
     const authHook = useAuth();
@@ -186,6 +198,12 @@ export default function JoinClient({
     isSignedIn = Boolean(userHook.isSignedIn);
     getToken = authHook.getToken;
     isInsideClerk = true;
+    try {
+      const clerkHook = useClerk();
+      signOut = clerkHook.signOut;
+    } catch {
+      signOut = null;
+    }
   } catch {
     // Graceful fallback outside ClerkProvider (e.g. testing)
     isInsideClerk = false;
@@ -193,16 +211,35 @@ export default function JoinClient({
 
   const [isAutofilled, setIsAutofilled] = useState(false);
   const [isHydratingProfile, setIsHydratingProfile] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [patientApiConfigError, setPatientApiConfigError] = useState<string | null>(null);
+  const [clinicMemberships, setClinicMemberships] = useState<PatientClinicMembershipSummary[]>([]);
   const hasAutoHydratedRef = useRef(false);
 
-  // Profile Hydration from patient-api or BFF proxy
+  // Profile Hydration from patient-api
   const hydrateProfileFromPatientRecord = useCallback(async () => {
     if (!isSignedIn || !clerkUser) return;
+    setPatientApiConfigError(null);
+
+    let patientApiUrl: string;
+    try {
+      patientApiUrl = getPatientApiUrl();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PATIENT_API_URL.";
+      console.error("[JoinClient] Configuration error:", message);
+      setPatientApiConfigError(message);
+      setIsHydratingProfile(false);
+      return;
+    }
+
     setIsHydratingProfile(true);
 
     try {
       const token = getToken ? await getToken() : null;
-      const response = await fetch(`${getPatientApiUrl()}/patients/me`, {
+      const response = await fetch(`${patientApiUrl}/patients/me`, {
         headers: {
           Accept: "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -256,6 +293,12 @@ export default function JoinClient({
           setNoKnownAllergies(false);
         }
 
+        if (Array.isArray(data.clinicMemberships)) {
+          setClinicMemberships(data.clinicMemberships);
+        } else {
+          setClinicMemberships([]);
+        }
+
         setIsAutofilled(true);
         setIsHydratingProfile(false);
         return;
@@ -284,10 +327,102 @@ export default function JoinClient({
       }
     } else {
       hasAutoHydratedRef.current = false;
+      setClinicMemberships([]);
     }
   }, [isSignedIn, hydrateProfileFromPatientRecord]);
 
-  const handleClearAutofill = () => {
+  const existingRegistration = useMemo(
+    () =>
+      isSignedIn
+        ? findExistingFacilityRegistration(
+            clinicMemberships,
+            { facilityId, facilitySlug },
+            { firstName, lastName, dateOfBirth }
+          )
+        : { selfMembership: null, matchingCandidateMembership: null },
+    [isSignedIn, clinicMemberships, facilityId, facilitySlug, firstName, lastName, dateOfBirth]
+  );
+
+  const pollJoinStatus = useCallback(
+    async (trackingId: string): Promise<boolean> => {
+      let portalApiUrl: string;
+      try {
+        portalApiUrl = getPortalApiUrl();
+      } catch {
+        return false;
+      }
+
+      setIsRefreshingPassStatus(true);
+      try {
+        const statusUrl = `${portalApiUrl}/public/join/status/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(facilitySlug)}/${encodeURIComponent(trackingId)}`;
+        const res = await fetch(statusUrl, {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return false;
+
+        const data = await res.json().catch(() => ({}));
+        const assignedCode: string | null = data.patientCode || null;
+        const assignedQueue: string | null = data.queueNumber || data.queueToken || null;
+
+        if (data.status === "Assigned" && (assignedCode || assignedQueue)) {
+          setConfirmedPass((prev) => {
+            if (!prev || prev.trackingId !== trackingId) return prev;
+            const nextCode = assignedCode ?? prev.patientCode ?? null;
+            const nextQueue = assignedQueue ?? prev.queueToken ?? null;
+            return {
+              ...prev,
+              patientCode: nextCode,
+              queueToken: nextQueue,
+              assignmentStatus: "assigned",
+              estimatedWaitMinutes: prev.estimatedWaitMinutes ?? 15,
+              qrDataString: JSON.stringify({
+                code: nextCode,
+                queue: nextQueue,
+                trackingId,
+                issued: prev.issuedAt,
+              }),
+            };
+          });
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        setIsRefreshingPassStatus(false);
+      }
+    },
+    [tenantSlug, facilitySlug]
+  );
+
+  useEffect(() => {
+    if (!confirmedPass || confirmedPass.assignmentStatus === "assigned") {
+      return;
+    }
+
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 15;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const tick = async () => {
+      if (cancelled || attempts >= maxAttempts) return;
+      attempts += 1;
+      const done = await pollJoinStatus(confirmedPass.trackingId);
+      if (!cancelled && !done && attempts < maxAttempts) {
+        timer = setTimeout(tick, 2000);
+      }
+    };
+
+    timer = setTimeout(tick, 1200);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [confirmedPass?.trackingId, confirmedPass?.assignmentStatus, pollJoinStatus]);
+
+  const handleClearAutofill = useCallback(() => {
     setFirstName("");
     setMiddleName("");
     setLastName("");
@@ -298,9 +433,45 @@ export default function JoinClient({
     setContactNumber("");
     setEmail("");
     setAddress("");
+    setPsgcAddress({});
+    setMemberType("MM");
     setPhilHealthPin("");
+    setPrincipalFullName("");
+    setPrincipalRelationship("C");
+    setPrincipalPin("");
+    setPrincipalDob("");
+    setSeniorCitizenId("");
+    setPwdId("");
     setAllergies([]);
+    setNoKnownAllergies(false);
     setIsAutofilled(false);
+  }, []);
+
+  const resetPostSignOutState = useCallback(() => {
+    handleClearAutofill();
+    setClinicMemberships([]);
+    hasAutoHydratedRef.current = false;
+    setPatientApiConfigError(null);
+    setFormError(null);
+  }, [handleClearAutofill]);
+
+  const handleSignOut = async () => {
+    if (!signOut || isSigningOut) return;
+    setIsSigningOut(true);
+    setFormError(null);
+    try {
+      // Pass callback without redirectUrl so Clerk clears the session in-place
+      // instead of navigating away to ClerkProvider's afterSignOutUrl ("/").
+      await signOut(() => {
+        resetPostSignOutState();
+      });
+      resetPostSignOutState();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFormError(`Unable to sign out right now: ${msg}`);
+    } finally {
+      setIsSigningOut(false);
+    }
   };
 
   // PhilHealth Mod-11 Validations
@@ -379,6 +550,15 @@ export default function JoinClient({
     // 1. Mandatory Validations
     if (!firstName.trim() || !lastName.trim()) {
       setFormError("Patient First Name and Last Name are required.");
+      return;
+    }
+
+    if (isSignedIn && existingRegistration.matchingCandidateMembership) {
+      const existing = existingRegistration.matchingCandidateMembership;
+      const memberLabel = `${existing.patientFirstName} ${existing.patientLastName}`.trim();
+      setFormError(
+        `${memberLabel} already has an ${existing.status.toLowerCase()} registration at ${facilityName}. Duplicate clinic charts cannot be created for an existing membership.`
+      );
       return;
     }
 
@@ -492,10 +672,23 @@ export default function JoinClient({
       attachments,
     };
 
+    let portalApiUrl: string;
+    try {
+      portalApiUrl = getPortalApiUrl();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+      console.error("[JoinClient] Configuration error:", msg);
+      setFormError(msg);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const joinUrl = `${getPortalApiUrl()}/public/join`;
+      const joinUrl = `${portalApiUrl}/public/join`;
       const response = await fetch(joinUrl, {
         method: "POST",
         headers: {
@@ -511,22 +704,42 @@ export default function JoinClient({
         throw new Error(result.message || `Submission failed with status ${response.status}`);
       }
 
+      const trackingId: string = result.trackingId || payload.joinRequestId!;
+      const registrationPassId = `PASS-${trackingId.slice(0, 8).toUpperCase()}`;
+      const issuedAt = new Date().toISOString();
+      const resolvedQueueToken: string | null =
+        result.queueToken || result.queueNumber || result.data?.queueToken || null;
+      const resolvedPatientCode: string | null =
+        result.patientCode || result.data?.patientCode || null;
+      const isAssigned = Boolean(resolvedQueueToken || resolvedPatientCode);
+
       const basePass: DigitalRegistrationPass = result.data || {
-        trackingId: result.trackingId || payload.joinRequestId!,
-        registrationPassId: `PASS-${(result.trackingId || payload.joinRequestId!).slice(0, 8).toUpperCase()}`,
-        queueToken: result.queueToken || "Q-105",
-        patientCode: result.patientCode || `PAT-${new Date().getFullYear()}-00042`,
+        trackingId,
+        registrationPassId,
+        queueToken: resolvedQueueToken,
+        patientCode: resolvedPatientCode,
+        assignmentStatus: isAssigned ? "assigned" : "pending",
         fullName: `${payload.lastName}, ${payload.firstName}${payload.middleName ? ` ${payload.middleName[0]}.` : ""}`,
         facilityName,
         facilitySlug,
         tenantSlug,
-        estimatedWaitMinutes: 15,
-        issuedAt: new Date().toISOString(),
-        qrDataString: JSON.stringify({
-          code: result.patientCode || `PAT-${new Date().getFullYear()}-00042`,
-          queue: result.queueToken || "Q-105",
-          issued: new Date().toISOString(),
-        }),
+        estimatedWaitMinutes: isAssigned ? 15 : null,
+        issuedAt,
+        qrDataString: isAssigned
+          ? JSON.stringify({
+              code: resolvedPatientCode,
+              queue: resolvedQueueToken,
+              trackingId,
+              issued: issuedAt,
+            })
+          : JSON.stringify({
+              trackingId,
+              passRef: registrationPassId,
+              facilitySlug,
+              tenantSlug,
+              status: "pending",
+              issued: issuedAt,
+            }),
       };
 
       const extendedPass = {
@@ -535,15 +748,33 @@ export default function JoinClient({
         expiresAt: result.expiresAt || result.data?.expiresAt || "48h",
         email: payload.email,
         firstName: payload.firstName,
+        middleName: payload.middleName,
         lastName: payload.lastName,
+        suffix: payload.suffix,
         dateOfBirth: payload.dateOfBirth,
+        sex: payload.sex,
+        civilStatus: payload.civilStatus,
+        contactNumber: payload.contactNumber,
+        philHealthPin: payload.philHealthPin,
+        philhealthCategory: payload.memberType,
         memberType: payload.memberType,
+        principalMemberPin: payload.principalMemberPin,
+        principalFullName: payload.principalFullName,
+        principalRelationship: payload.principalRelationship,
+        principalDateOfBirth: payload.principalDateOfBirth,
+        allergies: payload.allergies,
+        addresses: payload.addresses,
       };
 
       setConfirmedPass(extendedPass);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setFormError(`Registration relay error: ${msg}`);
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[JoinClient] Configuration error:", err.message);
+        setFormError(err.message);
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        setFormError(`Registration relay error: ${msg}`);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -571,7 +802,12 @@ export default function JoinClient({
     return (
       <div className="min-h-screen bg-background text-foreground p-4 sm:p-6 lg:p-8">
         <div className="max-w-xl mx-auto pt-6">
-          <DigitalPassCard pass={confirmedPass} onReset={handleReset} />
+          <DigitalPassCard
+            pass={confirmedPass}
+            onReset={handleReset}
+            onRefreshStatus={() => pollJoinStatus(confirmedPass.trackingId)}
+            isRefreshingStatus={isRefreshingPassStatus}
+          />
         </div>
       </div>
     );
@@ -582,6 +818,10 @@ export default function JoinClient({
       {/* Join Code Prompt Modal */}
       <JoinCodeModal
         isOpen={requiresJoinCode && isJoinCodeModalOpen}
+        onVerifyCode={async (code) => {
+          const res = await joinService.verifyFacilityJoinCode(tenantSlug, facilitySlug, code);
+          return { ok: res.success, error: res.message };
+        }}
         onUnlock={(code) => {
           setJoinCode(code);
           setIsJoinCodeModalOpen(false);
@@ -616,7 +856,7 @@ export default function JoinClient({
               {facilityName}
             </h1>
             <p className="text-xs text-muted-foreground">
-              {tenantName} {facilityAddress && `&bull; ${facilityAddress}`}
+              {tenantName} {facilityAddress && `• ${facilityAddress}`}
             </p>
           </div>
         </div>
@@ -708,12 +948,12 @@ export default function JoinClient({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={hydrateProfileFromPatientRecord}
-                disabled={isHydratingProfile}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl text-xs transition-colors cursor-pointer"
+                disabled={isHydratingProfile || isSigningOut}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl text-xs transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {isHydratingProfile ? (
                   <>
@@ -731,12 +971,87 @@ export default function JoinClient({
                 <button
                   type="button"
                   onClick={handleClearAutofill}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium rounded-xl text-xs transition-colors cursor-pointer"
+                  disabled={isSigningOut}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium rounded-xl text-xs transition-colors disabled:opacity-60 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                   Clear Autofill
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                disabled={isSigningOut || !signOut}
+                data-testid="join-sign-out-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium rounded-xl text-xs transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {isSigningOut ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Signing out...
+                  </>
+                ) : (
+                  <>
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Existing Membership Guard Banner */}
+        {isSignedIn && existingRegistration.selfMembership && (
+          <div
+            role="status"
+            data-testid="existing-membership-guard"
+            className="p-4 sm:p-5 rounded-2xl bg-warning/10 border border-warning/30 text-foreground text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm"
+          >
+            <div className="flex items-start gap-3">
+              <span className="p-2 rounded-xl bg-warning/20 text-warning shrink-0 mt-0.5">
+                <ShieldCheck className="w-5 h-5" />
+              </span>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-foreground">
+                  Already Registered at {facilityName}
+                </h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Your account
+                  {existingRegistration.selfMembership.clinicEzId
+                    ? ` (${existingRegistration.selfMembership.clinicEzId})`
+                    : ""}{" "}
+                  already has an{" "}
+                  <strong className="text-foreground">
+                    {existingRegistration.selfMembership.status}
+                  </strong>{" "}
+                  clinic membership at {facilityName}. You do not need to submit this form again for yourself.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleClearAutofill}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground font-semibold text-xs transition-colors shrink-0 cursor-pointer"
+            >
+              Register a Dependent Instead
+            </button>
+          </div>
+        )}
+
+        {/* Patient API Configuration Error Banner (Required Action) */}
+        {patientApiConfigError && (
+          <div
+            role="alert"
+            data-testid="patient-api-config-error"
+            className="p-4 rounded-2xl bg-destructive/10 border border-destructive/20 text-destructive text-sm flex items-start gap-3 animate-in fade-in"
+          >
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Required Action: Patient API Not Configured</p>
+              <p className="text-xs mt-0.5 text-destructive/90 leading-relaxed">
+                {patientApiConfigError}
+              </p>
             </div>
           </div>
         )}
@@ -746,7 +1061,11 @@ export default function JoinClient({
           <div className="p-4 rounded-2xl bg-destructive/10 border border-destructive/20 text-destructive text-sm flex items-start gap-3 animate-in fade-in">
             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold">Registration Incomplete</p>
+              <p className="font-bold">
+                {formError.includes("Missing required environment variable")
+                  ? "Required Action: Configuration Error"
+                  : "Registration Incomplete"}
+              </p>
               <p className="text-xs mt-0.5 text-destructive/80">{formError}</p>
             </div>
           </div>
@@ -1360,13 +1679,18 @@ export default function JoinClient({
           <div className="pt-2 pb-12">
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-white font-bold py-4 px-6 rounded-2xl shadow-xl shadow-primary/20 text-base transition-all disabled:opacity-60 cursor-pointer"
+              disabled={isSubmitting || Boolean(existingRegistration.matchingCandidateMembership)}
+              className="w-full inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-white font-bold py-4 px-6 rounded-2xl shadow-xl shadow-primary/20 text-base transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>Submitting Patient Registration...</span>
+                </>
+              ) : existingRegistration.matchingCandidateMembership ? (
+                <>
+                  <ShieldCheck className="w-5 h-5" />
+                  <span>Already Registered at This Clinic</span>
                 </>
               ) : (
                 <>

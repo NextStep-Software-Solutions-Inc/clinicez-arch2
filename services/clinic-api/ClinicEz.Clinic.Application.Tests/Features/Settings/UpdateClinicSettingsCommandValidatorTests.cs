@@ -92,7 +92,6 @@ public class UpdateClinicSettingsCommandValidatorTests
     [Theory]
     [InlineData(TeleconsultPaymentPolicy.Prepaid)]
     [InlineData(TeleconsultPaymentPolicy.Postpaid)]
-    [InlineData(TeleconsultPaymentPolicy.Exempt)]
     public void Validate_ValidPaymentPolicy_PassesValidation(TeleconsultPaymentPolicy validPolicy)
     {
         var command = new UpdateClinicSettingsCommand(TeleconsultPaymentPolicy: validPolicy);

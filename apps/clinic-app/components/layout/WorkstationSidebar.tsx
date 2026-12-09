@@ -24,6 +24,7 @@ import { PERMISSIONS } from '../../constants/permissions';
 import { SidebarMode } from '../../context/SidebarContext';
 import { useSafeInsets } from '../../utils/useSafeInsets';
 import { useUiDensity } from '../../context/UiDensityContext';
+import { TourTarget } from '@clinicez/guided-tour';
 
 export type NavSectionKey = 'clinical' | 'operations' | 'admin';
 
@@ -282,11 +283,12 @@ export default function WorkstationSidebar({
         </View>
 
         {/* Grouped Nav Items (icons stay anchored in a fixed left column while labels fade) */}
-        <ScrollView
-          style={styles.navList}
-          contentContainerStyle={styles.navContent}
-          scrollEventThrottle={16}
-        >
+        <TourTarget id="clinic.nav.sidebar" style={styles.navList}>
+          <ScrollView
+            style={styles.navList}
+            contentContainerStyle={styles.navContent}
+            scrollEventThrottle={16}
+          >
           {groupedNavSections.map((section, sectionIdx) => (
             <View
               key={section.key}
@@ -385,7 +387,8 @@ export default function WorkstationSidebar({
               })}
             </View>
           ))}
-        </ScrollView>
+          </ScrollView>
+        </TourTarget>
 
         {/* Sleek Footer: User Profile (Theme toggle moved to top header utility bar) */}
         <View

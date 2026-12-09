@@ -1,13 +1,14 @@
 import type { File as ExpoFile } from 'expo-file-system';
 import type { FileMetadata } from '@db/schema/filesMetadata';
 import type { DocumentType } from '@db/schema/documentTypes';
-import type { AuthTokenProvider, IBlobStorage } from '../storage/blobStorage';
+import type { AuthTokenProvider, IBlobStorage } from '../storage/blobStorageShared';
 
 export type GetToken = AuthTokenProvider;
 
 export interface PreparePreviewOptions {
   db?: any;
   blobStorage?: Pick<IBlobStorage, 'getBlobUri' | 'downloadAndSaveBlob' | 'hasBlob'>;
+  flushSnapshot?: () => Promise<void>;
 }
 
 export const DEFAULT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;

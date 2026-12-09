@@ -10,6 +10,7 @@ using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Licensing;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -39,6 +40,7 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
     private readonly IRepository<StaffMember>? _staffRepo;
     private readonly IRepository<ServiceItem>? _servicesRepo;
     private readonly IRepository<DoctorScheduleTemplate>? _scheduleRepo;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
     public UploadLtoProofCommandHandler(
         IRepository<FacilitySettings> settingsRepo,
@@ -51,7 +53,8 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
         IInteropPublisher? interopPublisher = null,
         IRepository<StaffMember>? staffRepo = null,
         IRepository<ServiceItem>? servicesRepo = null,
-        IRepository<DoctorScheduleTemplate>? scheduleRepo = null)
+        IRepository<DoctorScheduleTemplate>? scheduleRepo = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _settingsRepo = settingsRepo;
         _storageService = storageService;
@@ -64,11 +67,12 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
         _staffRepo = staffRepo;
         _servicesRepo = servicesRepo;
         _scheduleRepo = scheduleRepo;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task<EvidenceProofUploadResultDto> Handle(UploadLtoProofCommand request, CancellationToken ct)
     {
-        var ext = VerificationEvidenceHelper.ValidateAndResolveExtension(
+        _ = VerificationEvidenceHelper.ValidateAndResolveExtension(
             request.FileName,
             request.ContentType,
             request.FileBytes?.LongLength ?? request.FileSizeBytes);
@@ -84,7 +88,7 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
             throw new NotFoundException("Clinic settings must be initialized before uploading LTO evidence.");
         }
 
-        var rawKey = $"tenants/{settings.TenantId}/clinics/{settings.ClinicId:D}/verification/lto/{Guid.NewGuid():N}{ext}";
+        var rawKey = $"tenants/{settings.TenantId}/clinics/{settings.ClinicId:D}/verification/lto/{Guid.NewGuid():N}.cez";
         var storedKey = await VerificationEvidenceHelper.StoreEncryptedEvidenceAsync(
             _storageService,
             _encryptionService,
@@ -161,7 +165,8 @@ public sealed class UploadLtoProofCommandHandler : IRequestHandler<UploadLtoProo
                 _servicesRepo,
                 _scheduleRepo,
                 _auditRepo,
-                ct);
+                ct,
+                _licenseValidator);
 
             await _unitOfWork.SaveChangesAsync(ct);
             return new EvidenceProofUploadResultDto(storedKey);

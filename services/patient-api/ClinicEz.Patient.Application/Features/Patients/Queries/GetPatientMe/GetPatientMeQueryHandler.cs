@@ -69,7 +69,10 @@ public sealed class GetPatientMeQueryHandler : IRequestHandler<GetPatientMeQuery
         var governmentIds = patient.GovernmentIds
             .Select(g => new PatientGovernmentIdDto(
                 g.Id, g.ClientId, g.IdType.ToString().ToUpperInvariant(), g.IdNumber,
-                g.IssuedAt, g.ExpiresAt, g.UpdatedAt))
+                g.IssuedAt, g.ExpiresAt, g.UpdatedAt,
+                g.PhilhealthCategory, g.SponsorPin, g.SponsorLastName, g.SponsorFirstName,
+                g.SponsorMiddleName, g.SponsorSuffix, g.SponsorDob, g.SponsorRelationship,
+                g.DisabilityType, g.HmoProvider, g.HmoPlanType))
             .ToList().AsReadOnly();
 
         var philHealthPin = patient.GovernmentIds
@@ -80,6 +83,17 @@ public sealed class GetPatientMeQueryHandler : IRequestHandler<GetPatientMeQuery
                 a.Id, a.ClientId, a.AllergenName, a.AllergyType.ToString(), a.Severity.ToString(),
                 a.Reaction, a.OnsetDate, a.Notes, a.UpdatedAt))
             .ToList().AsReadOnly();
+
+        var clinicMemberships = (patient.ClinicMemberships ?? [])
+            .Where(m => !m.IsDeleted && (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
+            .Select(m => MapMembership(m, patient, isSelf: true))
+            .Concat((patient.ManagedDependents ?? [])
+                .Where(d => !d.IsDeleted)
+                .SelectMany(d => (d.ClinicMemberships ?? [])
+                    .Where(m => !m.IsDeleted && (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
+                    .Select(m => MapMembership(m, d, isSelf: false))))
+            .ToList()
+            .AsReadOnly();
 
         return new PatientMeDto(
             Id: patient.Id,
@@ -99,9 +113,25 @@ public sealed class GetPatientMeQueryHandler : IRequestHandler<GetPatientMeQuery
             PhilHealthPin: philHealthPin,
             GovernmentIds: governmentIds,
             Allergies: allergies,
-            IsLegacyAccountReclaimed: reclaimedNow || string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal)
+            IsLegacyAccountReclaimed: reclaimedNow || string.Equals(patient.UpdatedBy, "System:ClerkEmailReclaim", StringComparison.Ordinal),
+            ClinicMemberships: clinicMemberships
         );
     }
+
+    private static PatientClinicMembershipSummaryDto MapMembership(
+        ClinicMembership m,
+        Domain.Entities.Patient owner,
+        bool isSelf) => new(
+            ClinicId: m.ClinicId,
+            ClinicSlug: m.Clinic?.Slug,
+            ClinicName: m.Clinic?.Name,
+            Status: m.Status.ToString(),
+            IsSelf: isSelf,
+            PatientId: owner.Id,
+            PatientFirstName: owner.FirstName,
+            PatientLastName: owner.LastName,
+            PatientDateOfBirth: owner.DateOfBirth,
+            ClinicEzId: owner.ClinicEzId);
 
     private static string? FormatAddress(PatientAddress? address)
     {

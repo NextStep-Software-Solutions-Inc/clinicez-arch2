@@ -1,4 +1,4 @@
-import { db } from './index';
+import { db, ensureDatabaseReady } from './index';
 import { sql } from 'drizzle-orm';
 import * as schema from './schema/index';
 import { clinics } from './schema/clinics';
@@ -33,6 +33,7 @@ import { prescriptions } from './schema/prescriptions';
 import { vaccinationsAdministered } from './schema/vaccinationsAdministered';
 import { patientNcdQuestionnaire } from './schema/patientNcdQuestionnaire';
 import { patientPhysicalExamProfile } from './schema/patientPhysicalExamProfile';
+import { getDefaultPrivacyPolicyUrl, getDefaultTermsUrl } from '../services/config/appConfig';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -102,13 +103,11 @@ async function ensureClinicRows(patientId: string) {
             name: 'City Health Center - OPD',
             address: 'JP Rizal Street, Poblacion, City Proper',
             description: 'A city primary care clinic for follow-ups, vitals monitoring, and outpatient consultations.',
-            logoUrl: 'https://picsum.photos/seed/demo-city-health-logo/80/80',
-            coverImageUrl: 'https://picsum.photos/seed/demo-city-health-cover/400/180',
             isPublic: true,
             supportsAppointments: true,
             inviteCode: 'CITY-DEMO-01',
-            privacyPolicyUrl: 'https://Clinic EZ.app/privacy/city-health-demo',
-            termsAndConditionsUrl: 'https://Clinic EZ.app/terms/city-health-demo',
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             specialtiesJson: JSON.stringify(['Family Medicine', 'Primary Care']),
             requiredShareFieldsJson: JSON.stringify(['fullName', 'mobile', 'email']),
             joinedAt,
@@ -118,13 +117,11 @@ async function ensureClinicRows(patientId: string) {
             name: 'Riverside Diagnostics and Imaging',
             address: 'Riverside Avenue, District 2, Metro City',
             description: 'A diagnostics partner for laboratory tests, imaging, and follow-up care coordination.',
-            logoUrl: 'https://picsum.photos/seed/demo-riverside-logo/80/80',
-            coverImageUrl: 'https://picsum.photos/seed/demo-riverside-cover/400/180',
             isPublic: true,
             supportsAppointments: true,
             inviteCode: 'RIVER-DEMO-02',
-            privacyPolicyUrl: 'https://Clinic EZ.app/privacy/riverside-demo',
-            termsAndConditionsUrl: 'https://Clinic EZ.app/terms/riverside-demo',
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             specialtiesJson: JSON.stringify(['Diagnostics', 'Imaging']),
             requiredShareFieldsJson: JSON.stringify(['fullName', 'dateOfBirth', 'mobile']),
             joinedAt,
@@ -1188,8 +1185,8 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
         id: primaryClinicId,
         name: 'City Health Center - OPD',
         address: 'JP Rizal Street, Poblacion, City Proper',
-        logoUrl: 'https://picsum.photos/seed/demo-city-health-logo/80/80',
-        coverImageUrl: 'https://picsum.photos/seed/demo-city-health-cover/400/180',
+        logoUrl: null as string | null,
+        coverImageUrl: null as string | null,
         phoneNumber: '+63 2 8888 1234',
     };
 
@@ -1197,8 +1194,8 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
         id: secondaryClinicId,
         name: 'Riverside Diagnostics and Imaging',
         address: 'Riverside Avenue, District 2, Metro City',
-        logoUrl: 'https://picsum.photos/seed/demo-riverside-logo/80/80',
-        coverImageUrl: 'https://picsum.photos/seed/demo-riverside-cover/400/180',
+        logoUrl: null as string | null,
+        coverImageUrl: null as string | null,
         phoneNumber: '+63 34 433 5678',
     };
 
@@ -1206,7 +1203,7 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
         id: 'prov-1',
         name: 'Dr. Maria Santos Reyes, MD',
         specialty: 'Internal Medicine',
-        avatarUrl: 'https://i.pravatar.cc/150?img=47',
+        avatarUrl: null as string | null,
         bio: 'Dr. Reyes is a board-certified internist with over 15 years of clinical practice.',
         credentials: ['MD', 'FPCP'],
         affiliatedClinics: [CLINIC_PRIMARY],
@@ -1217,7 +1214,7 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
         id: 'prov-2',
         name: 'Dr. Jose Villanueva, MD',
         specialty: 'Cardiology',
-        avatarUrl: 'https://i.pravatar.cc/150?img=68',
+        avatarUrl: null as string | null,
         bio: 'Dr. Villanueva is a cardiologist with expertise in interventional cardiology and heart failure.',
         credentials: ['MD', 'FPCC'],
         affiliatedClinics: [CLINIC_SECONDARY],
@@ -1228,7 +1225,7 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
         id: 'prov-3',
         name: 'Dr. Ana Dela Cruz, MD',
         specialty: 'General Practice',
-        avatarUrl: 'https://i.pravatar.cc/150?img=32',
+        avatarUrl: null as string | null,
         bio: 'Dr. Dela Cruz is a general practitioner providing comprehensive primary care.',
         credentials: ['MD'],
         affiliatedClinics: [CLINIC_PRIMARY],
@@ -1388,6 +1385,7 @@ async function ensureAppointmentRows(patientId: string, primaryClinicId: string,
 }
 
 export async function clearAllData(currentPatientId?: string, clerkUserId?: string): Promise<void> {
+    await ensureDatabaseReady?.();
     const tables = [
         schema.patients,
         schema.patientGovernmentIds,
@@ -1443,6 +1441,7 @@ export async function clearAllData(currentPatientId?: string, clerkUserId?: stri
         schema.inboxPrescriptions,
         schema.inboxLabResults,
         schema.inboxMedicalCertificates,
+        schema.inboxReferralLetters,
         schema.syncCursors,
     ];
 

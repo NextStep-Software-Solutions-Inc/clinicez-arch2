@@ -67,6 +67,7 @@ public sealed class ApplicationDbContext : DbContext, IInteropDbContext, IDataPr
     public DbSet<PrescriptionDocument> PrescriptionDocuments => Set<PrescriptionDocument>();
     public DbSet<LabResultReport> LabResultReports => Set<LabResultReport>();
     public DbSet<MedicalCertificate> MedicalCertificates => Set<MedicalCertificate>();
+    public DbSet<ReferralLetter> ReferralLetters => Set<ReferralLetter>();
 
     // ── Patient-controlled sharing ──────────────────────────────────────────
     public DbSet<PatientAccessGrant> PatientAccessGrants => Set<PatientAccessGrant>();

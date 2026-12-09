@@ -20,7 +20,7 @@ describe('Feature F16: Upgraded useCallSession Hook', () => {
       expect(harness.result.current.roomName).toBe('call-call-session-999');
       expect(harness.result.current.isWaitingRoom).toBe(true);
       expect(harness.result.current.isAdmitted).toBe(false);
-      expect(harness.result.current.paymentState.policy).toBe('Exempt');
+      expect(harness.result.current.paymentState.policy).toBe('Prepaid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
       // Admit without args succeeds
@@ -110,96 +110,45 @@ describe('Feature F16: Upgraded useCallSession Hook', () => {
     });
   });
 
-  describe('Tier 2: Boundary Analysis, Prepayment Lockout & Overrides', () => {
-    it('strictly blocks admission when payment is Prepaid and Unpaid without exemption', async () => {
+  describe('Tier 2: Direct Admission Without Prepayment Lockout', () => {
+    it('allows direct admission even when payment is Prepaid and Unpaid', async () => {
+      let admitted = false;
       const harness = createHookHarness(() =>
         useCallSession('call-session-201', {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
-          }
-        })
-      );
-
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
-      await expect(harness.result.current.admitPatient()).rejects.toThrow(
-        /Cannot admit patient: Prepaid consultation is unpaid/
-      );
-      expect(harness.result.current.isAdmitted).toBe(false);
-    });
-
-    it('rejects clinical override with reason note fewer than 5 characters', async () => {
-      const harness = createHookHarness(() =>
-        useCallSession('call-session-202', {
-          initialPaymentState: {
-            policy: 'Prepaid',
-            status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
-          }
-        })
-      );
-
-      // < 5 chars: rejected
-      await expect(
-        harness.result.current.admitPatient({
-          reasonCode: 'STAFF-OVERRIDE',
-          reasonNote: 'Urgt'
-        })
-      ).rejects.toThrow(/Override reason note must be at least 5 characters/);
-      expect(harness.result.current.isAdmitted).toBe(false);
-    });
-
-    it('accepts clinical override with reason note >= 5 characters and unblocks admission', async () => {
-      let admittedOverrideNote: string | null = null;
-      const harness = createHookHarness(() =>
-        useCallSession('call-session-203', {
-          initialPaymentState: {
-            policy: 'Prepaid',
-            status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
+            canAdmit: true
           },
-          onAdmitPatient: async (override) => {
-            admittedOverrideNote = override?.reasonNote || null;
+          onAdmitPatient: async () => {
+            admitted = true;
           }
         })
       );
 
-      await harness.result.current.admitPatient({
-        reasonCode: 'STAFF-OVERRIDE',
-        reasonNote: 'Acute chest pain emergency override'
-      });
-
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
+      await harness.result.current.admitPatient();
+      expect(admitted).toBe(true);
       expect(harness.result.current.isAdmitted).toBe(true);
-      expect(harness.result.current.paymentState.isEmergencyOverride).toBe(true);
-      expect(harness.result.current.paymentState.overrideReason).toBe('Acute chest pain emergency override');
-      expect(harness.result.current.paymentState.status).toBe('Overridden');
-      expect(admittedOverrideNote).toBe('Acute chest pain emergency override');
     });
 
-    it('unblocks admission when staff updates payment policy from Prepaid to Postpaid or Exempt', async () => {
+    it('updates payment policy cleanly between Prepaid and Postpaid without blocking admission', async () => {
       const harness = createHookHarness(() =>
         useCallSession('call-session-204', {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
+            canAdmit: true
           }
         })
       );
 
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // Staff switches policy to Postpaid
       await harness.result.current.updatePaymentPolicy('Postpaid');
       expect(harness.result.current.paymentState.policy).toBe('Postpaid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // Admission now succeeds without override
       await harness.result.current.admitPatient();
       expect(harness.result.current.isAdmitted).toBe(true);
     });
@@ -254,15 +203,14 @@ describe('Feature F16: Upgraded useCallSession Hook', () => {
             initialPaymentState: {
               policy: 'Prepaid',
               status: 'Unpaid',
-              canAdmit: false,
-              isYakapExempt: false
+              canAdmit: true
             }
           }),
         { contextValues: contextMap }
       );
 
       expect(harness.result.current.paymentState.status).toBe('Unpaid');
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
       // Simulate SignalR event broadcast: Cashier marks invoice paid
       act(() => {
@@ -292,37 +240,26 @@ describe('Feature F16: Upgraded useCallSession Hook', () => {
     });
   });
 
-  describe('Tier 3: Pairwise Combinatorial Prepayment Gate Matrix (12 combinations)', () => {
-    const policies: TeleconsultPaymentPolicy[] = ['Prepaid', 'Postpaid', 'Exempt'];
-    const statuses: TeleconsultPaymentStatus[] = ['Unpaid', 'Paid', 'Exempt', 'Overridden'];
+  describe('Tier 3: Pairwise Combinatorial Payment Policy x Status Matrix (6 combinations)', () => {
+    const policies: TeleconsultPaymentPolicy[] = ['Prepaid', 'Postpaid'];
+    const statuses: TeleconsultPaymentStatus[] = ['Unpaid', 'Paid', 'Overridden'];
 
     for (const policy of policies) {
       for (const status of statuses) {
-        const isPrepaidUnpaid = policy === 'Prepaid' && status === 'Unpaid';
-        const expectedBlocked = isPrepaidUnpaid;
-
-        it(`evaluates policy=${policy} x status=${status}: should ${expectedBlocked ? 'BLOCK' : 'ALLOW'} admission`, async () => {
+        it(`evaluates policy=${policy} x status=${status}: should ALLOW admission`, async () => {
           const harness = createHookHarness(() =>
             useCallSession(`call-matrix-${policy}-${status}`, {
               initialPaymentState: {
                 policy,
                 status,
-                canAdmit: !expectedBlocked,
-                isYakapExempt: false
+                canAdmit: true
               }
             })
           );
 
-          if (expectedBlocked) {
-            expect(harness.result.current.paymentState.canAdmit).toBe(false);
-            await expect(harness.result.current.admitPatient()).rejects.toThrow(
-              /Cannot admit patient: Prepaid consultation is unpaid/
-            );
-          } else {
-            expect(harness.result.current.paymentState.canAdmit).toBe(true);
-            await harness.result.current.admitPatient();
-            expect(harness.result.current.isAdmitted).toBe(true);
-          }
+          expect(harness.result.current.paymentState.canAdmit).toBe(true);
+          await harness.result.current.admitPatient();
+          expect(harness.result.current.isAdmitted).toBe(true);
         });
       }
     }

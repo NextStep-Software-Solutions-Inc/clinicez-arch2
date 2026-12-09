@@ -55,9 +55,16 @@ public sealed record AppointmentDto(
     string? UpdatedBy = null,
     DateTime? StaffPreSlotNotifiedAt = null,
     DateTime? StaffOverdueNotifiedAt = null,
-    bool? PatientHasDateOfBirth = null)
+    bool? PatientHasDateOfBirth = null,
+    string? ChiefComplaint = null,
+    bool TermsAccepted = false,
+    bool IsTimeSlotUnassigned = false,
+    string? PatientVerificationStatus = null)
 {
-    public static AppointmentDto From(Appointment a, bool? patientHasDateOfBirth = null) => new(
+    public static AppointmentDto From(
+        Appointment a,
+        bool? patientHasDateOfBirth = null,
+        string? patientVerificationStatus = null) => new(
         a.Id,
         a.TenantId,
         a.ClinicId,
@@ -97,7 +104,11 @@ public sealed record AppointmentDto(
         a.UpdatedBy,
         a.StaffPreSlotNotifiedAt,
         a.StaffOverdueNotifiedAt,
-        patientHasDateOfBirth ?? (a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null));
+        patientHasDateOfBirth ?? (a.Patient != null ? a.Patient.DateOfBirth.HasValue : (bool?)null),
+        a.ChiefComplaint,
+        a.TermsAccepted,
+        a.IsTimeSlotUnassigned,
+        patientVerificationStatus ?? a.Patient?.VerificationStatus.ToString());
 
     private static IReadOnlyList<ShareItemDto> ParseItems(string? json) =>
         string.IsNullOrWhiteSpace(json)
@@ -176,19 +187,20 @@ public sealed class GetAppointmentsQueryHandler : IRequestHandler<GetAppointment
             .OrderBy(a => a.ScheduledAt)
             .ToListAsync(cancellationToken);
 
-        Dictionary<Guid, bool>? patientHasDob = null;
+        Dictionary<Guid, (bool HasDob, string VerificationStatus)>? patientMeta = null;
         if (_patientRepository is not null && list.Count > 0)
         {
             var patientIds = list.Select(a => a.PatientId).Distinct().ToList();
-            var dobRows = await _patientRepository.Query(p => patientIds.Contains(p.Id))
-                .Select(p => new { p.Id, HasDob = p.DateOfBirth.HasValue })
+            var rows = await _patientRepository.Query(p => patientIds.Contains(p.Id))
+                .Select(p => new { p.Id, HasDob = p.DateOfBirth.HasValue, p.VerificationStatus })
                 .ToListAsync(cancellationToken);
-            patientHasDob = dobRows.ToDictionary(x => x.Id, x => x.HasDob);
+            patientMeta = rows.ToDictionary(x => x.Id, x => (x.HasDob, x.VerificationStatus.ToString()));
         }
 
-        return list.Select(a => AppointmentDto.From(
-            a,
-            patientHasDob is not null && patientHasDob.TryGetValue(a.PatientId, out var hasDob) ? hasDob : (bool?)null))
+        return list.Select(a =>
+            patientMeta is not null && patientMeta.TryGetValue(a.PatientId, out var meta)
+                ? AppointmentDto.From(a, meta.HasDob, meta.VerificationStatus)
+                : AppointmentDto.From(a))
             .ToList();
     }
 }

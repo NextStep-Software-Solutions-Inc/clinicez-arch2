@@ -370,46 +370,69 @@ export function getTenantWorkspaceUrl(
   return `/${cleanSlug}${normalizedSubPath}`;
 }
 
-/**
- * Resolves the patient-api base URL following the architecture contract:
- * 1. Explicit NEXT_PUBLIC_PATIENT_API_URL override if configured
- * 2. Domain-derived https://patient-api.<baseDomain>/api/v1 if running on a real domain
- * 3. Localhost development fallback http://localhost:5150/api/v1
- */
-export function getPatientApiUrl(explicitHostname?: string): string {
-  if (process.env.NEXT_PUBLIC_PATIENT_API_URL) {
-    const configured = process.env.NEXT_PUBLIC_PATIENT_API_URL.trim().replace(/\/+$/, "");
-    return configured.endsWith("/api/v1") ? configured : `${configured}/api/v1`;
+export const MISSING_PATIENT_API_URL_ERROR_MESSAGE =
+  "Missing required environment variable NEXT_PUBLIC_PATIENT_API_URL. Set NEXT_PUBLIC_PATIENT_API_URL in your deployment environment or .env.local.";
+
+export const MISSING_PORTAL_API_URL_ERROR_MESSAGE =
+  "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL (or PORTAL_API_URL / NEXT_PUBLIC_API_URL). Set NEXT_PUBLIC_PORTAL_API_URL in your deployment environment or .env.local.";
+
+export class MissingEnvironmentVariableError extends Error {
+  readonly envVar: string;
+  readonly requiredAction: string;
+
+  constructor(envVar: string, message?: string) {
+    const requiredAction = `Set ${envVar} in your deployment environment or .env.local.`;
+    super(
+      message ?? `Missing required environment variable ${envVar}. ${requiredAction}`
+    );
+    this.name = "MissingEnvironmentVariableError";
+    this.envVar = envVar;
+    this.requiredAction = requiredAction;
   }
-  const baseDomain = getConsoleBaseDomain(explicitHostname);
-  if (baseDomain) {
-    return `https://patient-api.${baseDomain}/api/v1`;
-  }
-  return "http://localhost:5150/api/v1";
+}
+
+function normalizeExplicitApiV1Url(raw: string | undefined): string {
+  const trimmed = raw?.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`;
 }
 
 /**
- * Resolves the portal-api base URL following the architecture contract:
- * 1. Explicit NEXT_PUBLIC_PORTAL_API_URL, PORTAL_API_URL, or NEXT_PUBLIC_API_URL
- * 2. Domain-derived https://portal-api.<baseDomain>/api/v1
- * 3. Localhost development fallback http://localhost:5000/api/v1
+ * Resolves the patient-api base URL strictly from NEXT_PUBLIC_PATIENT_API_URL.
+ * Zero fallback, zero localhost assumption, and zero hostname synthesis or derivation.
+ *
+ * NOTE: Reads `process.env.NEXT_PUBLIC_PATIENT_API_URL` via literal dot-notation
+ * so Next.js statically inlines it into client bundles at build time.
  */
-export function getPortalApiUrl(explicitHostname?: string): string {
-  if (process.env.NEXT_PUBLIC_PORTAL_API_URL) {
-    const configured = process.env.NEXT_PUBLIC_PORTAL_API_URL.trim().replace(/\/+$/, "");
-    return configured.endsWith("/api/v1") ? configured : `${configured}/api/v1`;
+export function getPatientApiUrl(): string {
+  const configured = normalizeExplicitApiV1Url(process.env.NEXT_PUBLIC_PATIENT_API_URL);
+  if (!configured) {
+    throw new MissingEnvironmentVariableError(
+      "NEXT_PUBLIC_PATIENT_API_URL",
+      MISSING_PATIENT_API_URL_ERROR_MESSAGE
+    );
   }
-  if (process.env.PORTAL_API_URL) {
-    const configured = process.env.PORTAL_API_URL.trim().replace(/\/+$/, "");
-    return configured.endsWith("/api/v1") ? configured : `${configured}/api/v1`;
+  return configured;
+}
+
+/**
+ * Resolves the portal-api base URL strictly from explicit Portal API environment variables:
+ * NEXT_PUBLIC_PORTAL_API_URL, PORTAL_API_URL, or NEXT_PUBLIC_API_URL.
+ * Zero fallback, zero localhost assumption, and zero hostname synthesis or derivation.
+ *
+ * NOTE: Reads `process.env.*` via literal dot-notation so Next.js statically inlines
+ * `NEXT_PUBLIC_*` values into client bundles at build time.
+ */
+export function getPortalApiUrl(): string {
+  const configured =
+    normalizeExplicitApiV1Url(process.env.NEXT_PUBLIC_PORTAL_API_URL) ||
+    normalizeExplicitApiV1Url(process.env.PORTAL_API_URL) ||
+    normalizeExplicitApiV1Url(process.env.NEXT_PUBLIC_API_URL);
+  if (!configured) {
+    throw new MissingEnvironmentVariableError(
+      "NEXT_PUBLIC_PORTAL_API_URL",
+      MISSING_PORTAL_API_URL_ERROR_MESSAGE
+    );
   }
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    const configured = process.env.NEXT_PUBLIC_API_URL.trim().replace(/\/+$/, "");
-    return configured.endsWith("/api/v1") ? configured : `${configured}/api/v1`;
-  }
-  const baseDomain = getConsoleBaseDomain(explicitHostname);
-  if (baseDomain) {
-    return `https://portal-api.${baseDomain}/api/v1`;
-  }
-  return "http://localhost:5000/api/v1";
+  return configured;
 }

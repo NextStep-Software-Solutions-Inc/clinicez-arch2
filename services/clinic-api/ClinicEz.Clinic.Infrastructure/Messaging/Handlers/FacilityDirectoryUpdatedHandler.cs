@@ -8,6 +8,7 @@ using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Handling;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -23,15 +24,18 @@ public sealed class FacilityDirectoryUpdatedHandler : IInteropHandler<FacilityCr
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<FacilityDirectoryUpdatedHandler> _logger;
     private readonly IInteropPublisher? _publisher;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
     public FacilityDirectoryUpdatedHandler(
         ApplicationDbContext dbContext,
         ILogger<FacilityDirectoryUpdatedHandler> logger,
-        IInteropPublisher? publisher = null)
+        IInteropPublisher? publisher = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _dbContext = dbContext;
         _logger = logger;
         _publisher = publisher;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task HandleAsync(FacilityCreatedEvent message, InteropMessageContext context, CancellationToken ct)
@@ -213,7 +217,8 @@ public sealed class FacilityDirectoryUpdatedHandler : IInteropHandler<FacilityCr
             _dbContext,
             _publisher ?? new InteropPublisher(_dbContext),
             settings,
-            ct);
+            ct,
+            _licenseValidator);
 
         await _dbContext.SaveChangesAsync(ct);
 

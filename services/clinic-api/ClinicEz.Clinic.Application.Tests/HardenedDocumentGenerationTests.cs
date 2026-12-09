@@ -452,10 +452,11 @@ public class HardenedDocumentGenerationTests
         pdfService.GenerateReceptionPlacardPdf(slugSettings, string.Empty);
         capturedQrUrl.Should().Be("https://portal.clinicez.ph/join/st-jude/main");
 
-        // Case 3: Active joinCode with empty configuration -> absolute join?code URL
+        // Case 3: Active joinCode with empty configuration -> permanent facility join URL without embedded passcode
         slugSettings.JoinCode = "JUDE2026";
+        slugSettings.IsMembersOnly = true;
         pdfService.GenerateReceptionPlacardPdf(slugSettings, string.Empty);
-        capturedQrUrl.Should().Be("https://portal.clinicez.ph/join?code=JUDE2026");
+        capturedQrUrl.Should().Be("https://portal.clinicez.ph/join/st-jude/main");
 
         // Direct helper checks
         ClinicDocumentPdfService.ResolveSafeJoinSlug(null, rawTenantGuid, "clinic").Should().Be("clinic");

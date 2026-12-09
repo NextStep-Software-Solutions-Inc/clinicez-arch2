@@ -817,6 +817,173 @@ public sealed class PatientInteropFlowTests
         notifications[0].SourceId.Should().Be($"{ticketId}:called_to_room");
     }
 
+    [Theory]
+    [InlineData(QueueAlertKinds.TicketCancelled, "Visit Cancelled: Ticket Q-015", "Your visit for ticket Q-015 has been cancelled.")]
+    [InlineData(QueueAlertKinds.TicketNoShow, "Marked No-Show: Ticket Q-015", "Ticket Q-015 was marked as no-show.")]
+    [InlineData(QueueAlertKinds.TicketOnHold, "Visit On Hold: Ticket Q-015", "Your ticket Q-015 has been placed on hold.")]
+    public async Task Patient_queue_alert_cancel_noshow_and_hold_formats_distinct_titles_dispatches_push_and_is_idempotent(
+        string alertKind,
+        string expectedTitle,
+        string message)
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+        var ticketId = Guid.NewGuid();
+        const string pushToken = "fcm_queue_status_token_001";
+
+        await h.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Patient
+            {
+                Id = patientId, ClerkUserId = $"clerk_queue_{alertKind}", FirstName = "Maria", LastName = "Santos",
+                Mobile = "+639171234570", Email = "maria.queue@example.test", DateOfBirth = new DateOnly(1992, 5, 10)
+            });
+            db.DeviceSessions.Add(new DeviceSession
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                DeviceId = "device_queue_1",
+                DeviceLabel = "Pixel 9",
+                ClerkSessionId = "sess_queue_1",
+                PushToken = pushToken,
+                LastActiveAt = DateTime.UtcNow,
+                IsRevoked = false
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var payload = new PatientQueueAlertPayload(
+            ticketId, "Q-015", alertKind, message, "Dr. Reyes", "Room 2", null, DateTime.UtcNow);
+
+        var envelope = InteropEnvelope.Create(
+            InteropTypes.PatientQueueAlert,
+            PatientInteropHarness.Clinic(clinicId),
+            PatientInteropHarness.Patient(patientId),
+            ticketId,
+            payload);
+
+        await h.Dispatcher.DispatchAsync(envelope, default);
+        // Duplicate delivery should be idempotently ignored
+        await h.Dispatcher.DispatchAsync(envelope with { MessageId = Guid.NewGuid() }, default);
+
+        var notifications = await h.WithDbAsync(db => db.Notifications.AsNoTracking().Where(n => n.PatientId == patientId).ToListAsync());
+        notifications.Should().ContainSingle();
+        notifications[0].Title.Should().Be(expectedTitle);
+        notifications[0].Body.Should().Be(message);
+        notifications[0].SourceId.Should().Be($"{ticketId}:{alertKind}");
+
+        var pushService = h.Provider.GetRequiredService<IPushNotificationService>();
+        await pushService.Received(1).SendPushNotificationAsync(
+            pushToken,
+            expectedTitle,
+            message,
+            "queue",
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("Cancelled", AppointmentStatus.Cancelled)]
+    [InlineData("NoShow", AppointmentStatus.NoShow)]
+    public async Task Clinic_appointment_updated_transitions_checked_in_appointment_to_terminal_status(
+        string incomingStatus,
+        AppointmentStatus expectedStatus)
+    {
+        using var h = new PatientInteropHarness();
+        var (patientId, clinicId, _) = await SeedBookableDraftAsync(h);
+        var appointmentId = Guid.NewGuid();
+
+        // 1. Clinic checks in the appointment (status in clinic-api is CheckedIn)
+        await h.DeliverAsync(AppointmentUpdate(
+            PatientInteropHarness.Clinic(clinicId),
+            PatientInteropHarness.Patient(patientId),
+            UpdatePayload(patientId, clinicId, appointmentId, status: "CheckedIn")));
+
+        // 2. Clinic cancels or marks no-show on the queue ticket
+        await h.DeliverAsync(AppointmentUpdate(
+            PatientInteropHarness.Clinic(clinicId),
+            PatientInteropHarness.Patient(patientId),
+            UpdatePayload(patientId, clinicId, appointmentId, status: incomingStatus)));
+
+        var appt = await h.WithDbAsync(db => db.Appointments.AsNoTracking().SingleAsync(a => a.Id == appointmentId));
+        appt.Status.Should().Be(expectedStatus);
+        appt.RawJson.Should().Contain($"\"Status\":\"{incomingStatus}\"");
+    }
+
+    [Fact]
+    public async Task Patient_queue_alert_ticket_issued_creates_notification_dispatches_push_and_is_idempotent()
+    {
+        using var h = new PatientInteropHarness();
+        var patientId = Guid.NewGuid();
+        var clinicId = Guid.NewGuid();
+        var ticketId = Guid.NewGuid();
+        const string pushToken = "fcm_ticket_issued_token_408";
+
+        await h.WithDbAsync(async db =>
+        {
+            db.Patients.Add(new Patient
+            {
+                Id = patientId,
+                ClerkUserId = "clerk_queue_issued_1",
+                FirstName = "Maria",
+                LastName = "Santos",
+                Mobile = "+639171234560",
+                Email = "maria.issued@example.test",
+                DateOfBirth = new DateOnly(1992, 5, 10)
+            });
+            db.DeviceSessions.Add(new DeviceSession
+            {
+                Id = Guid.NewGuid(),
+                PatientId = patientId,
+                DeviceId = "device_queue_408",
+                DeviceLabel = "Pixel 9",
+                ClerkSessionId = "sess_queue_408",
+                PushToken = pushToken,
+                LastActiveAt = DateTime.UtcNow,
+                IsRevoked = false
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var payload = new PatientQueueAlertPayload(
+            ticketId,
+            "Q-005",
+            QueueAlertKinds.TicketIssued,
+            "You are checked in with ticket Q-005. You are next in line! Please stay nearby.",
+            "Dr. Reyes",
+            "Room 2",
+            0,
+            DateTime.UtcNow);
+
+        var envelope = InteropEnvelope.Create(
+            InteropTypes.PatientQueueAlert,
+            PatientInteropHarness.Clinic(clinicId),
+            PatientInteropHarness.Patient(patientId),
+            ticketId,
+            payload);
+
+        await h.Dispatcher.DispatchAsync(envelope, default);
+        // Duplicate delivery with a new MessageId must be idempotently skipped
+        await h.Dispatcher.DispatchAsync(envelope with { MessageId = Guid.NewGuid() }, default);
+
+        var notifications = await h.WithDbAsync(db => db.Notifications.AsNoTracking().Where(n => n.PatientId == patientId).ToListAsync());
+        notifications.Should().ContainSingle();
+        notifications[0].Title.Should().Be("Checked In: Ticket Q-005");
+        notifications[0].Body.Should().Be("You are checked in with ticket Q-005. You are next in line! Please stay nearby.");
+        notifications[0].Category.Should().Be(NotificationCategory.Clinic);
+        notifications[0].SourceId.Should().Be($"{ticketId}:ticket_issued");
+        notifications[0].Payload.Should().Contain("\"alertKind\":\"ticket_issued\"");
+        notifications[0].Payload.Should().Contain("\"aheadInLine\":0");
+
+        var pushService = h.Provider.GetRequiredService<IPushNotificationService>();
+        await pushService.Received(1).SendPushNotificationAsync(
+            pushToken,
+            "Checked In: Ticket Q-005",
+            "You are checked in with ticket Q-005. You are next in line! Please stay nearby.",
+            "queue",
+            Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Patient_appointment_alert_creates_in_app_notification_and_dispatches_fcm_push()
     {
@@ -1458,7 +1625,7 @@ public sealed class PatientInteropFlowTests
         h.Provider.GetRequiredService<InteropHandlerRegistry>().RegisteredTypes.Should().BeEquivalentTo(
             InteropTypes.FacilityDirectoryUpdated,
             InteropTypes.PractitionerIdentityUpdated, InteropTypes.PractitionerVerificationRevoked,
-            InteropTypes.ClinicRecordVerified, InteropTypes.ClinicLinkResolved, InteropTypes.ClinicAppointmentUpdated,
+            InteropTypes.ClinicRecordVerified, InteropTypes.ClinicLinkResolved, InteropTypes.ClinicPatientCloudUnlinked, InteropTypes.ClinicAppointmentUpdated,
             InteropTypes.PatientShareRedeem, InteropTypes.PatientDocumentIssued, InteropTypes.LabOrderStatusChanged,
             InteropTypes.RxStatusChanged, InteropTypes.LabResultReviewed, InteropTypes.ClinicalImmunizationAdministered,
             InteropTypes.PatientQueueAlert, InteropTypes.PatientAppointmentAlert,
@@ -1466,6 +1633,7 @@ public sealed class PatientInteropFlowTests
             InteropTypes.CommsAttachmentChunk,
             InteropTypes.CommsThreadStateChanged, InteropTypes.CommsEligibilitySynced,
             InteropTypes.CommsCallStateChanged, InteropTypes.CommsCallTokenRefreshResponded,
+            InteropTypes.ClinicBookingCapabilitiesResponded, InteropTypes.ClinicBookingValidationResponded,
             InteropTypes.PatientIdentityDirectoryRequested, InteropTypes.PatientIdentityReconcileRequested);
     }
 

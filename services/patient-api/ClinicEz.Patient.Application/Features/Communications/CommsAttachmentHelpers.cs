@@ -60,19 +60,24 @@ public static class CommsAttachmentHelpers
         return trimmedSender;
     }
 
-    public static string ComputeInboundStorageKey(Guid patientId, string attachmentKey, string fileName)
+    public const string EncryptedExtension = ".cez";
+    public const string SealedChunkSuffix = ".part.cez";
+
+    public static string ComputeStagedStorageKey(Guid patientId, Guid attachmentId) =>
+        $"comms/attachments/{patientId}/{attachmentId:N}{EncryptedExtension}";
+
+    public static string ComputeInboundStorageKey(Guid patientId, string attachmentKey, string? fileName = null)
     {
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(attachmentKey ?? string.Empty));
         var hashPrefix = Convert.ToHexString(hashBytes)[..16].ToLowerInvariant();
-        var safeFileName = SanitizeFileName(fileName);
-        return $"comms/attachments/{patientId}/{hashPrefix}/{safeFileName}";
+        return $"comms/attachments/{patientId}/{hashPrefix}{EncryptedExtension}";
     }
 
     public static string ComputeChunkStorageKey(Guid patientId, string attachmentKey, int chunkIndex)
     {
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(attachmentKey ?? string.Empty));
         var hashPrefix = Convert.ToHexString(hashBytes)[..24].ToLowerInvariant();
-        return $"comms/chunks/{patientId}/{hashPrefix}/{chunkIndex:D4}.part";
+        return $"comms/chunks/{patientId}/{hashPrefix}/{chunkIndex:D4}{SealedChunkSuffix}";
     }
 
     public const int MaxAttachmentFileNameLength = 120;

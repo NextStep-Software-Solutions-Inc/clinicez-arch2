@@ -11,3 +11,4 @@ export { AgendaView } from './AgendaView';
 export { DateCarousel } from './DateCarousel';
 export { AppointmentInspectionModal } from './AppointmentInspectionModal';
 export { AppointmentRescheduleModal } from './AppointmentRescheduleModal';
+export { AppointmentAssignConfirmModal } from './AppointmentAssignConfirmModal';

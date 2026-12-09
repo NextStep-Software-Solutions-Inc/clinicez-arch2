@@ -1,5 +1,7 @@
 import type { ActionMenuItem } from '../../ui';
+import { publicRoutes } from '@shared/safe';
 import type { StaffMember, StaffRole } from '../../../services/clinicService';
+import { getClinicWebBaseUrl } from '../../../services/runtimeConfig';
 import type { StaffActionType } from '../../../utils/staffStatus';
 import {
   isClinicianRole,
@@ -176,9 +178,9 @@ export function isSystemAdminStaff(s?: StaffMember | null): boolean {
 
 export function buildInvitationUrl(token?: string | null, explicitUrl?: string | null): string {
   if (explicitUrl) return explicitUrl;
-  if (!token) return '';
-  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
-  return origin ? `${origin}/invitations/${token}` : `/invitations/${token}`;
+  if (!token?.trim()) return '';
+  const origin = getClinicWebBaseUrl();
+  return publicRoutes.staffInvitation(token, { origin });
 }
 
 export interface BuildStaffOverflowMenuParams {

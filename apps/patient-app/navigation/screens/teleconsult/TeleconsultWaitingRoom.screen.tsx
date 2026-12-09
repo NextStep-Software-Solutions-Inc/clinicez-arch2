@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -12,13 +14,12 @@ import { useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { useAutoVideoOrientation } from '@clinicez/comms-sdk/react';
 import {
-  ArrowLeft,
   Calendar,
   Clock,
-  Lock,
   Mic,
   MicOff,
-  RotateCw,
+  RectangleHorizontal,
+  RectangleVertical,
   // lucide-react-native v1.52+ maps FlipVertical2 to triangles-centerline-dashed-vertical
   // (left/right triangles across a vertical mirror axis), matching horizontal video mirroring.
   FlipVertical2,
@@ -26,14 +27,23 @@ import {
   Video as VideoIcon,
   VideoOff,
 } from 'lucide-react-native';
+import BackButton from '../../../components/ui/BackButton';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { useClinicalEmpathyTheme } from '../../../constants/clinicalEmpathy';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useUser } from '@clerk/expo';
 import { dialog } from '../../../utils/dialog';
 import { teleconsultApi, type PatientTeleconsultCallDto } from '../../../services/api';
 import { extractInitials } from '../../../services/home/homeDashboardService';
+import {
+  NativeWaitingRoomCameraView,
+  checkNativeTeleconsultPermissions,
+  requestNativeTeleconsultPermissions,
+  startNativeMicMeter,
+  stopNativeWaitingRoomCameraPreview,
+  type NativeTeleconsultPermissionResult,
+} from '../../../utils/teleconsult/nativeLiveKit';
 
 const WebWaitingRoomPreview: React.FC<{
   stream: MediaStream | null;
@@ -82,24 +92,25 @@ const WebWaitingRoomPreview: React.FC<{
 
 type Props = StaticScreenProps<{
   appointmentId?: string;
+  id?: string;
   callId?: string;
   patientName?: string;
   clinicianName?: string;
   scheduledTime?: string;
-  paymentPolicy?: 'Prepaid' | 'Postpaid' | 'Exempt';
-  paymentStatus?: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
-  isYakapExempt?: boolean;
+  paymentPolicy?: 'Prepaid' | 'Postpaid';
+  paymentStatus?: 'Unpaid' | 'Paid' | 'Overridden';
 }>;
 
 export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   const { colors, spacing, radii } = useAppTheme();
   const empathy = useClinicalEmpathyTheme();
-  const { isDesktop } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const navigation = useNavigation<any>();
   const { user } = useUser();
   const { getToken } = useAuth();
 
-  const appointmentId = route.params?.appointmentId ?? '';
+  const appointmentId = route.params?.appointmentId ?? route.params?.id ?? '';
   const callId = route.params?.callId ?? `call-${appointmentId}`;
   const authenticatedUserName =
     user?.fullName?.trim() ||
@@ -112,9 +123,6 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     'Patient';
   const clinicianName = route.params?.clinicianName ?? 'Attending Clinician';
   const scheduledTime = route.params?.scheduledTime ?? 'Today, Scheduled Session';
-  const paymentPolicy = route.params?.paymentPolicy ?? 'Exempt';
-  const paymentStatus = route.params?.paymentStatus ?? 'Paid';
-  const isYakapExempt = route.params?.isYakapExempt ?? true;
 
   const [recordingConsent, setRecordingConsent] = useState<'Pending' | 'Approved' | 'Rejected' | 'Disabled'>('Pending');
   const [isReadyToAdmit, setIsReadyToAdmit] = useState(false);
@@ -125,17 +133,67 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   const [micLevel, setMicLevel] = useState<number>(0);
   const [micBands, setMicBands] = useState<readonly number[]>([0, 0, 0, 0]);
   const [hardwareNote, setHardwareNote] = useState<string>('Checking camera & mic...');
+  const [hasNativeCameraPermission, setHasNativeCameraPermission] = useState<boolean>(false);
+  const [hasNativeMicPermission, setHasNativeMicPermission] = useState<boolean>(false);
+  const [nativePermissionBlocked, setNativePermissionBlocked] = useState<boolean>(false);
+  const [isLeavingToCall, setIsLeavingToCall] = useState<boolean>(false);
+  const stopNativeMicMeterRef = useRef<(() => void) | null>(null);
   const isDemo =
     process.env.EXPO_PUBLIC_ENABLE_DEMO_TELECONSULT === 'true' ||
     process.env.EXPO_PUBLIC_DEMO_TELECONSULT === 'true';
 
-  const isPrepaidBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;
   const clinicianInitials = useMemo(() => extractInitials(clinicianName), [clinicianName]);
 
-  // Acquire local browser camera/microphone self-preview on web
+  const requestWaitingRoomNativePermissions = useCallback(async (): Promise<NativeTeleconsultPermissionResult | null> => {
+    if (Platform.OS === 'web') return null;
+    const perms = await requestNativeTeleconsultPermissions();
+    setHasNativeCameraPermission(perms.camera);
+    setHasNativeMicPermission(perms.microphone);
+    setNativePermissionBlocked(!perms.canAskAgain && (!perms.camera || !perms.microphone));
+    if (perms.camera && perms.microphone) {
+      setHardwareNote('Camera & Mic Ready');
+    } else if (perms.camera) {
+      setHardwareNote('Camera Ready — Microphone permission needed');
+    } else if (perms.microphone) {
+      setHardwareNote('Mic Ready — Camera permission needed');
+    } else {
+      setHardwareNote('Camera & Mic permission required');
+    }
+    return perms;
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || (hasNativeCameraPermission && hasNativeMicPermission)) {
+      return;
+    }
+    let active = true;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      void checkNativeTeleconsultPermissions().then((perms) => {
+        if (!active) return;
+        if (!perms.camera && !perms.microphone) return;
+        setHasNativeCameraPermission(perms.camera);
+        setHasNativeMicPermission(perms.microphone);
+        if (perms.camera && perms.microphone) {
+          setNativePermissionBlocked(false);
+          setHardwareNote('Camera & Mic Ready');
+        } else if (perms.camera) {
+          setHardwareNote('Camera Ready — Microphone permission needed');
+        } else if (perms.microphone) {
+          setHardwareNote('Mic Ready — Camera permission needed');
+        }
+      });
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [hasNativeCameraPermission, hasNativeMicPermission]);
+
+  // Acquire local browser camera/microphone self-preview on web, or request native permissions
   useEffect(() => {
     if (Platform.OS !== 'web') {
-      setHardwareNote('Camera Preview Ready');
+      void requestWaitingRoomNativePermissions();
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -266,6 +324,33 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     };
   }, [localStream]);
 
+  // Native audio waveform sampler via LiveKit volume processors
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (!hasNativeMicPermission || !isMicEnabled || isLeavingToCall) {
+      stopNativeMicMeterRef.current?.();
+      stopNativeMicMeterRef.current = null;
+      setMicLevel(0);
+      setMicBands([0, 0, 0, 0]);
+      return;
+    }
+
+    const stop = startNativeMicMeter(({ level, bands }) => {
+      setMicLevel(level);
+      setMicBands(bands);
+    });
+    stopNativeMicMeterRef.current = stop;
+
+    return () => {
+      stop();
+      if (stopNativeMicMeterRef.current === stop) {
+        stopNativeMicMeterRef.current = null;
+      }
+      setMicLevel(0);
+      setMicBands([0, 0, 0, 0]);
+    };
+  }, [hasNativeMicPermission, isMicEnabled, isLeavingToCall]);
+
   const handleToggleCamera = useCallback(() => {
     setIsCameraEnabled((prev) => {
       const next = !prev;
@@ -286,12 +371,8 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     });
   }, [localStream]);
 
-  // Doctor admission gating and call polling
+  // Doctor admission and call polling (non-gated by payment status)
   useEffect(() => {
-    // If prepaid blocked and not yakap exempt, cannot admit
-    const isBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;
-    if (isBlocked) return;
-
     if (isDemo) {
       // Simulate doctor ready to admit after 2.5 seconds for demo/preview mode
       const timer = setTimeout(() => {
@@ -337,7 +418,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
         clearInterval(interval);
       };
     }
-  }, [appointmentId, callId, getToken, isDemo, isYakapExempt, paymentPolicy, paymentStatus]);
+  }, [appointmentId, callId, getToken, isDemo]);
 
   const handleSubmitConsent = useCallback(async (approved: boolean, _reason?: string) => {
     setRecordingConsent(approved ? 'Approved' : 'Rejected');
@@ -349,7 +430,7 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
   }, []);
 
   const windowDimensions = useWindowDimensions();
-  const { toggleOrientation, reportVideoDimensions } = useAutoVideoOrientation({
+  const { videoOrientation, toggleOrientation, reportVideoDimensions } = useAutoVideoOrientation({
     defaultOrientation: 'portrait',
     externalDimensions: windowDimensions,
   });
@@ -365,7 +446,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     setIsVideoMirrored((prev) => !prev);
   }, []);
 
-  const handleEnterCall = useCallback(() => {
+  const proceedToCall = useCallback(() => {
+    stopNativeMicMeterRef.current?.();
+    stopNativeMicMeterRef.current = null;
+    stopNativeWaitingRoomCameraPreview();
+    setIsLeavingToCall(true);
     navigation.replace('Main', {
       screen: 'TeleconsultCallScreen',
       params: {
@@ -382,6 +467,127 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
     });
   }, [appointmentId, callId, clinicianName, isVideoMirrored, navigation, patientName, recordingConsent, callSessionData]);
 
+  const handleEnterCall = useCallback(() => {
+    if (Platform.OS !== 'web' && (!hasNativeCameraPermission || !hasNativeMicPermission)) {
+      const missingBoth = !hasNativeCameraPermission && !hasNativeMicPermission;
+      const missingMicOnly = hasNativeCameraPermission && !hasNativeMicPermission;
+      const title = missingBoth
+        ? 'Camera & Microphone Needed'
+        : missingMicOnly
+          ? 'Microphone Access Needed'
+          : 'Camera Access Needed';
+      const message = missingBoth
+        ? 'Camera and microphone access are not enabled. Your clinician will not be able to see or hear you until you allow them. You can still join to listen and use in-call chat.'
+        : missingMicOnly
+          ? 'Microphone access is not enabled, so your clinician will not be able to hear you. You can enable it now or join in listen-and-chat mode.'
+          : 'Camera access is not enabled, so your clinician will not be able to see you. You can enable it now or join with audio only.';
+
+      dialog.alert(
+        title,
+        message,
+        [
+          {
+            text: !hasNativeMicPermission ? 'Join Listen & Chat Only' : 'Join Audio Only',
+            style: 'cancel',
+            onPress: () => {
+              proceedToCall();
+            },
+          },
+          nativePermissionBlocked
+            ? {
+                text: 'Open Settings',
+                style: 'default',
+                onPress: () => {
+                  void Linking.openSettings();
+                },
+              }
+            : {
+                text: 'Enable Permissions',
+                style: 'default',
+                onPress: async () => {
+                  const perms = await requestWaitingRoomNativePermissions();
+                  if (perms?.camera && perms?.microphone) {
+                    proceedToCall();
+                  }
+                },
+              },
+        ],
+        { type: 'warning', cancelable: true },
+      );
+      return;
+    }
+
+    if (
+      Platform.OS === 'web' &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+      (!localStream || localStream.getAudioTracks().length === 0)
+    ) {
+      dialog.alert(
+        !localStream ? 'Camera & Microphone Needed' : 'Microphone Access Needed',
+        'Browser camera or microphone access is not enabled. Your clinician may not be able to see or hear you. You can allow access in your browser settings or join in listen-and-chat mode.',
+        [
+          {
+            text: 'Join Anyway',
+            style: 'cancel',
+            onPress: () => {
+              proceedToCall();
+            },
+          },
+          {
+            text: 'Stay in Waiting Room',
+            style: 'default',
+          },
+        ],
+        { type: 'warning', cancelable: true },
+      );
+      return;
+    }
+
+    proceedToCall();
+  }, [
+    hasNativeCameraPermission,
+    hasNativeMicPermission,
+    localStream,
+    nativePermissionBlocked,
+    proceedToCall,
+    requestWaitingRoomNativePermissions,
+  ]);
+
+  const handleNavigateBack = useCallback(() => {
+    if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    const routeNames: string[] = navigation.getState?.()?.routeNames ?? [];
+    if (appointmentId) {
+      if (routeNames.includes('AppointmentDetailScreen')) {
+        navigation.navigate('AppointmentDetailScreen', {
+          id: appointmentId,
+          appointmentId,
+        });
+        return;
+      }
+      if (routeNames.includes('Main')) {
+        navigation.navigate('Main', {
+          screen: 'AppointmentDetailScreen',
+          params: { id: appointmentId, appointmentId },
+        });
+        return;
+      }
+    }
+    if (routeNames.includes('BottomTabs')) {
+      navigation.navigate('BottomTabs', { screen: 'AppointmentsScreen' });
+      return;
+    }
+    if (routeNames.includes('Main')) {
+      navigation.navigate('Main', {
+        screen: 'BottomTabs',
+        params: { screen: 'AppointmentsScreen' },
+      });
+    }
+  }, [appointmentId, navigation]);
+
   const handleCancelCall = useCallback(async () => {
     const ok = await dialog.confirm({
       title: 'Leave Waiting Room',
@@ -390,40 +596,13 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       destructive: true,
     });
     if (ok) {
-      navigation.goBack();
+      if (typeof navigation.canGoBack === 'function' && navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        handleNavigateBack();
+      }
     }
-  }, [navigation]);
-
-  const paymentCopy = useMemo(() => {
-    if (isPrepaidBlocked) {
-      return {
-        title: 'Payment Required Before Visit',
-        subtitle: 'Please settle your prepaid teleconsultation fee so your physician can admit you into the video room.',
-      };
-    }
-    if (paymentPolicy === 'Postpaid') {
-      return {
-        title: isReadyToAdmit ? 'Ready to Join Consultation' : 'Pay After Your Visit',
-        subtitle: isReadyToAdmit
-          ? 'Your physician has opened the video room. Tap Enter Consultation Room below.'
-          : 'No payment is needed right now. Charges will be settled after your visit.',
-      };
-    }
-    if (paymentPolicy === 'Exempt') {
-      return {
-        title: isReadyToAdmit ? 'Ready to Join Consultation' : 'No Payment Needed',
-        subtitle: isReadyToAdmit
-          ? 'Your physician has opened the video room. Tap Enter Consultation Room below.'
-          : 'This visit is exempt from upfront payment and ready once your clinician joins.',
-      };
-    }
-    return {
-      title: isReadyToAdmit ? 'Ready to Join Consultation' : 'Payment Confirmed',
-      subtitle: isReadyToAdmit
-        ? 'Your physician has opened the video room. Tap Enter Consultation Room below.'
-        : 'Your prepayment is cleared. Please stay on this screen while your physician prepares the room.',
-    };
-  }, [isPrepaidBlocked, isReadyToAdmit, paymentPolicy]);
+  }, [handleNavigateBack, navigation]);
 
   const ce = empathy.colors;
   const typ = empathy.typography;
@@ -497,7 +676,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
       <Pressable
         testID="btn-toggle-orientation"
         accessibilityRole="button"
-        accessibilityLabel="Toggle video frame fit"
+        accessibilityLabel={
+          videoOrientation === 'landscape'
+            ? 'Switch to portrait view'
+            : 'Switch to landscape view'
+        }
         onPress={handleToggleFrameFit}
         style={({ pressed }) => [
           styles.mediaCircleBtn,
@@ -508,7 +691,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
           },
         ]}
       >
-        <RotateCw size={18} color={ce.navyText} />
+        {videoOrientation === 'landscape' ? (
+          <RectangleVertical size={18} color={ce.navyText} />
+        ) : (
+          <RectangleHorizontal size={18} color={ce.navyText} />
+        )}
       </Pressable>
 
       <Pressable
@@ -544,6 +731,12 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
             mirror={isVideoMirrored}
             onIntrinsicDimensions={reportVideoDimensions}
           />
+        ) : Platform.OS !== 'web' && isCameraEnabled && hasNativeCameraPermission && !isLeavingToCall ? (
+          <NativeWaitingRoomCameraView
+            facing="front"
+            mirror={isVideoMirrored}
+            fitMode={fitMode}
+          />
         ) : (
           <View style={styles.previewPlaceholder}>
             <View
@@ -570,6 +763,38 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
                 ? 'Your camera and audio stay private until you enter the consultation room.'
                 : 'Tap the camera button below to turn your video back on.'}
             </Text>
+            {Platform.OS !== 'web' &&
+            isCameraEnabled &&
+            (!hasNativeCameraPermission || !hasNativeMicPermission) ? (
+              <Pressable
+                testID="btn-waiting-room-request-permissions"
+                accessibilityRole="button"
+                accessibilityLabel={
+                  nativePermissionBlocked ? 'Open device settings' : 'Enable camera and microphone'
+                }
+                onPress={() => {
+                  if (nativePermissionBlocked) {
+                    void Linking.openSettings();
+                  } else {
+                    void requestWaitingRoomNativePermissions();
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.glassPill,
+                  {
+                    backgroundColor: ce.primary,
+                    borderColor: ce.glassPillBorder,
+                    borderRadius: radii.full,
+                    opacity: pressed ? 0.85 : 1,
+                    marginTop: spacing.xs,
+                  },
+                ]}
+              >
+                <Text style={[typ.labelBold, { color: ce.onPrimary }]}>
+                  {nativePermissionBlocked ? 'Open Settings' : 'Enable Camera & Mic'}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         )}
       </View>
@@ -581,30 +806,18 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
         style={[
           styles.topOverlayWrap,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.md,
+            paddingHorizontal: layout.horizontalPadding,
             paddingTop: isDesktop ? spacing.lg : spacing.sm,
           },
         ]}
       >
         <View style={styles.topOverlayRow} pointerEvents="box-none">
           <View style={styles.topLeftCluster}>
-            <Pressable
-              accessibilityRole="button"
+            <BackButton
+              variant="overlay"
               accessibilityLabel="Back to Appointment"
-              onPress={() => navigation.goBack()}
-              style={({ pressed }) => [
-                styles.backCircleBtn,
-                glassBackdropWebStyle,
-                {
-                  backgroundColor: ce.backdropScrim,
-                  borderColor: ce.glassPillBorder,
-                  borderRadius: radii.full,
-                  opacity: pressed ? 0.78 : 1,
-                },
-              ]}
-            >
-              <ArrowLeft size={18} color={ce.inverseText} />
-            </Pressable>
+              onPress={handleNavigateBack}
+            />
 
             <View
               testID="waiting-room-clinician-pill"
@@ -717,87 +930,23 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
                 </Text>
               </View>
             ) : null}
-
-            {(!isCameraEnabled || !localStream) && !isCompactWidth ? (
-              <View
-                style={[
-                  styles.glassPill,
-                  glassBackdropWebStyle,
-                  {
-                    backgroundColor: ce.backdropScrim,
-                    borderColor: ce.glassPillBorder,
-                    borderRadius: radii.full,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.liveDotSm,
-                    {
-                      backgroundColor: isCameraEnabled ? ce.emeraldDot : ce.amberText,
-                      borderRadius: radii.full,
-                    },
-                  ]}
-                />
-                <Text style={[typ.labelSm, { color: ce.inverseText }]}>
-                  {isCameraEnabled ? hardwareNote : 'Camera Paused'}
-                </Text>
-              </View>
-            ) : null}
           </View>
         </View>
       </SafeAreaView>
 
-      {/* Bottom Floating Overlay: Optional Payment Gate + Media Controls + Inline Actions */}
+      {/* Bottom Floating Overlay: Media Controls + Inline Actions */}
       <SafeAreaView
         edges={['bottom']}
         pointerEvents="box-none"
         style={[
           styles.bottomOverlayWrap,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.md,
+            paddingHorizontal: layout.horizontalPadding,
             paddingBottom: isDesktop ? spacing.lg : spacing.md,
             gap: spacing.md,
           },
         ]}
       >
-        {isPrepaidBlocked ? (
-          <View
-            style={[
-              styles.paymentGateCard,
-              glassBackdropWebStyle,
-              {
-                backgroundColor: ce.amberSoftBg,
-                borderColor: ce.amberText,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.readinessHeaderRow}>
-              <View
-                style={[
-                  styles.readinessIconCircle,
-                  {
-                    backgroundColor: ce.surface,
-                    borderRadius: radii.full,
-                  },
-                ]}
-              >
-                <Lock size={16} color={ce.amberText} />
-              </View>
-              <View style={styles.readinessCopyCol}>
-                <Text style={[typ.labelLg, { color: ce.amberText }]}>
-                  {paymentCopy.title}
-                </Text>
-                <Text style={[typ.bodySm, { color: ce.bodyText, marginTop: 2 }]}>
-                  {paymentCopy.subtitle}
-                </Text>
-              </View>
-            </View>
-          </View>
-        ) : null}
-
         {!isDesktop ? (
           <View style={styles.mobileMediaDockCenter} pointerEvents="box-none">
             {mediaDockElement}
@@ -822,8 +971,8 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
                 isCompactWidth && styles.actionBtnCompactPad,
                 glassBackdropWebStyle,
                 {
-                  backgroundColor: ce.backdropScrim,
-                  borderColor: ce.glassPillBorder,
+                  backgroundColor: ce.dangerGlassBg,
+                  borderColor: ce.dangerGlassBorder,
                   borderRadius: radii.full,
                   opacity: pressed ? 0.82 : 1,
                 },
@@ -843,28 +992,28 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                isReadyToAdmit && !isPrepaidBlocked
+                isReadyToAdmit
                   ? 'Enter Consultation Room'
                   : 'Waiting for the clinician to start'
               }
-              disabled={!isReadyToAdmit || isPrepaidBlocked}
+              disabled={!isReadyToAdmit}
               onPress={handleEnterCall}
               style={({ pressed }) => [
                 styles.primaryActionBtn,
                 isCompactWidth && styles.actionBtnCompactPad,
-                !isReadyToAdmit || isPrepaidBlocked ? glassBackdropWebStyle : null,
+                !isReadyToAdmit ? glassBackdropWebStyle : null,
                 {
                   backgroundColor:
-                    isReadyToAdmit && !isPrepaidBlocked ? ce.primary : ce.backdropScrim,
+                    isReadyToAdmit ? ce.primary : ce.backdropScrim,
                   borderColor:
-                    isReadyToAdmit && !isPrepaidBlocked ? colors.transparent : ce.glassPillBorder,
-                  borderWidth: isReadyToAdmit && !isPrepaidBlocked ? 0 : 1,
+                    isReadyToAdmit ? colors.transparent : ce.glassPillBorder,
+                  borderWidth: isReadyToAdmit ? 0 : 1,
                   borderRadius: radii.full,
-                  opacity: !isReadyToAdmit || isPrepaidBlocked ? 0.82 : pressed ? 0.9 : 1,
+                  opacity: !isReadyToAdmit ? 0.82 : pressed ? 0.9 : 1,
                 },
               ]}
             >
-              {isReadyToAdmit && !isPrepaidBlocked ? (
+              {isReadyToAdmit ? (
                 <VideoIcon size={17} color={ce.onPrimary} />
               ) : (
                 <Clock size={17} color={ce.inverseText} />
@@ -872,11 +1021,11 @@ export default function TeleconsultWaitingRoomScreen({ route }: Props) {
               <Text
                 style={[
                   typ.labelBold,
-                  { color: isReadyToAdmit && !isPrepaidBlocked ? ce.onPrimary : ce.inverseText },
+                  { color: isReadyToAdmit ? ce.onPrimary : ce.inverseText },
                 ]}
                 numberOfLines={1}
               >
-                {isReadyToAdmit && !isPrepaidBlocked
+                {isReadyToAdmit
                   ? isCompactWidth
                     ? 'Enter Room'
                     : 'Enter Consultation Room'
@@ -928,7 +1077,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    zIndex: 20,
+    zIndex: 30,
   },
   topOverlayRow: {
     width: '100%',
@@ -948,14 +1097,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    flexShrink: 0,
-  },
-  backCircleBtn: {
-    width: 42,
-    height: 42,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     flexShrink: 0,
   },
   clinicianGlassPill: {
@@ -1030,27 +1171,6 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 20,
     alignItems: 'center',
-  },
-  paymentGateCard: {
-    width: '100%',
-    maxWidth: 480,
-    borderWidth: 1,
-  },
-  readinessHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  readinessIconCircle: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  readinessCopyCol: {
-    flex: 1,
-    minWidth: 0,
   },
   mobileMediaDockCenter: {
     width: '100%',

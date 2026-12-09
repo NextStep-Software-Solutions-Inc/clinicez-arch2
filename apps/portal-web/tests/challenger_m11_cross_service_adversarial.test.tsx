@@ -1,8 +1,21 @@
-import { describe, test, expect, mock } from "bun:test";
+import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 import React from "react";
 import { verifyGuestTeleconsult } from "../src/services/guestTeleconsult.service";
 
 describe("Milestone 11 Challenger 1: Cross-Service Adversarial Verification (Portal Web & TypeScript Contracts)", () => {
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
+
+  afterEach(() => {
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
+  });
   describe("Dimension 1: Direct portal-api Endpoint & Zero Next.js BFF", () => {
     test("sends request directly to portal-api /portal/guest/teleconsult/verify without Next.js proxy route", async () => {
       const originalFetch = globalThis.fetch;

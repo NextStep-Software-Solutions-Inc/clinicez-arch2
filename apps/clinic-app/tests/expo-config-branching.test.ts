@@ -30,6 +30,8 @@ function evaluateConfigWithEnv(env: Record<string, string | undefined>): ExpoCon
     delete process.env.GITHUB_REF;
     delete process.env.IOS_BUNDLE_IDENTIFIER;
     delete process.env.IOS_BUNDLE_ID;
+    delete process.env.EAS_BUILD;
+    delete process.env.VALIDATE_BUILD_ENV;
 
     Object.assign(process.env, env);
 

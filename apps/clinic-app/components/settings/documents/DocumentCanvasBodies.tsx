@@ -182,10 +182,10 @@ export default function DocumentCanvasBodies({
             </View>
             <View style={styles.placardCodeBadge}>
               <ThemedText variant="caption" color={theme.colors.textMuted}>
-                Or enter manual clinic join code:
+                Permanent clinic QR link (no reprint when rotating passcode)
               </ThemedText>
-              <ThemedText variant="h2" color={theme.colors.primary}>
-                CEZ-2026
+              <ThemedText variant="smallBold" color={theme.colors.primary}>
+                Passcode Required · Ask reception for today&apos;s code
               </ThemedText>
             </View>
           </View>

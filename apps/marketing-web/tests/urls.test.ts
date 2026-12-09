@@ -4,8 +4,10 @@ import {
   getPatientAppUrl,
   getPortalApiUrl,
   getPortalAppUrl,
+  MissingEnvironmentVariableError,
   resolveBaseDomain,
 } from "../src/utils/urls";
+import { getPatientApiUrl } from "../src/utils/domain";
 
 const ENV_KEYS = [
   "NEXT_PUBLIC_BASE_DOMAIN",
@@ -15,6 +17,7 @@ const ENV_KEYS = [
   "NEXT_PUBLIC_PORTAL_PORT",
   "NEXT_PUBLIC_PATIENT_APP_URL",
   "NEXT_PUBLIC_PATIENT_APP_PORT",
+  "NEXT_PUBLIC_PATIENT_API_URL",
   "NEXT_PUBLIC_PORTAL_API_URL",
   "PORTAL_API_URL",
   "NEXT_PUBLIC_API_URL",
@@ -189,18 +192,19 @@ describe("marketing-web cross-surface URL resolvers", () => {
     });
   });
 
-  describe("getPortalApiUrl & getPatientAppUrl", () => {
-    it("falls back to http://localhost:5000/api/v1 locally and derives https://portal-api.{domain}/api/v1 on domains", () => {
-      expect(getPortalApiUrl()).toBe("http://localhost:5000/api/v1");
-      expect(getPortalApiUrl("carenetwork.health")).toBe(
-        "https://portal-api.carenetwork.health/api/v1"
-      );
-      expect(getPortalApiUrl("www.carenetwork.health")).toBe(
-        "https://portal-api.carenetwork.health/api/v1"
-      );
-      expect(getPortalApiUrl("home.carenetwork.health")).toBe(
-        "https://portal-api.carenetwork.health/api/v1"
-      );
+  describe("getPortalApiUrl, getPatientApiUrl & getPatientAppUrl", () => {
+    it("fails explicitly with zero fallback or synthesis when Portal API env vars are unset", () => {
+      expect(() => getPortalApiUrl()).toThrow(MissingEnvironmentVariableError);
+      expect(() => getPortalApiUrl()).toThrow(/NEXT_PUBLIC_PORTAL_API_URL/);
+
+      process.env.NEXT_PUBLIC_BASE_DOMAIN = "carenetwork.health";
+      (globalThis as { window?: unknown }).window = {
+        location: { hostname: "www.carenetwork.health" },
+      };
+      expect(() => getPortalApiUrl()).toThrow(MissingEnvironmentVariableError);
+
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = "   ";
+      expect(() => getPortalApiUrl()).toThrow(MissingEnvironmentVariableError);
     });
 
     it("respects NEXT_PUBLIC_PORTAL_API_URL, PORTAL_API_URL, and NEXT_PUBLIC_API_URL ensuring /api/v1 suffix", () => {
@@ -212,6 +216,26 @@ describe("marketing-web cross-surface URL resolvers", () => {
 
       process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://public-portal-api.example.org/";
       expect(getPortalApiUrl()).toBe("https://public-portal-api.example.org/api/v1");
+    });
+
+    it("enforces strict fail-fast on getPatientApiUrl with zero fallback or synthesis", () => {
+      expect(() => getPatientApiUrl()).toThrow(MissingEnvironmentVariableError);
+      expect(() => getPatientApiUrl()).toThrow(/NEXT_PUBLIC_PATIENT_API_URL/);
+
+      process.env.NEXT_PUBLIC_BASE_DOMAIN = "dev.clinicez.net";
+      (globalThis as { window?: unknown }).window = {
+        location: { hostname: "www.dev.clinicez.net" },
+      };
+      expect(() => getPatientApiUrl()).toThrow(MissingEnvironmentVariableError);
+
+      process.env.NEXT_PUBLIC_PATIENT_API_URL = "   ";
+      expect(() => getPatientApiUrl()).toThrow(MissingEnvironmentVariableError);
+
+      process.env.NEXT_PUBLIC_PATIENT_API_URL = "https://patient.api.dev.clinicez.net/";
+      expect(getPatientApiUrl()).toBe("https://patient.api.dev.clinicez.net/api/v1");
+
+      process.env.NEXT_PUBLIC_PATIENT_API_URL = "https://patient.api.dev.clinicez.net/api/v1/";
+      expect(getPatientApiUrl()).toBe("https://patient.api.dev.clinicez.net/api/v1");
     });
 
     it("resolves patient booking URLs without hardcoded domains", () => {

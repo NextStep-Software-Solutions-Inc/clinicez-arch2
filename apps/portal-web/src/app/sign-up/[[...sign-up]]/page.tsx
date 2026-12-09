@@ -8,21 +8,28 @@ import { ClinicEzLogo } from "@/components/ClinicEzLogo";
 import { CustomSignUpForm } from "../_components/CustomSignUpForm";
 import { SignUpTrialBadge } from "../_components/SignUpTrialBadge";
 import { resolveSignUpRedirectTarget } from "../_lib/signUpFlow";
-import { getMarketingSiteUrl, getPortalApiUrl } from "@/utils/domain";
+import {
+  getMarketingSiteUrl,
+  getPortalApiUrl,
+  MissingEnvironmentVariableError,
+} from "@/utils/domain";
 import { type BillingPublicConfig } from "@/services/billing.service";
 
 export const dynamic = "force-dynamic";
 
-async function fetchServerPublicConfig(host?: string): Promise<BillingPublicConfig | null> {
+async function fetchServerPublicConfig(): Promise<BillingPublicConfig | null> {
   try {
-    const apiBase = getPortalApiUrl(host);
+    const apiBase = getPortalApiUrl();
     const res = await fetch(`${apiBase}/billing/public-config`, {
       cache: "no-store",
       headers: { Accept: "application/json" },
     });
     if (!res.ok) return null;
     return await res.json();
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[SignUpPage] Configuration error:", err.message);
+    }
     return null;
   }
 }
@@ -56,7 +63,7 @@ export default async function SignUpPage({ searchParams }: SignUpPageProps = {})
     );
   }
 
-  const publicConfig = await fetchServerPublicConfig(host);
+  const publicConfig = await fetchServerPublicConfig();
   const marketingHomeUrl = getMarketingSiteUrl("/", host);
 
   return (

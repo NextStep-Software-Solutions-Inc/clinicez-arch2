@@ -30,13 +30,11 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
       expect(harness.result.current.isE2eeEnabled).toBe(true);
       expect(harness.result.current.error).toBeNull();
 
-      // 2. Default payment state (Exempt, canAdmit: true)
+      // 2. Default payment state (Prepaid/Unpaid, non-blocking canAdmit: true)
       expect(harness.result.current.paymentState).toEqual({
-        policy: 'Exempt',
-        status: 'Exempt',
+        policy: 'Prepaid',
+        status: 'Unpaid',
         canAdmit: true,
-        isYakapExempt: false,
-        hasActiveYakapEnlistment: false,
         isEmergencyOverride: false,
         overrideReason: undefined
       });
@@ -129,205 +127,39 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
   });
 
   // =========================================================================
-  // Dimension 2: Plain-Note Override Boundary Analysis
+  // Dimension 2: Non-Gated Admission Mechanics
   // =========================================================================
-  describe('Dimension 2: Plain-Note Admission Override Boundary Analysis (< 5 fail, >= 5 succeed)', () => {
-    // Boundary test matrix: Note inputs with < 5 characters (Strictly MUST FAIL)
-    const invalidNotes: Array<{ description: string; note: any }> = [
-      { description: 'Empty string', note: '' },
-      { description: 'Whitespace only (3 spaces)', note: '   ' },
-      { description: 'Whitespace only (tabs and newlines)', note: '\t\n \r' },
-      { description: 'Single character', note: 'A' },
-      { description: 'Single character with whitespace padding', note: '   A   ' },
-      { description: 'Two characters', note: 'OK' },
-      { description: 'Three characters', note: 'Doc' },
-      { description: 'Four characters', note: 'Urgt' },
-      { description: 'Four characters with leading/trailing spaces', note: '   Urgt   ' },
-      { description: 'Undefined note', note: undefined },
-      { description: 'Null note', note: null }
-    ];
-
-    for (const testCase of invalidNotes) {
-      it(`REJECTS admission override with ${testCase.description} [note=${JSON.stringify(testCase.note)}]`, async () => {
-        let admitCallbackFired = false;
-        const harness = createHookHarness(() =>
-          useCallSession('call-override-neg', {
-            initialPaymentState: {
-              policy: 'Prepaid',
-              status: 'Unpaid',
-              canAdmit: false,
-              isYakapExempt: false
-            },
-            onAdmitPatient: async () => {
-              admitCallbackFired = true;
-            }
-          })
-        );
-
-        expect(harness.result.current.paymentState.canAdmit).toBe(false);
-        expect(harness.result.current.isAdmitted).toBe(false);
-
-        const overrideInput = {
-          reasonCode: 'STAFF-OVERRIDE',
-          reasonNote: testCase.note as string
-        };
-
-        await expect(harness.result.current.admitPatient(overrideInput)).rejects.toThrow(
-          /Override reason note must be at least 5 characters/
-        );
-
-        // Verification of state integrity post-rejection
-        expect(harness.result.current.isAdmitted).toBe(false);
-        expect(harness.result.current.status).toBe('in_waiting_room');
-        expect(harness.result.current.paymentState.status).toBe('Unpaid');
-        expect(harness.result.current.paymentState.canAdmit).toBe(false);
-        expect(harness.result.current.paymentState.isEmergencyOverride).toBe(false);
-        expect(admitCallbackFired).toBe(false);
-
-        harness.unmount();
-      });
-    }
-
-    // Boundary test matrix: Note inputs with >= 5 characters (Strictly MUST SUCCEED)
-    const validNotes: Array<{ description: string; note: string; expectedOverride: string }> = [
-      {
-        description: 'Exactly 5 characters ("12345")',
-        note: '12345',
-        expectedOverride: '12345'
-      },
-      {
-        description: 'Exactly 5 characters with whitespace padding ("  12345  ")',
-        note: '  12345  ',
-        expectedOverride: '  12345  '
-      },
-      {
-        description: 'Exactly 5 characters with spaces ("a b c")',
-        note: 'a b c',
-        expectedOverride: 'a b c'
-      },
-      {
-        description: '6 characters ("Urgent")',
-        note: 'Urgent',
-        expectedOverride: 'Urgent'
-      },
-      {
-        description: 'Statutory emergency clinical rationale (> 30 chars)',
-        note: 'STAFF-OVERRIDE: Urgent triage for acute respiratory distress',
-        expectedOverride: 'STAFF-OVERRIDE: Urgent triage for acute respiratory distress'
-      },
-      {
-        description: 'Filipino clinical dialect note',
-        note: 'Buntis 9 na buwan masakit ang tiyan',
-        expectedOverride: 'Buntis 9 na buwan masakit ang tiyan'
-      },
-      {
-        description: 'Multiline note with newlines',
-        note: 'Line 1: Severe fever\nLine 2: Doctor approved',
-        expectedOverride: 'Line 1: Severe fever\nLine 2: Doctor approved'
-      }
-    ];
-
-    for (const testCase of validNotes) {
-      it(`ACCEPTS admission override with ${testCase.description}`, async () => {
-        let recordedOverride: EmergencyOverrideInput | undefined;
-        let joinCallFired = false;
-
-        const harness = createHookHarness(() =>
-          useCallSession('call-override-pos', {
-            initialPaymentState: {
-              policy: 'Prepaid',
-              status: 'Unpaid',
-              canAdmit: false,
-              isYakapExempt: false
-            },
-            onAdmitPatient: async (override) => {
-              recordedOverride = override;
-            },
-            onJoinCall: async () => {
-              joinCallFired = true;
-            }
-          })
-        );
-
-        expect(harness.result.current.paymentState.canAdmit).toBe(false);
-
-        await harness.result.current.admitPatient({
-          reasonCode: 'STAFF-OVERRIDE',
-          reasonNote: testCase.note
-        });
-
-        // Verification of state mutations post-admission
-        expect(harness.result.current.isAdmitted).toBe(true);
-        expect(harness.result.current.status).toBe('connected');
-        expect(harness.result.current.paymentState.status).toBe('Overridden');
-        expect(harness.result.current.paymentState.canAdmit).toBe(true);
-        expect(harness.result.current.paymentState.isEmergencyOverride).toBe(true);
-        expect(harness.result.current.paymentState.overrideReason).toBe(testCase.note);
-
-        // Verification of callbacks
-        expect(recordedOverride).toBeDefined();
-        expect(recordedOverride?.reasonNote).toBe(testCase.note);
-        expect(joinCallFired).toBe(true);
-
-        harness.unmount();
-      });
-    }
-
-    it('strictly blocks admission when Prepaid + Unpaid and NO override is provided', async () => {
+  describe('Dimension 2: Non-Gated Teleconsultation Admission', () => {
+    it('accepts direct admission regardless of Prepaid/Unpaid state (zero payment gating)', async () => {
+      let admitCalled = false;
       const harness = createHookHarness(() =>
-        useCallSession('call-no-override', {
+        useCallSession('call-direct-admit', {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
+            canAdmit: true
+          },
+          onAdmitPatient: async () => {
+            admitCalled = true;
           }
         })
       );
 
-      await expect(harness.result.current.admitPatient()).rejects.toThrow(
-        /Cannot admit patient: Prepaid consultation is unpaid/
-      );
-      expect(harness.result.current.isAdmitted).toBe(false);
-      expect(harness.result.current.status).toBe('in_waiting_room');
-
-      harness.unmount();
-    });
-
-    it('preserves override state and does not revert to unpaid if called multiple times', async () => {
-      const harness = createHookHarness(() =>
-        useCallSession('call-idempotent-override', {
-          initialPaymentState: {
-            policy: 'Prepaid',
-            status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
-          }
-        })
-      );
-
-      // First override
-      await harness.result.current.admitPatient({
-        reasonCode: 'STAFF-OVERRIDE',
-        reasonNote: 'Severe dyspnea override'
-      });
-      expect(harness.result.current.isAdmitted).toBe(true);
-      expect(harness.result.current.paymentState.status).toBe('Overridden');
-
-      // Subsequent admission call should succeed smoothly
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
       await harness.result.current.admitPatient();
-      expect(harness.result.current.isAdmitted).toBe(true);
-      expect(harness.result.current.paymentState.status).toBe('Overridden');
 
+      expect(admitCalled).toBe(true);
+      expect(harness.result.current.isAdmitted).toBe(true);
+      expect(harness.result.current.status).toBe('connected');
       harness.unmount();
     });
   });
 
   // =========================================================================
-  // Dimension 3: Prepayment Policy Switching Stress
+  // Dimension 3: Payment Policy Switching Stress (Prepaid <-> Postpaid)
   // =========================================================================
   describe('Dimension 3: Prepayment Policy Switching Stress & State Transitions', () => {
-    it('executes full policy switching transitions: Prepaid -> Postpaid -> Exempt -> Prepaid', async () => {
+    it('executes full policy switching transitions: Prepaid -> Postpaid -> Prepaid without blocking admission', async () => {
       const policyAuditLog: TeleconsultPaymentPolicy[] = [];
 
       const harness = createHookHarness(() =>
@@ -335,8 +167,7 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
+            canAdmit: true
           },
           onUpdatePaymentPolicy: async (p) => {
             policyAuditLog.push(p);
@@ -344,43 +175,25 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
         })
       );
 
-      // Step 1: Initial state is Prepaid + Unpaid (Blocked)
+      // Step 1: Initial state is Prepaid + Unpaid (canAdmit is still true)
       expect(harness.result.current.paymentState.policy).toBe('Prepaid');
       expect(harness.result.current.paymentState.status).toBe('Unpaid');
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
-      await expect(harness.result.current.admitPatient()).rejects.toThrow(
-        /Cannot admit patient: Prepaid consultation is unpaid/
-      );
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // Step 2: Switch to Postpaid (Admission unblocked)
+      // Step 2: Switch to Postpaid
       await harness.result.current.updatePaymentPolicy('Postpaid');
       expect(harness.result.current.paymentState.policy).toBe('Postpaid');
       expect(harness.result.current.paymentState.status).toBe('Unpaid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
       expect(policyAuditLog).toEqual(['Postpaid']);
 
-      // Step 3: Switch to Exempt (Admission remains unblocked, status becomes Exempt)
-      await harness.result.current.updatePaymentPolicy('Exempt');
-      expect(harness.result.current.paymentState.policy).toBe('Exempt');
-      expect(harness.result.current.paymentState.status).toBe('Exempt');
-      expect(harness.result.current.paymentState.canAdmit).toBe(true);
-      expect(policyAuditLog).toEqual(['Postpaid', 'Exempt']);
-
-      // Step 4: Switch back to Prepaid (Admission strictly re-blocked!)
+      // Step 3: Switch back to Prepaid (still non-blocking)
       await harness.result.current.updatePaymentPolicy('Prepaid');
       expect(harness.result.current.paymentState.policy).toBe('Prepaid');
       expect(harness.result.current.paymentState.status).toBe('Unpaid');
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
-      expect(policyAuditLog).toEqual(['Postpaid', 'Exempt', 'Prepaid']);
-
-      // Admission must fail again now that it is Prepaid and unpaid
-      await expect(harness.result.current.admitPatient()).rejects.toThrow(
-        /Cannot admit patient: Prepaid consultation is unpaid/
-      );
-
-      // Step 5: Switch back to Postpaid and successfully admit
-      await harness.result.current.updatePaymentPolicy('Postpaid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
+      expect(policyAuditLog).toEqual(['Postpaid', 'Prepaid']);
+
       await harness.result.current.admitPatient();
       expect(harness.result.current.isAdmitted).toBe(true);
       expect(harness.result.current.status).toBe('connected');
@@ -394,8 +207,7 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Paid',
-            canAdmit: true,
-            isYakapExempt: false
+            canAdmit: true
           }
         })
       );
@@ -403,19 +215,16 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
       expect(harness.result.current.paymentState.status).toBe('Paid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // Switch to Postpaid
       await harness.result.current.updatePaymentPolicy('Postpaid');
       expect(harness.result.current.paymentState.policy).toBe('Postpaid');
       expect(harness.result.current.paymentState.status).toBe('Paid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // Switch back to Prepaid: status is still Paid, so canAdmit remains TRUE
       await harness.result.current.updatePaymentPolicy('Prepaid');
       expect(harness.result.current.paymentState.policy).toBe('Prepaid');
       expect(harness.result.current.paymentState.status).toBe('Paid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // Can admit without issues
       await harness.result.current.admitPatient();
       expect(harness.result.current.isAdmitted).toBe(true);
 
@@ -428,24 +237,18 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
+            canAdmit: true
           }
         })
       );
 
-      const targetPolicies: TeleconsultPaymentPolicy[] = ['Postpaid', 'Exempt', 'Prepaid'];
+      const targetPolicies: TeleconsultPaymentPolicy[] = ['Postpaid', 'Prepaid'];
 
       for (let i = 0; i < 50; i++) {
         const nextPolicy = targetPolicies[i % targetPolicies.length];
         await harness.result.current.updatePaymentPolicy(nextPolicy);
         expect(harness.result.current.paymentState.policy).toBe(nextPolicy);
-
-        if (nextPolicy === 'Prepaid') {
-          expect(harness.result.current.paymentState.canAdmit).toBe(false);
-        } else {
-          expect(harness.result.current.paymentState.canAdmit).toBe(true);
-        }
+        expect(harness.result.current.paymentState.canAdmit).toBe(true);
       }
 
       harness.unmount();
@@ -457,8 +260,7 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false
+            canAdmit: true
           },
           onUpdatePaymentPolicy: async () => {
             throw new Error('Network error: Facility policy update rejected');
@@ -472,7 +274,7 @@ describe('Challenger M4: Adversarial Verification & Stress Harness', () => {
 
       // Local state should NOT have been mutated
       expect(harness.result.current.paymentState.policy).toBe('Prepaid');
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
       harness.unmount();
     });

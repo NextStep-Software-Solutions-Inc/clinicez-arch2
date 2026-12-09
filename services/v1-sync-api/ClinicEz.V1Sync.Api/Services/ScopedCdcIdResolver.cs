@@ -835,6 +835,8 @@ public sealed class ScopedCdcIdResolver
                 keys.Add(("PatientVitalSign", id));
                 break;
             case "Prescription":
+                if (evt.PkValues.TryGetValue("consultationTicketId", out var parentTicketId) && !string.IsNullOrWhiteSpace(parentTicketId))
+                    keys.Add(("PatientPrescriptionDocument", parentTicketId));
                 keys.Add(("PatientPrescriptionDocument", id));
                 break;
             case "Medicine":

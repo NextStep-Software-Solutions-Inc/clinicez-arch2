@@ -130,8 +130,8 @@ mock.module('../constants/fonts', () => ({
 // 2. Authoritative Domain Types & Interfaces (F19-F24 & Guardrails)
 // =============================================================================
 
-export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid' | 'Exempt';
-export type TeleconsultPaymentStatus = 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden' | 'Pending';
+export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid';
+export type TeleconsultPaymentStatus = 'Unpaid' | 'Paid' | 'Overridden' | 'Pending';
 export type TeleconsultRecordingPolicy = 'Disabled' | 'WorkspaceVaultOnly' | 'Both';
 export type RecordingConsentStatus = 'none' | 'requested' | 'approved' | 'declined' | 'revoked';
 export type RecordingSessionStatus = 'PendingConsent' | 'Active' | 'Finalized' | 'Blocked' | 'Revoked' | 'Purged';
@@ -147,7 +147,6 @@ export interface TeleconsultStatusDto {
   paymentPolicy: TeleconsultPaymentPolicy;
   paymentStatus: TeleconsultPaymentStatus;
   canAdmit: boolean;
-  hasActiveYakapEnlistment: boolean;
   isEmergencyOverride: boolean;
   overrideReasonCode?: string;
   overrideReasonNote?: string;
@@ -359,37 +358,20 @@ export function evaluateAdmissionGate(
   status: TeleconsultStatusDto,
   override?: EmergencyOverrideDto
 ): { canAdmit: boolean; isEmergencyOverride: boolean; reasonCode?: string; error?: string } {
-  // Non-mutating YAKAP: informational badge only
-  // Payment policy evaluation:
-  if (status.paymentPolicy === 'Exempt' || status.paymentPolicy === 'Postpaid') {
-    return { canAdmit: true, isEmergencyOverride: false };
-  }
-
-  if (status.paymentPolicy === 'Prepaid') {
-    if (status.paymentStatus === 'Paid' || status.paymentStatus === 'Exempt') {
-      return { canAdmit: true, isEmergencyOverride: false };
+  if (override) {
+    const validation = validateEmergencyOverrideNote(override.reasonNote);
+    if (!validation.isValid) {
+      return { canAdmit: false, isEmergencyOverride: false, error: validation.error };
     }
-
-    // Unpaid prepaid requires emergency override with note >= 5 chars
-    if (override) {
-      const validation = validateEmergencyOverrideNote(override.reasonNote);
-      if (!validation.isValid) {
-        return { canAdmit: false, isEmergencyOverride: false, error: validation.error };
-      }
-      return {
-        canAdmit: true,
-        isEmergencyOverride: true,
-        reasonCode: override.reasonCode || 'STAFF-OVERRIDE',
-      };
-    }
-
     return {
-      canAdmit: false,
-      isEmergencyOverride: false,
-      error: 'Prepayment required before patient can be admitted to consultation room.',
+      canAdmit: true,
+      isEmergencyOverride: true,
+      reasonCode: override.reasonCode || 'STAFF-OVERRIDE',
     };
   }
-
+  if (status.paymentPolicy === 'Prepaid' || status.paymentPolicy === 'Postpaid') {
+    return { canAdmit: true, isEmergencyOverride: false };
+  }
   return { canAdmit: false, isEmergencyOverride: false, error: 'Unknown payment policy' };
 }
 
@@ -440,7 +422,6 @@ export class MockClinicTeleconsultService {
   async getTeleconsultStatus(appointmentId: string): Promise<TeleconsultStatusDto> {
     const appt = this.appointments.get(appointmentId);
     if (!appt) throw new Error(`Appointment ${appointmentId} not found`);
-    const isYakapEnlisted = appt.patientName.includes('YAKAP') || appt.patientId.includes('yakap');
     const gate = evaluateAdmissionGate({
       appointmentId: appt.id,
       callId: appt.callId || '00000000-0000-0000-0000-000000000000',
@@ -451,8 +432,7 @@ export class MockClinicTeleconsultService {
       scheduledTime: appt.scheduledAt,
       paymentPolicy: appt.paymentPolicy || 'Prepaid',
       paymentStatus: appt.paymentStatus || 'Pending',
-      canAdmit: false,
-      hasActiveYakapEnlistment: isYakapEnlisted,
+      canAdmit: true,
       isEmergencyOverride: appt.isEmergencyOverride || false,
     });
 
@@ -467,7 +447,6 @@ export class MockClinicTeleconsultService {
       paymentPolicy: appt.paymentPolicy || 'Prepaid',
       paymentStatus: appt.paymentStatus || 'Pending',
       canAdmit: gate.canAdmit,
-      hasActiveYakapEnlistment: isYakapEnlisted,
       isEmergencyOverride: appt.isEmergencyOverride || false,
       overrideReasonCode: appt.emergencyOverrideReasonCode || undefined,
     };
@@ -517,11 +496,7 @@ export class MockClinicTeleconsultService {
     const appt = this.appointments.get(appointmentId);
     if (!appt) throw new Error(`Appointment ${appointmentId} not found`);
     appt.paymentPolicy = policy;
-    if (policy === 'Exempt') {
-      appt.paymentStatus = 'Exempt';
-    } else if (policy === 'Postpaid') {
-      appt.paymentStatus = 'Pending';
-    } else if (policy === 'Prepaid' && appt.paymentStatus === 'Exempt') {
+    if (policy === 'Postpaid' && appt.paymentStatus !== 'Paid') {
       appt.paymentStatus = 'Pending';
     }
     return {
@@ -806,24 +781,11 @@ export function TeleconsultWaitingRoomModalHarness({
     React.createElement('div', { 'data-testid': 'teleconsult-patient-name' }, session.patientName),
     React.createElement('div', { 'data-testid': 'teleconsult-clinician-name' }, session.clinicianName),
     React.createElement('div', { 'data-testid': 'teleconsult-policy-badge' }, session.paymentPolicy),
-    session.hasActiveYakapEnlistment &&
-      React.createElement(
-        'div',
-        {
-          'data-testid': 'teleconsult-yakap-badge',
-          style: {
-            backgroundColor: theme.colors.infoBg,
-            color: theme.colors.infoText,
-            minHeight: theme.sizes.touchTarget,
-          },
-        },
-        'HasActiveYakapEnlistment'
-      ),
     // Payment policy selector
     React.createElement(
       'div',
       { 'data-testid': 'teleconsult-policy-selector' },
-      ['Prepaid', 'Postpaid', 'Exempt'].map((p) =>
+      ['Prepaid', 'Postpaid'].map((p) =>
         React.createElement(
           'button',
           {
@@ -836,29 +798,8 @@ export function TeleconsultWaitingRoomModalHarness({
         )
       )
     ),
-    // Prepayment Gate Banner
-    session.paymentPolicy === 'Prepaid' &&
-      !session.canAdmit &&
-      React.createElement(
-        'div',
-        {
-          'data-testid': 'prepayment-gate-banner',
-          style: {
-            backgroundColor: theme.colors.warningBg,
-            borderColor: theme.colors.warningBorder,
-            padding: theme.spacing.md,
-          },
-        },
-        React.createElement('div', { 'data-testid': 'prepayment-lock-title' }, 'Prepayment Gate: Settlement Required'),
-        React.createElement(
-          'div',
-          { 'data-testid': 'prepayment-lock-subtitle' },
-          'This consultation is prepaid. Admission will unlock immediately upon cashier or online payment.'
-        )
-      ),
-    // Emergency override button
-    session.paymentPolicy === 'Prepaid' &&
-      !session.canAdmit &&
+    // Optional audit override trigger (not blocking)
+    false &&
       React.createElement(
         'button',
         {
@@ -1092,7 +1033,7 @@ export function ScheduleVisitModalHarness({
       React.createElement(
         'div',
         { 'data-testid': 'teleconsult-policy-picker' },
-        ['Prepaid', 'Postpaid', 'Exempt'].map((pol) =>
+        ['Prepaid', 'Postpaid'].map((pol) =>
           React.createElement(
             'button',
             {
@@ -1145,7 +1086,7 @@ export function AppointmentInspectionModalHarness({
       React.createElement(
         'div',
         { 'data-testid': 'inline-policy-switcher' },
-        ['Prepaid', 'Postpaid', 'Exempt'].map((pol) =>
+        ['Prepaid', 'Postpaid'].map((pol) =>
           React.createElement(
             'button',
             {
@@ -1277,16 +1218,16 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
     // F19: Workstation Clinic Service Teleconsult APIs (10 tests)
     // -------------------------------------------------------------------------
     describe('F19: clinicService Teleconsult DTOs & 16 API Methods', () => {
-      test('T1.1: getTeleconsultStatus retrieves live admission and payment gate status for prepaid appointment', async () => {
+      test('T1.1: getTeleconsultStatus retrieves live admission status without blocking Prepaid Pending visits', async () => {
         const apptId = 'appt-00000000-0000-0000-0000-000000000001';
         const status = await service.getTeleconsultStatus(apptId);
         expect(status.appointmentId).toBe(apptId);
         expect(status.paymentPolicy).toBe('Prepaid');
         expect(status.paymentStatus).toBe('Pending');
-        expect(status.canAdmit).toBe(false);
+        expect(status.canAdmit).toBe(true);
       });
 
-      test('T1.2: getTeleconsultStatus surfaces HasActiveYakapEnlistment informatively without auto-mutating policy', async () => {
+      test('T1.2: getTeleconsultStatus omits YAKAP enlistment fields and preserves policy', async () => {
         const apptId = 'appt-yakap-001';
         service.appointments.set(apptId, {
           id: apptId,
@@ -1298,16 +1239,16 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
           status: 'Confirmed',
           appointmentType: 'Teleconsult',
           isTeleconsult: true,
-          paymentPolicy: 'Prepaid', // Facility policy remains Prepaid
+          paymentPolicy: 'Prepaid',
           paymentStatus: 'Pending',
           callId: '550e8400-e29b-41d4-a716-446655440001',
           createdAt: '2026-11-12T08:00:00Z',
         });
 
         const status = await service.getTeleconsultStatus(apptId);
-        expect(status.hasActiveYakapEnlistment).toBe(true);
-        expect(status.paymentPolicy).toBe('Prepaid'); // Preserved without auto-mutation
-        expect(status.canAdmit).toBe(false); // Still gated until staff exempts or payment settles
+        expect((status as any).hasActiveYakapEnlistment).toBeUndefined();
+        expect(status.paymentPolicy).toBe('Prepaid');
+        expect(status.canAdmit).toBe(true);
       });
 
       test('T1.3: admitTeleconsultPatient successfully admits patient when paymentStatus is Paid', async () => {
@@ -1321,12 +1262,14 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         expect(appt.status).toBe('InConsultation');
       });
 
-      test('T1.4: admitTeleconsultPatient rejects admission for unpaid prepaid visit without emergency override', async () => {
+      test('T1.4: admitTeleconsultPatient directly admits unpaid Prepaid visit without blocking', async () => {
         const apptId = 'appt-00000000-0000-0000-0000-000000000001';
-        expect(service.admitTeleconsultPatient(apptId)).rejects.toThrow('Prepayment required');
+        const result = await service.admitTeleconsultPatient(apptId);
+        expect(result.status).toBe('Admitted');
+        expect(result.isEmergencyOverride).toBe(false);
       });
 
-      test('T1.5: admitTeleconsultPatient succeeds with plain reason note emergency override and writes WORM audit', async () => {
+      test('T1.5: admitTeleconsultPatient succeeds with plain reason note override and writes WORM audit', async () => {
         const apptId = 'appt-00000000-0000-0000-0000-000000000001';
         const result = await service.admitTeleconsultPatient(apptId, {
           reasonNote: 'Patient in acute distress, clinical triage override',
@@ -1337,11 +1280,11 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         expect(service.auditLog.some((a) => a.action === 'EMERGENCY_OVERRIDE_ADMISSION')).toBe(true);
       });
 
-      test('T1.6: updateTeleconsultPaymentPolicy switches policy between Prepaid, Postpaid, and Exempt', async () => {
+      test('T1.6: updateTeleconsultPaymentPolicy switches policy between Prepaid and Postpaid', async () => {
         const apptId = 'appt-00000000-0000-0000-0000-000000000001';
-        const updated = await service.updateTeleconsultPaymentPolicy(apptId, 'Exempt');
-        expect(updated.paymentPolicy).toBe('Exempt');
-        expect(updated.paymentStatus).toBe('Exempt');
+        const updated = await service.updateTeleconsultPaymentPolicy(apptId, 'Postpaid');
+        expect(updated.paymentPolicy).toBe('Postpaid');
+        expect(updated.paymentStatus).toBe('Pending');
 
         const status = await service.getTeleconsultStatus(apptId);
         expect(status.canAdmit).toBe(true);
@@ -1550,85 +1493,49 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         expect(markup).toContain('data-testid="teleconsult-waiting-room-modal"');
       });
 
-      test('T1.16b: TeleconsultWaitingRoomModal maps Pending payment status to Unpaid for CallWaitingRoom, enforcing prepayment lock and staff override CTA', async () => {
-        // 1. Verify component source contract defines mapToCommsPaymentStatus and maps 'Pending' to 'Unpaid'
+      test('T1.16b: TeleconsultWaitingRoomModal maps Pending/legacy-Exempt payment status to Unpaid without prepayment gate', async () => {
         const modalCode = await Bun.file(
           path.resolve(import.meta.dir, '../components/teleconsult/TeleconsultWaitingRoomModal.tsx')
         ).text();
         const hasMapFunction = modalCode.includes('function mapToCommsPaymentStatus');
         expect(hasMapFunction).toBe(true);
 
-        const mapsPendingToUnpaid =
-          modalCode.includes("=== 'Pending' ? 'Unpaid'") ||
-          modalCode.includes("'Pending' ? 'Unpaid'") ||
-          modalCode.includes('mappedPaymentStatus') ||
-          modalCode.includes('mapToCommsPaymentStatus');
-        expect(mapsPendingToUnpaid).toBe(true);
-
-        // 2. Behavioral verification of the status mapping specification
-        function mapToCommsPaymentStatus(status?: string | null, policy?: string | null): 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden' {
+        function mapToCommsPaymentStatus(status?: string | null, _policy?: string | null): 'Unpaid' | 'Paid' | 'Overridden' {
           if (status === 'Paid') return 'Paid';
           if (status === 'Overridden') return 'Overridden';
-          if (status === 'Exempt' || policy === 'Exempt') return 'Exempt';
-          return status === 'Pending' ? 'Unpaid' : 'Unpaid';
+          return 'Unpaid';
         }
 
         expect(mapToCommsPaymentStatus('Pending', 'Prepaid')).toBe('Unpaid');
         expect(mapToCommsPaymentStatus(undefined, 'Prepaid')).toBe('Unpaid');
         expect(mapToCommsPaymentStatus('Paid', 'Prepaid')).toBe('Paid');
         expect(mapToCommsPaymentStatus('Overridden', 'Prepaid')).toBe('Overridden');
-        expect(mapToCommsPaymentStatus('Pending', 'Exempt')).toBe('Exempt');
-        expect(mapToCommsPaymentStatus('Exempt', 'Prepaid')).toBe('Exempt');
+        expect(mapToCommsPaymentStatus('Pending', 'Exempt')).toBe('Unpaid');
+        expect(mapToCommsPaymentStatus('Exempt', 'Prepaid')).toBe('Unpaid');
 
-        // 3. Behavioral verification of CallWaitingRoom contract
-        const paymentPolicy = 'Prepaid';
-        const rawStatus = 'Pending';
-        const mappedStatus = mapToCommsPaymentStatus(rawStatus, paymentPolicy);
-        const isYakapExempt = false;
-
-        const isPrepaidBlocked =
-          paymentPolicy === 'Prepaid' &&
-          mappedStatus === 'Unpaid' &&
-          !isYakapExempt;
-
-        expect(isPrepaidBlocked).toBe(true);
-
-        // 4. Render harness with Pending prepaid appointment
         const status = await service.getTeleconsultStatus('appt-00000000-0000-0000-0000-000000000001');
         expect(status.paymentStatus).toBe('Pending');
         expect(status.paymentPolicy).toBe('Prepaid');
-        expect(status.canAdmit).toBe(false);
+        expect(status.canAdmit).toBe(true);
 
-        let overrideSubmittedWith = '';
         const markup = renderToStaticMarkup(
           React.createElement(TeleconsultWaitingRoomModalHarness, {
             visible: true,
             session: status,
             onAdmit: () => {},
-            onEmergencyOverride: (note: string) => {
-              overrideSubmittedWith = note;
-            },
+            onEmergencyOverride: () => {},
             onPolicyChange: () => {},
             onEnterCall: () => {},
             onClose: () => {},
           })
         );
 
-        // Prepayment lock banner must be displayed
-        expect(markup).toContain('data-testid="prepayment-gate-banner"');
-        expect(markup).toContain('Prepayment Gate: Settlement Required');
-
-        // Plain-note override button must be rendered
-        expect(markup).toContain('data-testid="btn-emergency-override"');
-        expect(markup).toContain('Emergency Clinical Override');
-
-        // Admission CTA must remain disabled
-        expect(markup).toContain('data-testid="btn-admit-patient"');
-        expect(markup).toContain('disabled');
-        expect(markup).toContain('Awaiting Prepayment Clearance');
+        expect(markup).not.toContain('data-testid="prepayment-gate-banner"');
+        expect(markup).not.toContain('Prepayment Gate: Settlement Required');
+        expect(markup).toContain('data-testid="btn-enter-call"');
       });
 
-      test('T1.17: TeleconsultWaitingRoomModal renders informational YAKAP badge without mutating policy', async () => {
+      test('T1.17: TeleconsultWaitingRoomModal omits YAKAP badge and preserves policy', async () => {
         const apptId = 'appt-yakap-001';
         service.appointments.set(apptId, {
           id: apptId,
@@ -1656,8 +1563,8 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
             onClose: () => {},
           })
         );
-        expect(markup).toContain('data-testid="teleconsult-yakap-badge"');
-        expect(markup).toContain('HasActiveYakapEnlistment');
+        expect(markup).not.toContain('data-testid="teleconsult-yakap-badge"');
+        expect(markup).not.toContain('HasActiveYakapEnlistment');
         expect(markup).toContain('Prepaid');
       });
 
@@ -1739,7 +1646,7 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         expect(markup).toContain('data-testid="teleconsult-policy-picker"');
         expect(markup).toContain('data-testid="btn-policy-option-prepaid"');
         expect(markup).toContain('data-testid="btn-policy-option-postpaid"');
-        expect(markup).toContain('data-testid="btn-policy-option-exempt"');
+        expect(markup).not.toContain('data-testid="btn-policy-option-exempt"');
       });
 
       test('T1.23: AppointmentInspectionModal renders teleconsult badge without redundant payment policy badge', () => {
@@ -1770,7 +1677,7 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         expect(markup).toContain('data-testid="inline-policy-switcher"');
         expect(markup).toContain('data-testid="btn-switch-policy-prepaid"');
         expect(markup).toContain('data-testid="btn-switch-policy-postpaid"');
-        expect(markup).toContain('data-testid="btn-switch-policy-exempt"');
+        expect(markup).not.toContain('data-testid="btn-switch-policy-exempt"');
       });
 
       test('T1.25: AppointmentInspectionModal Teleconsult button opens waiting room modal', () => {
@@ -2227,13 +2134,13 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
   // ===========================================================================
   describe('Tier 3: Cross-Feature Pairwise Workflows', () => {
     test('T3.1: Settings -> Scheduling: Facility default payment policy pre-fills teleconsult scheduling', async () => {
-      await service.updateFacilityTeleconsultSettings({ teleconsultPaymentPolicy: 'Exempt' });
+      await service.updateFacilityTeleconsultSettings({ teleconsultPaymentPolicy: 'Postpaid' });
       const settings = await service.getFacilityTeleconsultSettings();
-      expect(settings.teleconsultPaymentPolicy).toBe('Exempt');
+      expect(settings.teleconsultPaymentPolicy).toBe('Postpaid');
 
       // Schedule modal pre-fills with facility setting
       const initialPolicy = settings.teleconsultPaymentPolicy;
-      expect(initialPolicy).toBe('Exempt');
+      expect(initialPolicy).toBe('Postpaid');
     });
 
     test('T3.2: Settings -> Billing: Facility default fee pre-fills teleconsult invoice amount', async () => {
@@ -2272,11 +2179,10 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
       expect(markup).toContain('Prepaid');
     });
 
-    test('T3.4: Inspection -> Policy Switch: Inline policy switch dynamically updates waiting room admission gate', async () => {
+    test('T3.4: Inspection -> Policy Switch: Inline policy switch dynamically updates policy while keeping admission open', async () => {
       const apptId = 'appt-00000000-0000-0000-0000-000000000001';
-      // Initial: Prepaid and Pending -> Cannot admit
       let status = await service.getTeleconsultStatus(apptId);
-      expect(status.canAdmit).toBe(false);
+      expect(status.canAdmit).toBe(true);
 
       // Staff switches policy inline to Postpaid
       await service.updateTeleconsultPaymentPolicy(apptId, 'Postpaid');
@@ -2431,9 +2337,9 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         createdAt: '2026-11-12T09:00:00Z',
       });
 
-      // Step 3: Clinician opens Waiting Room before payment -> Gated
+      // Step 3: Clinician opens Waiting Room before payment -> Still admissible directly
       let status = await service.getTeleconsultStatus(apptId);
-      expect(status.canAdmit).toBe(false);
+      expect(status.canAdmit).toBe(true);
       expect(status.paymentStatus).toBe('Pending');
 
       // Step 4: Cashier settles invoice (GCash PHP 500.00) -> CommsCallPaymentCleared
@@ -2442,7 +2348,7 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
       appt.paymentStatus = 'Paid';
       appt.status = 'Confirmed';
 
-      // Step 5: Waiting room re-evaluates -> Admission unlocked
+      // Step 5: Waiting room re-evaluates -> Admission remains unlocked and Paid reflected
       status = await service.getTeleconsultStatus(apptId);
       expect(status.canAdmit).toBe(true);
       expect(status.paymentStatus).toBe('Paid');
@@ -2456,9 +2362,9 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
     });
 
     // -------------------------------------------------------------------------
-    // S2: Enlisted YAKAP Patient Teleconsultation with Staff Exemption
+    // S2: Enlisted YAKAP Patient Teleconsultation Decoupled Policy (Prepaid/Postpaid)
     // -------------------------------------------------------------------------
-    test('Scenario S2: Enlisted YAKAP Patient Teleconsultation with Staff Exemption', async () => {
+    test('Scenario S2: Enlisted YAKAP Patient Teleconsultation uses Prepaid/Postpaid cleanly without Exempt or YAKAP gate', async () => {
       // Step 1: Patient Juan Dela Cruz has active PhilHealth Konsulta YAKAP enlistment
       const apptId = 'appt-s2';
       const callId = '550e8400-e29b-41d4-a716-446655440022';
@@ -2480,17 +2386,17 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         createdAt: '2026-11-12T10:00:00Z',
       });
 
-      // Step 2: System surfaces HasActiveYakapEnlistment as informational badge without auto-mutation
+      // Step 2: Teleconsultation status excludes YAKAP coupling and allows admission directly
       let status = await service.getTeleconsultStatus(apptId);
-      expect(status.hasActiveYakapEnlistment).toBe(true);
-      expect(status.paymentPolicy).toBe('Prepaid'); // Preserved
-      expect(status.canAdmit).toBe(false);
+      expect((status as any).hasActiveYakapEnlistment).toBeUndefined();
+      expect(status.paymentPolicy).toBe('Prepaid');
+      expect(status.canAdmit).toBe(true);
 
-      // Step 3: Staff views informational badge and deliberately updates payment policy to Exempt
-      await service.updateTeleconsultPaymentPolicy(apptId, 'Exempt');
+      // Step 3: Staff updates payment policy to Postpaid cleanly
+      await service.updateTeleconsultPaymentPolicy(apptId, 'Postpaid');
       status = await service.getTeleconsultStatus(apptId);
-      expect(status.paymentPolicy).toBe('Exempt');
-      expect(status.paymentStatus).toBe('Exempt');
+      expect(status.paymentPolicy).toBe('Postpaid');
+      expect(status.paymentStatus).toBe('Pending');
       expect(status.canAdmit).toBe(true);
 
       // Step 4: Clinician admits patient directly without cashier settlement or override note
@@ -2524,9 +2430,9 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         createdAt: '2026-11-13T10:50:00Z',
       });
 
-      // Step 2: Prepayment gate initially blocks admission
+      // Step 2: Confirmed teleconsultation is directly admissible without payment gate
       let status = await service.getTeleconsultStatus(apptId);
-      expect(status.canAdmit).toBe(false);
+      expect(status.canAdmit).toBe(true);
 
       // Step 3: Clinician attempts short override note (< 5 chars) -> Rejected
       expect(
@@ -2648,8 +2554,8 @@ describe('Clinic Workstation App Teleconsultation E2E Test Suite', () => {
         status: 'InConsultation',
         appointmentType: 'Teleconsult',
         isTeleconsult: true,
-        paymentPolicy: 'Exempt',
-        paymentStatus: 'Exempt',
+        paymentPolicy: 'Postpaid',
+        paymentStatus: 'Pending',
         callId,
         createdAt: '2026-11-12T14:00:00Z',
       });

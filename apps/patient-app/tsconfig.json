@@ -12,6 +12,12 @@
       "@clinicez/comms-sdk/*": [
         "../../packages/comms-sdk/src/*"
       ],
+      "@clinicez/guided-tour": [
+        "../../packages/guided-tour/src"
+      ],
+      "@clinicez/guided-tour/*": [
+        "../../packages/guided-tour/src/*"
+      ],
       "@ui/*": [
         "components/ui/*"
       ],

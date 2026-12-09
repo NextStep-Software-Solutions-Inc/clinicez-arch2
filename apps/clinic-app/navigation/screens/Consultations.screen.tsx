@@ -28,16 +28,28 @@ import {
   ErrorState,
   SkeletonList,
   Modal,
+  Switch,
   Tabs,
   AnimatedChartPanel,
   type TabOption,
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isTourSampleId, SAMPLE_CLINIC_QUEUE_ITEMS } from '../../components/tour';
 import { theme } from '@constants/theme';
 import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import { LabOrderStageChip } from '../../components/interop/InteropBadges';
 import PrescriptionSlipModal from '../../components/PrescriptionSlipModal';
 import RecordExternalDispenseModal from '../../components/RecordExternalDispenseModal';
+import LabDocumentPreviewModal from '../../components/chart/LabDocumentPreviewModal';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
+import { useOptionalClinicNotificationsContext } from '../../context/ClinicNotificationsContext';
+import {
+  announceEmailQueued,
+  hasPatientEmailOnFile,
+  NO_PATIENT_EMAIL_NOTICE,
+  NO_PATIENT_EMAIL_TOOLTIP,
+} from '../../utils/documentEmailFeedback';
 import {
   PatientSummarySpine,
   reconcileChartWithPatient,
@@ -159,6 +171,7 @@ import {
   MedicalCertificateRecord,
   ReferralLetterRecord,
   PrescriptionSlipData,
+  LabOrderSlipData,
   ClinicLabOrderRecord,
   ClinicPatient,
   PatientChart,
@@ -442,6 +455,8 @@ export default function ConsultationsScreen() {
   // Queue
   const [patients, setPatients] = useState<PatientQueueItem[]>([]);
   const [queueLoading, setQueueLoading] = useState(true);
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [selectedPatient, setSelectedPatient] = useState<PatientQueueItem | null>(null);
 
@@ -692,14 +707,15 @@ export default function ConsultationsScreen() {
   };
 
   const displayedPatients = useMemo(() => {
+    const source = isTourSample && patients.length === 0 ? SAMPLE_CLINIC_QUEUE_ITEMS : patients;
     if (queueViewFilter === 'Completed') {
-      return patients.filter((p) => p.status === 'Completed');
+      return source.filter((p) => p.status === 'Completed');
     }
     if (queueViewFilter === 'All') {
-      return patients.filter((p) => p.status !== 'Cancelled' && p.status !== 'NoShow');
+      return source.filter((p) => p.status !== 'Cancelled' && p.status !== 'NoShow');
     }
-    return patients.filter((p) => p.status !== 'Completed' && p.status !== 'Cancelled' && p.status !== 'NoShow');
-  }, [patients, queueViewFilter]);
+    return source.filter((p) => p.status !== 'Completed' && p.status !== 'Cancelled' && p.status !== 'NoShow');
+  }, [isTourSample, patients, queueViewFilter]);
 
   const nextEligiblePatient = useMemo(() => {
     const eligibleStatuses: QueueStatus[] = ['Triaged', 'ReEvaluation', 'Waiting'];
@@ -1253,6 +1269,95 @@ export default function ConsultationsScreen() {
   const [overrideConfirmed, setOverrideConfirmed] = useState(false);
   const [externalDispenseModalVisible, setExternalDispenseModalVisible] = useState(false);
   const [loadingSlip, setLoadingSlip] = useState(false);
+
+  // Patient Document Email & Pre-Download Preview States (Issue 367 — stateless unlimited resends)
+  const notifications = useOptionalClinicNotificationsContext();
+  const { isBusy: isDocEmailBusy, runAction: runDocEmailAction } = useIsolatedActionState();
+  const [emailDocsOnSign, setEmailDocsOnSign] = useState(false);
+  const [labDocPreview, setLabDocPreview] = useState<{
+    kind: 'Requisition' | 'Report';
+    order: ClinicLabOrderRecord;
+    slip?: LabOrderSlipData | null;
+  } | null>(null);
+
+  const patientEmailForEncounter = patientRecord?.email ?? patientChart?.demographics?.email ?? null;
+  const hasEncounterPatientEmail = hasPatientEmailOnFile(patientEmailForEncounter);
+
+  const encounterDocBadges = useMemo(() => {
+    const badges: string[] = [];
+    if (prescriptions.length > 0) badges.push('E-Rx');
+    if (issuedMedCert) badges.push('Medical Certificate');
+    if (issuedReferral) badges.push('Referral Letter');
+    const activeVisitId = normalizeActiveQueueItemId(selectedPatient?.id);
+    const hasEncounterLabs =
+      orderedLabs.length > 0 ||
+      labOrders.some(
+        (o) =>
+          o.status !== 'Cancelled' &&
+          ((signedConsultationId && o.consultationId === signedConsultationId) ||
+            (activeVisitId && o.queueItemId === activeVisitId)),
+      );
+    if (hasEncounterLabs) badges.push('Lab Requisition');
+    return badges;
+  }, [prescriptions.length, issuedMedCert, issuedReferral, orderedLabs.length, labOrders, signedConsultationId, selectedPatient?.id]);
+
+  const handleEmailConsultationBundle = (busyKey: string) => {
+    const targetConsultationId = signedConsultationId || consultationIdRef.current;
+    if (!isSigned || !targetConsultationId || !hasEncounterPatientEmail || encounterDocBadges.length === 0) {
+      return;
+    }
+    void runDocEmailAction(busyKey, async () => {
+      const [res, err] = await clinicService.emailConsultationDocuments(targetConsultationId);
+      if (err || !res) {
+        notify.error(err?.message || 'Failed to queue consultation documents email.');
+        return;
+      }
+      announceEmailQueued(res, notifications?.scheduleFastCheck);
+    });
+  };
+
+  const handleEmailPreviewDocument = () => {
+    if (!hasEncounterPatientEmail) return;
+    const isWet = docSigningMode === 'wet';
+
+    if (previewType === 'MEDCERT' && issuedMedCert && !isMedCertDraft) {
+      void runDocEmailAction(`preview-email-medcert-${issuedMedCert.id}`, async () => {
+        const [res, err] = await clinicService.emailMedicalCertificate(issuedMedCert.id, { wet: isWet });
+        if (err || !res) {
+          notify.error(err?.message || 'Failed to queue medical certificate email.');
+          return;
+        }
+        announceEmailQueued(res, notifications?.scheduleFastCheck);
+      });
+      return;
+    }
+
+    if (previewType === 'REFERRAL' && issuedReferral && !isReferralDraft) {
+      void runDocEmailAction(`preview-email-referral-${issuedReferral.id}`, async () => {
+        const [res, err] = await clinicService.emailReferralLetter(issuedReferral.id, { wet: isWet });
+        if (err || !res) {
+          notify.error(err?.message || 'Failed to queue referral letter email.');
+          return;
+        }
+        announceEmailQueued(res, notifications?.scheduleFastCheck);
+      });
+      return;
+    }
+
+    const rxConsultationId = signedConsultationId || prescriptionSlip?.consultationId;
+    if (previewType === 'PRESCRIPTION' && isSigned && rxConsultationId) {
+      void runDocEmailAction(`preview-email-rx-${rxConsultationId}`, async () => {
+        const [res, err] = await clinicService.emailPrescriptionSlip(rxConsultationId, {
+          wet: hasDangerousDrug || isWet,
+        });
+        if (err || !res) {
+          notify.error(err?.message || 'Failed to queue prescription email.');
+          return;
+        }
+        announceEmailQueued(res, notifications?.scheduleFastCheck);
+      });
+    }
+  };
 
   // Computed Interop & CDS helpers
   const activePanicAlert =
@@ -3099,6 +3204,10 @@ export default function ConsultationsScreen() {
     explicitTab?: ChartReviewTab,
     options?: { preserveResumedDraft?: boolean },
   ) => {
+    if (isTourSampleId(p.id)) {
+      notify.info('Sample preview patient — finish or skip the tour to chart real visits.');
+      return;
+    }
     if (p.id === selectedPatient?.id && !explicitTab && !options?.preserveResumedDraft) return;
     if (!options?.preserveResumedDraft) {
       resumedConsultationIdRef.current = null;
@@ -3577,14 +3686,35 @@ export default function ConsultationsScreen() {
 
   const handleOpenLabSlip = async (orderOrId: ClinicLabOrderRecord | string) => {
     const orderId = typeof orderOrId === 'string' ? orderOrId : orderOrId.id;
-    const url = clinicService.getLabOrderSlipPdfUrl(orderId);
-    try {
-      if (!(await openDocument(url))) {
-        throw new Error('Could not open the requisition slip');
-      }
-    } catch (e: any) {
-      notify.error(e?.message || 'Unable to open laboratory requisition slip.');
+    const found =
+      typeof orderOrId === 'string'
+        ? labOrders.find((o) => o.id === orderOrId) ?? null
+        : orderOrId;
+    const [slip, slipErr] = await clinicService.getLabOrderSlip(orderId);
+    if (!slip && !found) {
+      notify.error(slipErr?.message || 'Unable to load laboratory requisition slip.');
+      return;
     }
+    const resolvedOrder: ClinicLabOrderRecord =
+      found ??
+      ({
+        id: orderId,
+        orderNumber: slip?.orderNumber || orderId.slice(0, 8),
+        orderDate: slip?.orderDate || new Date().toISOString(),
+        patientId: slip?.patientId || selectedPatient?.patientId || '',
+        patientName: slip?.patientName || selectedPatient?.patientName || '',
+        orderedByDoctorName: slip?.doctorName,
+        clinicalDiagnosis: slip?.clinicalDiagnosis,
+        status: 'Ordered',
+        isSigned: true,
+        items: (slip?.items || []).map((i, idx) => ({
+          id: `${orderId}-${idx}`,
+          testName: i.testName,
+          category: i.category,
+          instructions: i.instructions,
+        })),
+      } as ClinicLabOrderRecord);
+    setLabDocPreview({ kind: 'Requisition', order: resolvedOrder, slip: slip ?? null });
   };
 
   const handleOpenLabPdf = (orderOrId: ClinicLabOrderRecord | string) => {
@@ -3601,11 +3731,16 @@ export default function ConsultationsScreen() {
           {
             text: 'View Requisition Slip',
             onPress: () => {
-              handleOpenLabSlip(orderId);
+              void handleOpenLabSlip(found);
             },
           },
         ]
       );
+      return;
+    }
+
+    if (found) {
+      setLabDocPreview({ kind: 'Report', order: found, slip: null });
       return;
     }
 
@@ -3615,18 +3750,20 @@ export default function ConsultationsScreen() {
         if (!opened) throw new Error('Could not open the document');
       })
       .catch((err: any) => {
-        Alert.alert(
-          'Could not open the PDF report',
-          [
-            `Accession #${found?.orderNumber ?? orderId.slice(0, 8)}`,
-            found?.verifiedByPathologist ? `Verified by: ${found.verifiedByPathologist}` : null,
-            found?.pathologistImpression ? `Pathologist impression:\n${found.pathologistImpression}` : null,
-            err?.message ? `Details: ${err.message}` : 'Please verify that the lab report has been finalized and uploaded.',
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-        );
+        notify.error(err?.message || 'Could not open the PDF report.');
       });
+  };
+
+  const handleEmailLabResultCard = (order: ClinicLabOrderRecord, documentKind: 'Requisition' | 'Report') => {
+    if (!hasEncounterPatientEmail) return;
+    void runDocEmailAction(`consult-email-lab-${documentKind}-${order.id}`, async () => {
+      const [res, err] = await clinicService.emailLabOrderDocument(order.id, { documentKind });
+      if (err || !res) {
+        notify.error(err?.message || 'Failed to queue diagnostic document email.');
+        return;
+      }
+      announceEmailQueued(res, notifications?.scheduleFastCheck);
+    });
   };
 
   // Search ICD-10 codes
@@ -3967,7 +4104,7 @@ export default function ConsultationsScreen() {
     runCdsScreening(updated);
   };
 
-  const handleSignAndSync = async () => {
+  const handleSignAndSync = async (shouldEmailAfterSign = false) => {
     if (!selectedPatient) return;
     setBanner(null);
 
@@ -4367,6 +4504,24 @@ export default function ConsultationsScreen() {
     });
     notify.success(successMsg);
     setPostEncounterModalVisible(true);
+
+    // Optional email dispatch fires strictly AFTER consultation sign-off succeeds
+    if (shouldEmailAfterSign && hasEncounterPatientEmail && encounterDocBadges.length > 0) {
+      setEmailDocsOnSign(false);
+      void runDocEmailAction('sign-and-email-bundle', async () => {
+        const [emailRes, emailErr] = await clinicService.emailConsultationDocuments(consultationId);
+        if (emailErr || !emailRes) {
+          notify.error(
+            emailErr?.message ||
+              'Encounter was signed, but queuing document email failed. Use "Send Copies via Email" to try again.',
+          );
+          return;
+        }
+        announceEmailQueued(emailRes, notifications?.scheduleFastCheck);
+      });
+    } else {
+      setEmailDocsOnSign(false);
+    }
   };
 
   const handleAbandonUnsignedEncounter = () => {
@@ -4582,14 +4737,16 @@ export default function ConsultationsScreen() {
     // Auto-populate billable items for read-only charge slip preview
     const items = buildBillableItems();
     setChargeSlipItems(items);
+    setEmailDocsOnSign(false);
     setReviewChargeSlipModalVisible(true);
   };
 
   const handleInitiateSignAndReviewSoa = handleInitiateSignAndReviewChargeSlip;
 
   const handleConfirmAndSignEncounter = async () => {
+    const shouldEmail = emailDocsOnSign;
     setReviewChargeSlipModalVisible(false);
-    await handleSignAndSync();
+    await handleSignAndSync(shouldEmail);
   };
 
   const vitalItems = (
@@ -5235,13 +5392,31 @@ export default function ConsultationsScreen() {
                     ) : null}
                     <LabOrderStageChip order={order} />
                   </View>
-                  <Button
-                    title={isFinal ? 'PDF report' : 'View Lab Slip'}
-                    icon="file"
-                    variant="outline"
-                    size="sm"
-                    onPress={() => (isFinal ? handleOpenLabPdf(order.id) : handleOpenLabSlip(order.id))}
-                  />
+                  <View style={styles.labCardActions}>
+                    {order.isSigned !== false && order.status !== 'Draft' && order.status !== 'Cancelled' ? (
+                      <Button
+                        title="Send Copy via Email"
+                        icon="mail"
+                        variant="ghost"
+                        size="sm"
+                        testID={`consult-email-lab-${order.id}`}
+                        loading={isDocEmailBusy(`consult-email-lab-${isFinal ? 'Report' : 'Requisition'}-${order.id}`)}
+                        disabled={
+                          !hasEncounterPatientEmail ||
+                          isDocEmailBusy(`consult-email-lab-${isFinal ? 'Report' : 'Requisition'}-${order.id}`)
+                        }
+                        tooltip={!hasEncounterPatientEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                        onPress={() => handleEmailLabResultCard(order, isFinal ? 'Report' : 'Requisition')}
+                      />
+                    ) : null}
+                    <Button
+                      title={isFinal ? 'PDF report' : 'View Lab Slip'}
+                      icon="file"
+                      variant="outline"
+                      size="sm"
+                      onPress={() => (isFinal ? handleOpenLabPdf(order) : handleOpenLabSlip(order))}
+                    />
+                  </View>
                 </View>
 
                 {findings ? (
@@ -7337,6 +7512,18 @@ export default function ConsultationsScreen() {
                       />
                     </>
                   ) : null}
+                  {encounterDocBadges.length > 0 && signedConsultationId ? (
+                    <Button
+                      title="Send Copies via Email"
+                      icon="mail"
+                      variant="ghost"
+                      testID="signed-card-email-docs-btn"
+                      loading={isDocEmailBusy('signed-card-bulk-email')}
+                      disabled={!hasEncounterPatientEmail || isDocEmailBusy('signed-card-bulk-email')}
+                      tooltip={!hasEncounterPatientEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                      onPress={() => handleEmailConsultationBundle('signed-card-bulk-email')}
+                    />
+                  ) : null}
                   <Button
                     title="Start follow-up encounter"
                     icon="plus"
@@ -7518,49 +7705,51 @@ export default function ConsultationsScreen() {
         {/* Patient queue */}
         <View style={styles.queueSection}>
           {/* Queue View Fast Filters & Actions */}
-          <View style={styles.queueToolbarRow}>
-            <Tabs
-              variant="segmented"
-              value={queueViewFilter}
-              onChange={handleQueueViewFilterChange}
-              style={styles.queueSegmentedScroll}
-              accessibilityLabel="Queue view filter"
-              options={[
-                { value: 'WaitingForDoctor', label: 'Waiting for Doctor' },
-                { value: 'MyRoom', label: 'My Room' },
-                { value: 'PendingProcedure', label: 'Pending Procedure' },
-                { value: 'Completed', label: 'Completed' },
-                { value: 'All', label: 'All Queue' },
-                { value: 'PastDrafts', label: 'Past Drafts' },
-              ]}
-            />
-            <View style={styles.queueHeaderActions}>
-              {queueViewFilter !== 'PastDrafts' ? (
-                <Button
-                  title={
-                    nextEligiblePatient
-                      ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
-                      : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
-                  }
-                  icon="bell"
-                  variant="primary"
-                  size="sm"
-                  disabled={!nextEligiblePatient || isCallingNext}
-                  loading={isCallingNext}
-                  onPress={() => handleOpenCallModal()}
-                />
-              ) : null}
-              <Button
-                icon="refresh"
-                iconOnly
-                accessibilityLabel={queueViewFilter === 'PastDrafts' ? 'Refresh past drafts' : 'Refresh queue'}
-                variant="ghost"
-                size="sm"
-                loading={queueViewFilter === 'PastDrafts' ? pastDraftsLoading : queueLoading}
-                onPress={loadQueue}
+          <TourTarget id="clinic.consultations.header">
+            <View style={styles.queueToolbarRow}>
+              <Tabs
+                variant="segmented"
+                value={queueViewFilter}
+                onChange={handleQueueViewFilterChange}
+                style={styles.queueSegmentedScroll}
+                accessibilityLabel="Queue view filter"
+                options={[
+                  { value: 'WaitingForDoctor', label: 'Waiting for Doctor' },
+                  { value: 'MyRoom', label: 'My Room' },
+                  { value: 'PendingProcedure', label: 'Pending Procedure' },
+                  { value: 'Completed', label: 'Completed' },
+                  { value: 'All', label: 'All Queue' },
+                  { value: 'PastDrafts', label: 'Past Drafts' },
+                ]}
               />
+              <View style={styles.queueHeaderActions}>
+                {queueViewFilter !== 'PastDrafts' ? (
+                  <Button
+                    title={
+                      nextEligiblePatient
+                        ? (isDesktopWorkstation ? `Call next (${nextEligiblePatient.queueNumber})` : `Call ${nextEligiblePatient.queueNumber}`)
+                        : (isDesktopWorkstation ? 'Call next patient' : 'Call next')
+                    }
+                    icon="bell"
+                    variant="primary"
+                    size="sm"
+                    disabled={!nextEligiblePatient || isCallingNext}
+                    loading={isCallingNext}
+                    onPress={() => handleOpenCallModal()}
+                  />
+                ) : null}
+                <Button
+                  icon="refresh"
+                  iconOnly
+                  accessibilityLabel={queueViewFilter === 'PastDrafts' ? 'Refresh past drafts' : 'Refresh queue'}
+                  variant="ghost"
+                  size="sm"
+                  loading={queueViewFilter === 'PastDrafts' ? pastDraftsLoading : queueLoading}
+                  onPress={loadQueue}
+                />
+              </View>
             </View>
-          </View>
+          </TourTarget>
 
           {queueViewFilter === 'PastDrafts' ? (
             <View style={styles.pastDraftsSection} testID="consultations-past-drafts-panel">
@@ -7677,6 +7866,7 @@ export default function ConsultationsScreen() {
             })}
           </ScrollView>
 
+          <TourTarget id="clinic.consultations.queueList">
           {queueLoading && displayedPatients.length === 0 ? (
             <SkeletonList rows={2} rowHeight={theme.sizes.controlMd} />
           ) : queueError ? (
@@ -7786,6 +7976,10 @@ export default function ConsultationsScreen() {
                         accessibilityLabel={`Call ${p.patientName} to room`}
                         onPress={(e) => {
                           e.stopPropagation?.();
+                          if (isTourSampleId(p.id)) {
+                            notify.info('Sample preview patient — finish or skip the tour to call real visits.');
+                            return;
+                          }
                           handleOpenCallModal(p);
                         }}
                       />
@@ -7795,6 +7989,7 @@ export default function ConsultationsScreen() {
               })}
             </ScrollView>
           )}
+          </TourTarget>
           </>
           )}
         </View>
@@ -8283,54 +8478,99 @@ export default function ConsultationsScreen() {
             <View style={styles.modalFooter}>
               {previewType === 'MEDCERT' && issuedMedCert ? (
                 !isMedCertDraft ? (
-                  <Button
-                    title={docSigningMode === 'wet' ? 'Download official PDF (Wet)' : 'Download official PDF'}
-                    icon="download"
-                    variant="success"
-                    onPress={() =>
-                      downloadPdf(
-                        clinicService.getMedicalCertificatePdfUrl(issuedMedCert.id, { wet: docSigningMode === 'wet' }),
-                        'Could not open the medical certificate PDF. Please check your connection and try again.',
-                      )
-                    }
-                  />
+                  <>
+                    <Button
+                      title="Send Copy via Email"
+                      icon="mail"
+                      variant="ghost"
+                      testID="preview-modal-email-doc-btn"
+                      loading={isDocEmailBusy(`preview-email-medcert-${issuedMedCert.id}`)}
+                      disabled={
+                        !hasEncounterPatientEmail ||
+                        isDocEmailBusy(`preview-email-medcert-${issuedMedCert.id}`)
+                      }
+                      tooltip={!hasEncounterPatientEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                      onPress={handleEmailPreviewDocument}
+                    />
+                    <Button
+                      title={docSigningMode === 'wet' ? 'Download official PDF (Wet)' : 'Download official PDF'}
+                      icon="download"
+                      variant="success"
+                      onPress={() =>
+                        downloadPdf(
+                          clinicService.getMedicalCertificatePdfUrl(issuedMedCert.id, { wet: docSigningMode === 'wet' }),
+                          'Could not open the medical certificate PDF. Please check your connection and try again.',
+                        )
+                      }
+                    />
+                  </>
                 ) : (
                   <Badge label="Sign consultation encounter to unlock official PDF" variant="warning" />
                 )
               ) : null}
               {previewType === 'REFERRAL' && issuedReferral ? (
                 !isReferralDraft ? (
-                  <Button
-                    title={docSigningMode === 'wet' ? 'Download official PDF (Wet)' : 'Download official PDF'}
-                    icon="download"
-                    variant="success"
-                    onPress={() =>
-                      downloadPdf(
-                        clinicService.getReferralLetterPdfUrl(issuedReferral.id, { wet: docSigningMode === 'wet' }),
-                        'Could not open the referral letter PDF. Please check your connection and try again.',
-                      )
-                    }
-                  />
+                  <>
+                    <Button
+                      title="Send Copy via Email"
+                      icon="mail"
+                      variant="ghost"
+                      testID="preview-modal-email-doc-btn"
+                      loading={isDocEmailBusy(`preview-email-referral-${issuedReferral.id}`)}
+                      disabled={
+                        !hasEncounterPatientEmail ||
+                        isDocEmailBusy(`preview-email-referral-${issuedReferral.id}`)
+                      }
+                      tooltip={!hasEncounterPatientEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                      onPress={handleEmailPreviewDocument}
+                    />
+                    <Button
+                      title={docSigningMode === 'wet' ? 'Download official PDF (Wet)' : 'Download official PDF'}
+                      icon="download"
+                      variant="success"
+                      onPress={() =>
+                        downloadPdf(
+                          clinicService.getReferralLetterPdfUrl(issuedReferral.id, { wet: docSigningMode === 'wet' }),
+                          'Could not open the referral letter PDF. Please check your connection and try again.',
+                        )
+                      }
+                    />
+                  </>
                 ) : (
                   <Badge label="Sign consultation encounter to unlock official PDF" variant="warning" />
                 )
               ) : null}
               {previewType === 'PRESCRIPTION' && (signedConsultationId || prescriptionSlip?.consultationId) ? (
                 isSigned ? (
-                  <Button
-                    title={docSigningMode === 'wet' ? 'Download official PDF (Wet)' : 'Download official PDF'}
-                    icon="download"
-                    variant="success"
-                    onPress={() =>
-                      downloadPdf(
-                        clinicService.getPrescriptionSlipPdfUrl(
-                          signedConsultationId || prescriptionSlip!.consultationId,
-                          { wet: docSigningMode === 'wet' },
-                        ),
-                        'Could not open the prescription slip PDF. Please check your connection and try again.',
-                      )
-                    }
-                  />
+                  <>
+                    <Button
+                      title="Send Copy via Email"
+                      icon="mail"
+                      variant="ghost"
+                      testID="preview-modal-email-doc-btn"
+                      loading={isDocEmailBusy(`preview-email-rx-${signedConsultationId || prescriptionSlip!.consultationId}`)}
+                      disabled={
+                        !hasEncounterPatientEmail ||
+                        isDocEmailBusy(`preview-email-rx-${signedConsultationId || prescriptionSlip!.consultationId}`)
+                      }
+                      tooltip={!hasEncounterPatientEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                      onPress={handleEmailPreviewDocument}
+                    />
+                    <Button
+                      title={docSigningMode === 'wet' ? 'Download official PDF (Wet)' : 'Download official PDF'}
+                      icon="download"
+                      variant="success"
+                      onPress={() =>
+                        downloadPdf(
+                          clinicService.getPrescriptionSlipPdfUrl(
+                            signedConsultationId || prescriptionSlip!.consultationId,
+                            { wet: docSigningMode === 'wet' },
+                          ),
+                          'Could not open the prescription slip PDF. Please check your connection and try again.',
+                        )
+                      }
+                    />
+                  </>
                 ) : (
                   <Badge label="Sign consultation encounter to unlock official PDF" variant="warning" />
                 )
@@ -8370,6 +8610,15 @@ export default function ConsultationsScreen() {
                 </View>
                 <ThemedText variant="captionBold" color={theme.colors.warningText}>
                   PDEA S2 Regulated Substance: Wet signature on physical prescription pad recommended/required under Philippine DOH-PDEA regulations.
+                </ThemedText>
+              </View>
+            ) : null}
+
+            {!isPreviewDocDraft && !hasEncounterPatientEmail ? (
+              <View style={styles.docEmailNoticeBox} testID="preview-doc-no-email-notice">
+                <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                <ThemedText variant="caption" color={theme.colors.warningText} style={styles.flex}>
+                  {NO_PATIENT_EMAIL_NOTICE}
                 </ThemedText>
               </View>
             ) : null}
@@ -8624,6 +8873,7 @@ export default function ConsultationsScreen() {
                 }}
                 slip={activeSlipModalData}
                 attendingDoctor={isChartSlipActive ? undefined : signerStaff}
+                patientEmail={patientEmailForEncounter}
                 onOpenExternalDispense={() => {
                   if (isChartSlipActive) {
                     if (!chartRxSlip?.consultationId) {
@@ -9154,6 +9404,51 @@ export default function ConsultationsScreen() {
                 Review clinical charges and procedures rendered during this encounter. This read-only charge slip will be posted to the Cashier for compilation into the Statement of Account (SOA), statutory discount application (Senior Citizen / PWD / PhilHealth YAKAP), and payment collection.
               </ThemedText>
             </View>
+
+            {/* Optional Email Signed Document Copies After Sign-Off Toggle */}
+            <View style={styles.signEmailOptionCard} testID="sign-dialog-email-docs-card">
+              <View style={styles.signEmailOptionRow}>
+                <View style={styles.signEmailOptionText}>
+                  <View style={styles.signEmailOptionTitleRow}>
+                    <Icon name="mail" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                    <ThemedText variant="smallBold" color={theme.colors.text}>
+                      Email signed document copies to patient after sign-off
+                    </ThemedText>
+                  </View>
+                  {encounterDocBadges.length === 0 ? (
+                    <ThemedText variant="caption" color={theme.colors.textMuted}>
+                      No generated documents in this encounter to email.
+                    </ThemedText>
+                  ) : !hasEncounterPatientEmail ? (
+                    <ThemedText variant="caption" color={theme.colors.warningText}>
+                      {NO_PATIENT_EMAIL_NOTICE}
+                    </ThemedText>
+                  ) : (
+                    <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                      Will queue copies to{' '}
+                      <ThemedText variant="captionBold" color={theme.colors.text}>
+                        {patientEmailForEncounter}
+                      </ThemedText>{' '}
+                      once encounter is signed.
+                    </ThemedText>
+                  )}
+                </View>
+                <Switch
+                  value={emailDocsOnSign}
+                  onValueChange={setEmailDocsOnSign}
+                  disabled={!hasEncounterPatientEmail || encounterDocBadges.length === 0 || isSigning}
+                  accessibilityLabel="Email signed document copies to patient after sign-off"
+                  testID="sign-dialog-email-docs-switch"
+                />
+              </View>
+              {encounterDocBadges.length > 0 ? (
+                <View style={styles.emailDocBadgesRow}>
+                  {encounterDocBadges.map((docLabel) => (
+                    <Badge key={docLabel} label={docLabel} variant="neutral" size="sm" />
+                  ))}
+                </View>
+              ) : null}
+            </View>
           </View>
         </Modal>
 
@@ -9229,6 +9524,44 @@ export default function ConsultationsScreen() {
               ) : null}
             </View>
 
+            {/* Optional Post-Sign Send Copies via Email Card (Stateless — Unlimited Resends) */}
+            {encounterDocBadges.length > 0 && signedConsultationId ? (
+              <View style={styles.postEncounterEmailCard} testID="post-encounter-email-card">
+                <View style={styles.postEncounterEmailHeader}>
+                  <View style={styles.flex}>
+                    <ThemedText variant="smallBold" color={theme.colors.text}>
+                      Send Signed Document Copies
+                    </ThemedText>
+                    {hasEncounterPatientEmail ? (
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        Recipient: {patientEmailForEncounter}
+                      </ThemedText>
+                    ) : (
+                      <ThemedText variant="caption" color={theme.colors.warningText}>
+                        {NO_PATIENT_EMAIL_NOTICE}
+                      </ThemedText>
+                    )}
+                  </View>
+                  <Button
+                    title="Send Copies via Email"
+                    icon="mail"
+                    variant="ghost"
+                    size="sm"
+                    testID="post-encounter-email-docs-btn"
+                    loading={isDocEmailBusy('post-encounter-bulk-email')}
+                    disabled={!hasEncounterPatientEmail || isDocEmailBusy('post-encounter-bulk-email')}
+                    tooltip={!hasEncounterPatientEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                    onPress={() => handleEmailConsultationBundle('post-encounter-bulk-email')}
+                  />
+                </View>
+                <View style={styles.emailDocBadgesRow}>
+                  {encounterDocBadges.map((docLabel) => (
+                    <Badge key={docLabel} label={docLabel} variant="neutral" size="sm" />
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
             {/* Next in Queue Section */}
             {nextEligiblePatient ? (
               <View style={styles.postEncounterNextQueueCard}>
@@ -9271,6 +9604,18 @@ export default function ConsultationsScreen() {
             )}
           </View>
         </Modal>
+
+        {/* Pre-Download Diagnostic Requisition / Lab Report Preview Dialog */}
+        <LabDocumentPreviewModal
+          visible={Boolean(labDocPreview)}
+          onClose={() => setLabDocPreview(null)}
+          documentKind={labDocPreview?.kind ?? 'Requisition'}
+          order={labDocPreview?.order ?? null}
+          slip={labDocPreview?.slip ?? null}
+          patientEmail={patientEmailForEncounter}
+          dateFormat={dateFormat}
+          timeZoneId={timeZoneId}
+        />
       </ScrollView>
     </ResponsiveLayout>
   );
@@ -10363,5 +10708,66 @@ const styles = StyleSheet.create({
     borderWidth: theme.sizes.borderWidth,
     borderColor: theme.colors.warningBorder,
     marginBottom: theme.spacing.sm,
+  },
+  labCardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+  },
+  docEmailNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.warningBg,
+    borderColor: theme.colors.warningBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm,
+  },
+  signEmailOptionCard: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.border,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  signEmailOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+  },
+  signEmailOptionText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  signEmailOptionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  emailDocBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  postEncounterEmailCard: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderColor: theme.colors.border,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  postEncounterEmailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
   },
 });

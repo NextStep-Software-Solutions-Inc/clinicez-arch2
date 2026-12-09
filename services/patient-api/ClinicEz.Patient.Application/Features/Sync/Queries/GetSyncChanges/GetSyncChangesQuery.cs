@@ -52,7 +52,8 @@ public sealed class GetSyncChangesQueryHandler : IRequestHandler<GetSyncChangesQ
             results,
             changes.Certificates.Select(PatientDocumentMapper.ToDto).ToList(),
             changes.Grants.Select(g => AccessGrantMapper.ToDto(g, names.GetValueOrDefault(g.FacilityId), now)).ToList(),
-            changes.Notifications.Select(PatientDocumentMapper.ToDto).ToList());
+            changes.Notifications.Select(PatientDocumentMapper.ToDto).ToList(),
+            (changes.ReferralLetters ?? []).Select(PatientDocumentMapper.ToDto).ToList());
     }
 
     private static DateTime? ParseCursor(string? cursor)

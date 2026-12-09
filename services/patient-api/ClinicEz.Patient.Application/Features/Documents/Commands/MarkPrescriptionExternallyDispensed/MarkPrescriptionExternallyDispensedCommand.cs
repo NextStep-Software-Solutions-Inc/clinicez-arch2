@@ -60,15 +60,22 @@ public sealed class MarkPrescriptionExternallyDispensedCommandHandler
 
     private readonly IPatientDocumentRepository _documents;
     private readonly IStorageService _storage;
+    private readonly IPatientEncryptionService _encryptionService;
     private readonly IInteropPublisher _publisher;
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _clock;
 
     public MarkPrescriptionExternallyDispensedCommandHandler(
-        IPatientDocumentRepository documents, IStorageService storage, IInteropPublisher publisher, IUnitOfWork unitOfWork, TimeProvider clock)
+        IPatientDocumentRepository documents,
+        IStorageService storage,
+        IPatientEncryptionService encryptionService,
+        IInteropPublisher publisher,
+        IUnitOfWork unitOfWork,
+        TimeProvider clock)
     {
         _documents = documents;
         _storage = storage;
+        _encryptionService = encryptionService;
         _publisher = publisher;
         _unitOfWork = unitOfWork;
         _clock = clock;
@@ -87,20 +94,27 @@ public sealed class MarkPrescriptionExternallyDispensedCommandHandler
 
         var now = _clock.GetUtcNow().UtcDateTime;
         string? receiptKey = null;
-        string? receiptUrl = null;
+        string? receiptBase64 = null;
+        string? receiptFileName = null;
+        string? receiptContentType = null;
 
         if (request.Receipt is { } receipt)
         {
-            receiptKey = $"patients/{request.PatientId}/prescriptions/{request.PrescriptionId}/receipt/{Guid.NewGuid():N}/{PatientFileLimits.SafeFileName(receipt.FileName)}";
-            await _storage.UploadAsync(receipt.Content, receiptKey, receipt.ContentType, cancellationToken);
+            using var memoryStream = new MemoryStream();
+            await receipt.Content.CopyToAsync(memoryStream, cancellationToken);
+            var receiptBytes = memoryStream.ToArray();
+
+            receiptKey = $"patients/{request.PatientId}/prescriptions/{request.PrescriptionId}/receipt/{Guid.NewGuid():N}.cez";
+            var encrypted = await _encryptionService.EncryptAsync(receiptBytes, request.PatientId, cancellationToken);
+            receiptKey = await _storage.SaveEncryptedAsync(receiptKey, encrypted.Ciphertext, cancellationToken);
+
+            receiptBase64 = Convert.ToBase64String(receiptBytes);
+            receiptFileName = PatientFileLimits.SafeFileName(receipt.FileName);
+            receiptContentType = receipt.ContentType;
         }
 
         try
         {
-            if (receiptKey is not null)
-                receiptUrl = await _storage.GeneratePresignedDownloadUrlAsync(
-                    receiptKey, PatientFileLimits.ClinicDownloadWindow, cancellationToken);
-
             prescription.Stage = PrescriptionStage.ExternalDispensed;
             prescription.StageChangedAt = now;
             prescription.DispensedAt = now;
@@ -120,7 +134,10 @@ public sealed class MarkPrescriptionExternallyDispensedCommandHandler
                     ExternalBranchLocation = request.BranchLocation,
                     PharmacistName = request.PharmacistName,
                     OfficialReceiptNumber = request.ReceiptNumber,
-                    ReceiptDocumentUrl = receiptUrl,
+                    ReceiptDocumentUrl = null,
+                    ReceiptDocumentBase64 = receiptBase64,
+                    ReceiptFileName = receiptFileName,
+                    ReceiptContentType = receiptContentType,
                     Notes = request.Notes,
                     DispensedAt = now
                 });

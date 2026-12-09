@@ -1236,6 +1236,19 @@ export function EditPatientModal({
                 );
               })}
             </View>
+            {(hydratedPatient ?? patient)?.verifiedByStaffName || (hydratedPatient ?? patient)?.verifiedAt ? (
+              <ThemedText variant="caption" color={theme.colors.textMuted} style={{ marginTop: theme.spacing.xs }}>
+                {`Last verified${
+                  (hydratedPatient ?? patient)?.verifiedByStaffName
+                    ? ` by ${(hydratedPatient ?? patient)?.verifiedByStaffName}`
+                    : ''
+                }${
+                  (hydratedPatient ?? patient)?.verifiedAt
+                    ? ` on ${new Date((hydratedPatient ?? patient)!.verifiedAt!).toLocaleDateString()}`
+                    : ''
+                }`}
+              </ThemedText>
+            ) : null}
           </View>
 
           {/* Contact & Address Section */}

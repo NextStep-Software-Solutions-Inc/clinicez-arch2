@@ -29,6 +29,8 @@ describe("Direct /join/{code} Zero-Enumeration Security & Routing", () => {
   test("C1.4: joinService validates active code and extracts tenant + facility metadata", async () => {
     // Mock global fetch for validation endpoint
     const originalFetch = globalThis.fetch;
+    const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
     globalThis.fetch = mock(async (url: string | URL | Request) => {
       const urlStr = String(url);
       if (urlStr.includes("VALID123")) {
@@ -70,6 +72,11 @@ describe("Direct /join/{code} Zero-Enumeration Security & Routing", () => {
       expect(invalidRes.message).toContain("Invalid or expired");
     } finally {
       globalThis.fetch = originalFetch;
+      if (originalPortalApiUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      } else {
+        process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+      }
     }
   });
 

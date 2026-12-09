@@ -29,7 +29,7 @@ public sealed class ShareImportConfiguration : IEntityTypeConfiguration<ShareImp
             entity.Property(e => e.ClinicEzId).HasMaxLength(40);
             entity.Property(e => e.QueueNumber).HasMaxLength(20);
             entity.Property(e => e.ItemsJson).HasColumnType("text");
-            entity.Property(e => e.Scopes).HasMaxLength(200);
+            entity.Property(e => e.Scopes).HasMaxLength(512);
 
             entity.HasOne(e => e.Patient)
                 .WithMany()

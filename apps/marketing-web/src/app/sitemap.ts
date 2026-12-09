@@ -1,6 +1,10 @@
 import { MetadataRoute } from "next";
 import { joinApiUrl } from "@shared/safe";
-import { getMarketingBaseUrl, getPortalApiUrl } from "@/utils/urls";
+import {
+  getMarketingBaseUrl,
+  getPortalApiUrl,
+  MissingEnvironmentVariableError,
+} from "@/utils/urls";
 
 export const revalidate = 60;
 
@@ -76,7 +80,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         }
       }
     }
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[sitemap] Configuration error:", err.message);
+    }
     // Gracefully omit dynamic blog URLs when portal-api is unreachable at build time
   }
 

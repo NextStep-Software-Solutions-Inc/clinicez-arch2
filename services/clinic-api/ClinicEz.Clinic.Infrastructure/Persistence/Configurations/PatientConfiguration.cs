@@ -34,7 +34,7 @@ public sealed class PatientConfiguration : IEntityTypeConfiguration<Patient>
             entity.HasKey(e => e.Id);
             entity.Property(e => e.TenantId).IsRequired().HasMaxLength(100);
             entity.Property(e => e.PatientCode).IsRequired().HasMaxLength(30);
-            entity.Property(e => e.ShareGrantScopes).HasMaxLength(200);
+            entity.Property(e => e.ShareGrantScopes).HasMaxLength(512);
             entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.MiddleName).HasMaxLength(100);
@@ -47,6 +47,10 @@ public sealed class PatientConfiguration : IEntityTypeConfiguration<Patient>
             entity.Property(e => e.Occupation).HasMaxLength(100);
             entity.Property(e => e.CivilStatus).HasMaxLength(50);
             entity.Property(e => e.VerificationStatus).HasMaxLength(50);
+            entity.Property(e => e.VerifiedByStaffName).HasMaxLength(150);
+            entity.Property(e => e.IsArchived).HasDefaultValue(false);
+            entity.Property(e => e.ArchivedByStaffName).HasMaxLength(200);
+            entity.Property(e => e.ArchiveReason).HasMaxLength(200);
             entity.Property(e => e.BloodType).HasMaxLength(50);
             entity.Property(e => e.MaidenLastName).HasMaxLength(100);
             entity.Property(e => e.PreferredName).HasMaxLength(100);
@@ -198,6 +202,8 @@ public sealed class PatientConfiguration : IEntityTypeConfiguration<Patient>
             entity.HasIndex(e => new { e.ClinicId, e.ClinicEzId })
                 .HasFilter("\"IsDeleted\" = false");
             entity.HasIndex(e => new { e.ClinicId, e.PatientCode })
+                .HasFilter("\"IsDeleted\" = false");
+            entity.HasIndex(e => new { e.ClinicId, e.IsArchived })
                 .HasFilter("\"IsDeleted\" = false");
             entity.HasIndex(e => e.SearchText)
                 .HasMethod("gin")

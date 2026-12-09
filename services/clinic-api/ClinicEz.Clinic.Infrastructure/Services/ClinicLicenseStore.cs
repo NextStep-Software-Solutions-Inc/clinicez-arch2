@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Features.Settings.Services;
+using ClinicEz.Clinic.Infrastructure.Messaging.Handlers;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
+using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Facility;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 
 namespace ClinicEz.Clinic.Infrastructure.Services;
@@ -18,10 +22,17 @@ namespace ClinicEz.Clinic.Infrastructure.Services;
 public sealed class ClinicLicenseStore : IFacilityLicenseStore, IFacilityRegistry
 {
     private readonly ApplicationDbContext _db;
+    private readonly IInteropPublisher? _publisher;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
-    public ClinicLicenseStore(ApplicationDbContext db)
+    public ClinicLicenseStore(
+        ApplicationDbContext db,
+        IInteropPublisher? publisher = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _db = db;
+        _publisher = publisher;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task<HeldFacilityLicense?> GetAsync(string tenantId, Guid facilityId, CancellationToken ct)
@@ -38,6 +49,8 @@ public sealed class ClinicLicenseStore : IFacilityLicenseStore, IFacilityRegistr
             .FirstOrDefaultAsync(s => s.TenantId == tenantId && s.ClinicId == facilityId && !s.IsDeleted, ct)
             ?? throw new InvalidOperationException($"Clinic {facilityId} of tenant {tenantId} is not provisioned.");
 
+        var wasTeleconsultEnabled = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, _licenseValidator);
+
         settings.LicenseToken = update.LicenseToken;
         settings.EntitlementVersion = update.License.EntitlementVersion;
         settings.PlanTier = update.License.PlanTier;
@@ -45,6 +58,17 @@ public sealed class ClinicLicenseStore : IFacilityLicenseStore, IFacilityRegistr
         settings.LicenseExpiresAt = update.License.ExpiresAtUtc;
         settings.UpdatedAt = DateTime.UtcNow;
         settings.UpdatedBy = "SystemEntitlements";
+
+        var isTeleconsultEnabled = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, _licenseValidator);
+        if (wasTeleconsultEnabled != isTeleconsultEnabled && _publisher != null)
+        {
+            await DirectoryInteropSyncHelper.EnqueueDirectorySnapshotIfVerifiedAndPublishedAsync(
+                _db,
+                _publisher,
+                settings,
+                ct,
+                _licenseValidator);
+        }
 
         await _db.SaveChangesAsync(ct);
     }

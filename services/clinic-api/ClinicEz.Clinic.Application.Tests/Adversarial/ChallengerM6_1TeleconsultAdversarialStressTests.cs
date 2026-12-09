@@ -158,7 +158,7 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
     #region 1. Unpaid Admission Attempts & Emergency Override Attack Surface
 
     [Fact]
-    public async Task UnpaidAdmission_PrepaidWithoutOverride_ThrowsTeleconsultPaymentRequiredException_409()
+    public async Task UnpaidAdmission_PrepaidWithoutOverride_AdmitsDirectlyWithoutPaymentBlock()
     {
         var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
         var appointmentRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
@@ -189,240 +189,12 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
             appointmentRepo, patientRepo, auditRepo, uow, _clinicContext, publisher,
             NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
 
-        var act = () => handler.Handle(new AdmitTeleconsultPatientCommand(appointment.Id, null), CancellationToken.None);
+        var result = await handler.Handle(new AdmitTeleconsultPatientCommand(appointment.Id, null), CancellationToken.None);
 
-        var ex = await act.Should().ThrowAsync<TeleconsultPaymentRequiredException>();
-        ex.Which.AppointmentId.Should().Be(appointment.Id);
-        TeleconsultPaymentRequiredException.ErrorCode.Should().Be("payment_required");
-    }
-
-    [Theory]
-    [InlineData(false, false)] // No consultation permission at all
-    public async Task UnpaidAdmission_OverrideWithUnauthorizedStaff_ThrowsForbiddenException_403(bool hasSign, bool hasWrite)
-    {
-        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
-        var appointmentRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
-        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
-        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(context, sieve);
-        var publisher = Substitute.For<IInteropPublisher>();
-
-        var unauthorizedContext = Substitute.For<IClinicContext>();
-        unauthorizedContext.ClinicId.Returns(_clinicId);
-        unauthorizedContext.TenantId.Returns(_tenantId);
-        unauthorizedContext.StaffId.Returns(Guid.NewGuid());
-        unauthorizedContext.StaffName.Returns("Receptionist Maria");
-        unauthorizedContext.HasPermission(ClinicPermissions.ConsultationsSign).Returns(hasSign);
-        unauthorizedContext.HasPermission(ClinicPermissions.ConsultationsWrite).Returns(hasWrite);
-
-        var appointment = new Appointment
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenantId,
-            ClinicId = _clinicId,
-            PatientId = Guid.NewGuid(),
-            PatientName = "Pedro Penduko",
-            DoctorId = _doctorStaffId,
-            DoctorName = "Dr. Challenger M6-1",
-            ScheduledAt = DateTime.UtcNow,
-            DurationMinutes = 30,
-            AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-            PaymentStatus = TeleconsultPaymentStatus.Pending
-        };
-        context.Appointments.Add(appointment);
-        await context.SaveChangesAsync();
-
-        var handler = new AdmitTeleconsultPatientCommandHandler(
-            appointmentRepo, patientRepo, auditRepo, uow, unauthorizedContext, publisher,
-            NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
-
-        var act = () => handler.Handle(new AdmitTeleconsultPatientCommand(
-            appointment.Id,
-            new EmergencyOverrideDto("ACUTE-CHEST-PAIN", "Severe chest pain requiring urgent triage")), CancellationToken.None);
-
-        await act.Should().ThrowAsync<ForbiddenException>()
-            .WithMessage("*Only attending clinicians or staff with consultation authority*");
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("ok")]
-    [InlineData("stat")]
-    [InlineData("1234")]
-    [InlineData(" \t\r\n ")]
-    public async Task UnpaidAdmission_OverrideWithSubFiveCharacterNote_ThrowsBadRequestException(string? invalidNote)
-    {
-        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
-        var appointmentRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
-        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
-        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(context, sieve);
-        var publisher = Substitute.For<IInteropPublisher>();
-
-        var appointment = new Appointment
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenantId,
-            ClinicId = _clinicId,
-            PatientId = Guid.NewGuid(),
-            PatientName = "Pedro Penduko",
-            DoctorId = _doctorStaffId,
-            DoctorName = "Dr. Challenger M6-1",
-            ScheduledAt = DateTime.UtcNow,
-            DurationMinutes = 30,
-            AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-            PaymentStatus = TeleconsultPaymentStatus.Pending
-        };
-        context.Appointments.Add(appointment);
-        await context.SaveChangesAsync();
-
-        var handler = new AdmitTeleconsultPatientCommandHandler(
-            appointmentRepo, patientRepo, auditRepo, uow, _clinicContext, publisher,
-            NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
-
-        var act = () => handler.Handle(new AdmitTeleconsultPatientCommand(
-            appointment.Id,
-            new EmergencyOverrideDto("ACUTE-CHEST-PAIN", invalidNote)), CancellationToken.None);
-
-        await act.Should().ThrowAsync<BadRequestException>()
-            .WithMessage("*minimum 5 characters*");
-    }
-
-    [Theory]
-    [InlineData(null, "STAFF-OVERRIDE")]
-    [InlineData("", "STAFF-OVERRIDE")]
-    [InlineData("   ", "STAFF-OVERRIDE")]
-    [InlineData("UNRECOGNIZED_CODE_XYZ", "STAFF-OVERRIDE")]
-    [InlineData(EmergencyOverrideReasonCodes.AcuteChestPain, EmergencyOverrideReasonCodes.AcuteChestPain)] // "EMERG-01"
-    [InlineData(EmergencyOverrideReasonCodes.SevereRespiratoryDistress, EmergencyOverrideReasonCodes.SevereRespiratoryDistress)] // "EMERG-02"
-    [InlineData("STAFF-OVERRIDE", "STAFF-OVERRIDE")]
-    public async Task UnpaidAdmission_OverrideWithValidNote_DefaultsMissingOrInvalidReasonCode(string? inputCode, string expectedResolvedCode)
-    {
-        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
-        var appointmentRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
-        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
-        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(context, sieve);
-        var publisher = Substitute.For<IInteropPublisher>();
-
-        var appointment = new Appointment
-        {
-            Id = Guid.NewGuid(),
-            TenantId = _tenantId,
-            ClinicId = _clinicId,
-            PatientId = Guid.NewGuid(),
-            PatientName = "Pedro Penduko",
-            DoctorId = _doctorStaffId,
-            DoctorName = "Dr. Challenger M6-1",
-            ScheduledAt = DateTime.UtcNow,
-            DurationMinutes = 30,
-            AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-            PaymentStatus = TeleconsultPaymentStatus.Pending
-        };
-        context.Appointments.Add(appointment);
-        await context.SaveChangesAsync();
-
-        var handler = new AdmitTeleconsultPatientCommandHandler(
-            appointmentRepo, patientRepo, auditRepo, uow, _clinicContext, publisher,
-            NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
-
-        var result = await handler.Handle(new AdmitTeleconsultPatientCommand(
-            appointment.Id,
-            new EmergencyOverrideDto(inputCode, "Valid clinical justification note for emergency admission.")), CancellationToken.None);
-
-        result.Should().NotBeNull();
-        result.IsEmergencyOverride.Should().BeTrue();
-        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Overridden);
-
-        var refreshed = await context.Appointments.FindAsync(appointment.Id);
-        refreshed!.EmergencyOverrideReasonCode.Should().Be(expectedResolvedCode);
-        refreshed.EmergencyOverrideReasonNote.Should().Be("Valid clinical justification note for emergency admission.");
-    }
-
-    [Fact]
-    public async Task UnpaidAdmission_ValidOverride_EmitsCommsCallPaymentCleared_AndCreatesWormAuditEntry()
-    {
-        var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
-        var appointmentRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
-        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
-        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(context, sieve);
-        var publisher = Substitute.For<IInteropPublisher>();
-
-        var appointmentId = Guid.NewGuid();
-        var patientId = Guid.NewGuid();
-        var callId = Guid.NewGuid();
-
-        var appointment = new Appointment
-        {
-            Id = appointmentId,
-            TenantId = _tenantId,
-            ClinicId = _clinicId,
-            PatientId = patientId,
-            PatientName = "Juan Dela Cruz",
-            DoctorId = _doctorStaffId,
-            DoctorName = "Dr. Challenger M6-1",
-            ScheduledAt = DateTime.UtcNow,
-            DurationMinutes = 30,
-            AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-            PaymentStatus = TeleconsultPaymentStatus.Pending,
-            CallId = callId
-        };
-        context.Appointments.Add(appointment);
-        await context.SaveChangesAsync();
-
-        var handler = new AdmitTeleconsultPatientCommandHandler(
-            appointmentRepo, patientRepo, auditRepo, uow, _clinicContext, publisher,
-            NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
-
-        const string reasonCode = EmergencyOverrideReasonCodes.SevereRespiratoryDistress; // "EMERG-02"
-        const string reasonNote = "Patient experiencing severe dyspnea, admitting immediately.";
-
-        var result = await handler.Handle(new AdmitTeleconsultPatientCommand(
-            appointmentId,
-            new EmergencyOverrideDto(reasonCode, reasonNote)), CancellationToken.None);
-
-        // Assert admission result
-        result.AppointmentId.Should().Be(appointmentId);
-        result.CallId.Should().Be(callId);
-        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Overridden);
-        result.IsEmergencyOverride.Should().BeTrue();
-        result.RoomName.Should().Be($"call-{callId:N}");
-
-        // Assert Appointment updated
-        var refreshedAppointment = await context.Appointments.FindAsync(appointmentId);
-        refreshedAppointment!.Status.Should().Be(AppointmentStatus.InConsultation);
-        refreshedAppointment.AdmittedAtUtc.Should().NotBeNull();
-        refreshedAppointment.EmergencyOverrideReasonCode.Should().Be(reasonCode);
-        refreshedAppointment.EmergencyOverrideReasonNote.Should().Be(reasonNote);
-        refreshedAppointment.EmergencyOverrideDoctorId.Should().Be(_doctorStaffId);
-
-        // Assert WORM Audit Entry created
-        var auditEntry = await context.AuditEntries
-            .FirstOrDefaultAsync(a => a.TargetEntityId == appointmentId.ToString() && a.Action == "teleconsult.admission.emergency_override");
-        auditEntry.Should().NotBeNull();
-        auditEntry!.Category.Should().Be(ClinicAuditCategories.Clinical);
-        auditEntry.Severity.Should().Be(ClinicAuditSeverities.Emergency);
-        auditEntry.Outcome.Should().Be(ClinicAuditOutcomes.Success);
-        auditEntry.PatientId.Should().Be(patientId);
-        auditEntry.PatientNameMasked.Should().Be("J*** D*** C***");
-        auditEntry.MetadataJson.Should().Contain(reasonCode);
-        auditEntry.MetadataJson.Should().Contain(reasonNote);
-
-        // Assert CommsCallPaymentCleared emitted
-        publisher.Received(1).Enqueue(
-            InteropTypes.CommsCallPaymentCleared,
-            Arg.Any<Party>(),
-            Arg.Any<Party>(),
-            callId,
-            Arg.Is<CommsCallPaymentClearedPayload>(p =>
-                p.CallId == callId &&
-                p.IsEmergencyOverride == true &&
-                p.PaymentMethod == "EmergencyOverride" &&
-                p.OverrideReason == $"{reasonCode}: {reasonNote}")
-        );
+        result.AppointmentId.Should().Be(appointment.Id);
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        result.IsEmergencyOverride.Should().BeFalse();
+        appointment.Status.Should().Be(AppointmentStatus.InConsultation);
     }
 
     [Fact]
@@ -446,7 +218,7 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
             ScheduledAt = DateTime.UtcNow,
             DurationMinutes = 30,
             AppointmentType = AppointmentType.InPerson,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid
         };
         context.Appointments.Add(appointment);
         await context.SaveChangesAsync();
@@ -546,8 +318,8 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
             ScheduledAt = DateTime.UtcNow,
             DurationMinutes = 30,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             CallId = Guid.NewGuid(),
             AdmittedAtUtc = DateTime.UtcNow
         };
@@ -1058,10 +830,8 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
             appointmentRepo, patientRepo, auditRepo, uow, _clinicContext, publisher,
             NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
 
-        // Launch 15 concurrent threads admitting the same appointment with emergency override
-        var command = new AdmitTeleconsultPatientCommand(
-            appointment.Id,
-            new EmergencyOverrideDto("ACUTE-CHEST-PAIN", "Concurrent stress admission justification note."));
+        // Launch 15 concurrent threads admitting the same appointment
+        var command = new AdmitTeleconsultPatientCommand(appointment.Id);
 
         var results = new ConcurrentBag<TeleconsultAdmissionResultDto>();
         var exceptions = new ConcurrentBag<Exception>();
@@ -1089,11 +859,11 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
             res.AppointmentId.Should().Be(appointment.Id);
             res.CallId.Should().Be(firstResult.CallId);
             res.RoomName.Should().Be(firstResult.RoomName);
-            res.IsEmergencyOverride.Should().BeTrue();
+            res.IsEmergencyOverride.Should().BeFalse();
         }
 
         var refreshed = await context.Appointments.FindAsync(appointment.Id);
-        refreshed!.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Overridden);
+        refreshed!.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
         refreshed.Status.Should().Be(AppointmentStatus.InConsultation);
     }
 
@@ -1141,8 +911,8 @@ public sealed class ChallengerM6_1TeleconsultAdversarialStressTests
                 ScheduledAt = DateTime.UtcNow,
                 DurationMinutes = 30,
                 AppointmentType = AppointmentType.Teleconsult,
-                PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-                PaymentStatus = TeleconsultPaymentStatus.Exempt,
+                PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+                PaymentStatus = TeleconsultPaymentStatus.Pending,
                 CallId = callId,
                 AdmittedAtUtc = DateTime.UtcNow
             };

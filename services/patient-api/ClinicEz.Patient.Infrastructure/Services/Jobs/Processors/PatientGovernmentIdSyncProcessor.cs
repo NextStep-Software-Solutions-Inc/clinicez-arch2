@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using ClinicEz.Patient.Application.Common.Constants;
 using ClinicEz.Patient.Domain.Entities;
@@ -31,7 +32,12 @@ internal sealed class GovernmentIdPayload
     public string? Tin { get; set; }
     public string? SeniorCitizenId { get; set; }
     public string? PwdIdNumber { get; set; }
+    public string? DisabilityType { get; set; }
+    public string? HmoProvider { get; set; }
     public string? HmoPolicyNumber { get; set; }
+    public string? HmoPlanType { get; set; }
+    public string? HmoCoverageStart { get; set; }
+    public string? HmoCoverageEnd { get; set; }
     public string? SponsorPin { get; set; }
     public string? SponsorLastName { get; set; }
     public string? SponsorFirstName { get; set; }
@@ -87,22 +93,29 @@ internal sealed class PatientGovernmentIdSyncProcessor
 
     protected override PatientGovernmentId CreateFromPayload(GovernmentIdPayload p)
     {
+        var issuedAt = p.IssuedAt ?? ParseDate(p.HmoCoverageStart);
+        var expiresAt = p.ExpiresAt ?? ParseDate(p.HmoCoverageEnd);
+
         // If mobile sends explicit IdType+IdNumber, use that directly
         if (p.IdType is not null && p.IdNumber is not null)
         {
+            var explicitType = Enum.TryParse<GovernmentIdType>(p.IdType, true, out var t) ? t : GovernmentIdType.PhilSys;
             return new()
             {
                 ClientId = p.ClientId, PatientId = p.PatientId,
-                IdType = Enum.TryParse<GovernmentIdType>(p.IdType, true, out var t) ? t : GovernmentIdType.PhilSys,
-                IdNumber = p.IdNumber, IssuedAt = p.IssuedAt, ExpiresAt = p.ExpiresAt,
-                PhilhealthCategory = p.PhilhealthCategory,
-                SponsorPin = p.SponsorPin,
-                SponsorLastName = p.SponsorLastName,
-                SponsorFirstName = p.SponsorFirstName,
-                SponsorMiddleName = p.SponsorMiddleName,
-                SponsorSuffix = p.SponsorSuffix,
-                SponsorDob = p.SponsorDob,
-                SponsorRelationship = p.SponsorRelationship
+                IdType = explicitType,
+                IdNumber = p.IdNumber, IssuedAt = issuedAt, ExpiresAt = expiresAt,
+                PhilhealthCategory = explicitType == GovernmentIdType.PhilHealth ? p.PhilhealthCategory : null,
+                SponsorPin = explicitType == GovernmentIdType.PhilHealth ? p.SponsorPin : null,
+                SponsorLastName = explicitType == GovernmentIdType.PhilHealth ? p.SponsorLastName : null,
+                SponsorFirstName = explicitType == GovernmentIdType.PhilHealth ? p.SponsorFirstName : null,
+                SponsorMiddleName = explicitType == GovernmentIdType.PhilHealth ? p.SponsorMiddleName : null,
+                SponsorSuffix = explicitType == GovernmentIdType.PhilHealth ? p.SponsorSuffix : null,
+                SponsorDob = explicitType == GovernmentIdType.PhilHealth ? p.SponsorDob : null,
+                SponsorRelationship = explicitType == GovernmentIdType.PhilHealth ? p.SponsorRelationship : null,
+                DisabilityType = explicitType == GovernmentIdType.PWD ? p.DisabilityType : null,
+                HmoProvider = explicitType == GovernmentIdType.HMO ? p.HmoProvider : null,
+                HmoPlanType = explicitType == GovernmentIdType.HMO ? p.HmoPlanType : null,
             };
         }
         // Otherwise use the first non-null ID from the flat record
@@ -111,6 +124,8 @@ internal sealed class PatientGovernmentIdSyncProcessor
         {
             ClientId = p.ClientId, PatientId = p.PatientId,
             IdType = type, IdNumber = number ?? string.Empty,
+            IssuedAt = type == GovernmentIdType.HMO ? issuedAt : null,
+            ExpiresAt = type == GovernmentIdType.HMO ? expiresAt : null,
             PhilhealthCategory = type == GovernmentIdType.PhilHealth ? p.PhilhealthCategory : null,
             SponsorPin = type == GovernmentIdType.PhilHealth ? p.SponsorPin : null,
             SponsorLastName = type == GovernmentIdType.PhilHealth ? p.SponsorLastName : null,
@@ -118,18 +133,24 @@ internal sealed class PatientGovernmentIdSyncProcessor
             SponsorMiddleName = type == GovernmentIdType.PhilHealth ? p.SponsorMiddleName : null,
             SponsorSuffix = type == GovernmentIdType.PhilHealth ? p.SponsorSuffix : null,
             SponsorDob = type == GovernmentIdType.PhilHealth ? p.SponsorDob : null,
-            SponsorRelationship = type == GovernmentIdType.PhilHealth ? p.SponsorRelationship : null
+            SponsorRelationship = type == GovernmentIdType.PhilHealth ? p.SponsorRelationship : null,
+            DisabilityType = type == GovernmentIdType.PWD ? p.DisabilityType : null,
+            HmoProvider = type == GovernmentIdType.HMO ? p.HmoProvider : null,
+            HmoPlanType = type == GovernmentIdType.HMO ? p.HmoPlanType : null,
         };
     }
 
     protected override void ApplyUpdate(PatientGovernmentId e, GovernmentIdPayload p)
     {
+        var issuedAt = p.IssuedAt ?? ParseDate(p.HmoCoverageStart);
+        var expiresAt = p.ExpiresAt ?? ParseDate(p.HmoCoverageEnd);
+
         if (p.IdType is not null && p.IdNumber is not null)
         {
             e.IdType = Enum.TryParse<GovernmentIdType>(p.IdType, true, out var t) ? t : e.IdType;
             e.IdNumber = p.IdNumber;
-            e.IssuedAt = p.IssuedAt;
-            e.ExpiresAt = p.ExpiresAt;
+            e.IssuedAt = issuedAt;
+            e.ExpiresAt = expiresAt;
             if (e.IdType == GovernmentIdType.PhilHealth)
             {
                 e.PhilhealthCategory = p.PhilhealthCategory;
@@ -140,6 +161,15 @@ internal sealed class PatientGovernmentIdSyncProcessor
                 e.SponsorSuffix = p.SponsorSuffix;
                 e.SponsorDob = p.SponsorDob;
                 e.SponsorRelationship = p.SponsorRelationship;
+            }
+            else if (e.IdType == GovernmentIdType.PWD)
+            {
+                e.DisabilityType = p.DisabilityType;
+            }
+            else if (e.IdType == GovernmentIdType.HMO)
+            {
+                e.HmoProvider = p.HmoProvider;
+                e.HmoPlanType = p.HmoPlanType;
             }
             return;
         }
@@ -157,6 +187,28 @@ internal sealed class PatientGovernmentIdSyncProcessor
             e.SponsorDob = p.SponsorDob;
             e.SponsorRelationship = p.SponsorRelationship;
         }
+        else if (type == GovernmentIdType.PWD)
+        {
+            e.DisabilityType = p.DisabilityType;
+        }
+        else if (type == GovernmentIdType.HMO)
+        {
+            e.IssuedAt = issuedAt;
+            e.ExpiresAt = expiresAt;
+            e.HmoProvider = p.HmoProvider;
+            e.HmoPlanType = p.HmoPlanType;
+        }
+    }
+
+    private static DateOnly? ParseDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+            return iso;
+        return DateOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
     }
 
     private static (GovernmentIdType type, string? number) ResolveFirstId(GovernmentIdPayload p)

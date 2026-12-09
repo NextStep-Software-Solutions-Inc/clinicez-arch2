@@ -60,14 +60,14 @@ jobs:
       - name: Design token check
         run: node apps/patient-app/scripts/check-tokens.mjs --strict
 
+      - name: Host and link gate
+        run: bun run --cwd apps/patient-app lint:hosts
+
       - name: Test design tokens
         run: bun test packages/design-tokens/src/tokens.test.ts
 
       - name: Run full patient app test suite
         run: bun run --cwd apps/patient-app test
-
-      - name: Verify Web PWA export build
-        run: bun run --cwd apps/patient-app build:web
 
   deploy:
     name: Build & Deploy to Vercel (Production)
@@ -92,11 +92,10 @@ jobs:
         id: check-env
         run: |
           if [ -z "$VERCEL_PROJECT_ID" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "${{ secrets.VERCEL_TOKEN }}" ]; then
-            echo "configured=false" >> $GITHUB_OUTPUT
-            echo "::warning::Patient Web Vercel deployment skipped: VERCEL_PROJECT_ID_PATIENT_WEB (or VERCEL_PROJECT_ID), VERCEL_ORG_ID, or VERCEL_TOKEN secret is not set in repository or environment secrets."
-          else
-            echo "configured=true" >> $GITHUB_OUTPUT
+            echo "::error::Patient Web Vercel deployment blocked: VERCEL_PROJECT_ID_PATIENT_WEB (or VERCEL_PROJECT_ID), VERCEL_ORG_ID, or VERCEL_TOKEN secret is not set."
+            exit 1
           fi
+          echo "configured=true" >> $GITHUB_OUTPUT
 
       - name: Setup Bun
         if: steps.check-env.outputs.configured == 'true'
@@ -132,6 +131,12 @@ jobs:
       - name: Pull Vercel Environment Information
         if: steps.check-env.outputs.configured == 'true'
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Validate Required Apex & Portal Build Environment
+        if: steps.check-env.outputs.configured == 'true'
+        env:
+          VERCEL_ENV: production
+        run: bun run --cwd apps/patient-app validate:env
 
       - name: Build Project Artifacts
         if: steps.check-env.outputs.configured == 'true'

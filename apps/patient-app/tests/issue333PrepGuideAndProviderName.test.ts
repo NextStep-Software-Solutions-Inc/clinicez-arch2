@@ -56,6 +56,7 @@ describe('Issue #333: Patient Portal Prep Guide & Confirmed Appointment Physicia
     expect(resolveDisplayProviderName('  Dr. Justine Mae Tabasan  ', 'confirmed')).toBe(
       'Dr. Justine Mae Tabasan',
     );
+    expect(resolveDisplayProviderName('MD Elena Mendoza', 'confirmed')).toBe('Dr. Elena Mendoza');
     expect(resolveDisplayProviderName('', 'pending')).toBe('To be assigned');
     expect(resolveDisplayProviderName('   ', 'pending')).toBe('To be assigned');
     expect(resolveDisplayProviderName('', 'confirmed')).toBe('Attending Physician');
@@ -117,27 +118,19 @@ describe('Issue #333: Patient Portal Prep Guide & Confirmed Appointment Physicia
     expect(guide.items.some((i) => i.subtitle.includes('Dr. Justine Mae Tabasan'))).toBe(true);
   });
 
-  test('Prep Guide button is wired to VisitPrepGuideModal on both web and native Appointments screens', () => {
+  test('Unbacked hardcoded Prep Guide and Pre-Visit Checklist UI is omitted from Appointments and AppointmentDetail screens', () => {
     for (const screenPath of [
       'navigation/screens/Appointments.screen.tsx',
       'navigation/screens/Appointments.screen.web.tsx',
+      'components/appointments/UpcomingAppointmentCard.tsx',
+      'navigation/screens/appointments/AppointmentDetail.screen.tsx',
     ]) {
       const src = readAppFile(screenPath);
-      expect(src.includes("import VisitPrepGuideModal from '../../components/appointments/VisitPrepGuideModal'")).toBe(true);
-      expect(src.includes('const [prepGuideAppointment, setPrepGuideAppointment] = useState<AppointmentItem | null>(null);')).toBe(true);
-      expect(src.includes('onPrepGuidePress={() => setPrepGuideAppointment(item)}')).toBe(true);
-      expect(src.includes('<VisitPrepGuideModal')).toBe(true);
-      expect(src.includes('handleCardPress(appt.id)')).toBe(true);
+      expect(src.includes('VisitPrepGuideModal')).toBe(false);
+      expect(src.includes('onPrepGuidePress')).toBe(false);
+      expect(src.includes('buildVisitPrepGuide')).toBe(false);
+      expect(src.includes('Pre-Visit Checklist')).toBe(false);
     }
-
-    const modalSrc = readAppFile('components/appointments/VisitPrepGuideModal.tsx');
-    expect(modalSrc.includes('useClinicalEmpathyTheme')).toBe(true);
-    expect(modalSrc.includes("e.key === 'Escape'")).toBe(true);
-    expect(modalSrc.includes('accessibilityRole="checkbox"')).toBe(true);
-    expect(modalSrc.includes('View Details')).toBe(true);
-    expect(modalSrc.includes('Got It')).toBe(true);
-    // Token hygiene: no raw hex literals in modal component
-    expect(/#[0-9a-fA-F]{3,8}\b/.test(modalSrc)).toBe(false);
   });
 
   test('UpcomingAppointmentCard, PastAppointmentCard, and AppointmentDetail use resolveDisplayProviderName', () => {

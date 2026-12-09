@@ -32,6 +32,8 @@ const FORBIDDEN_CONSTANTS = [
 
 const URL_PATTERN = /https?:\/\/(?!\$\{)(?!www\.w3\.org\/)[^\s'"`)]+/i;
 const LOCAL_PATTERN = /\b(localhost|127\.0\.0\.1|0\.0\.0\.0)\b/i;
+const HARDCODED_DOMAIN_PATTERN = /\b(?:portal|clinic|patient|api)?\.?clinicez\.(?:com|ph|net|app|dev|io)\b/i;
+const OBFUSCATED_DOMAIN_JOIN_PATTERN = /\[\s*['"][^'"]+['"]\s*,\s*['"]clinicez['"]/i;
 
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {
@@ -80,6 +82,9 @@ for (const file of files) {
     const where = `${relative(root, file).split(sep).join('/')}:${index + 1}`;
     if (URL_PATTERN.test(line)) problems.push(`${where}  hardcoded URL: ${line.trim()}`);
     else if (LOCAL_PATTERN.test(line)) problems.push(`${where}  hardcoded local address: ${line.trim()}`);
+    else if (HARDCODED_DOMAIN_PATTERN.test(line) || OBFUSCATED_DOMAIN_JOIN_PATTERN.test(line)) {
+      problems.push(`${where}  hardcoded deployment domain: ${line.trim()}`);
+    }
     for (const name of FORBIDDEN_CONSTANTS) {
       if (line.includes(name)) problems.push(`${where}  ${name} was replaced by the PhilHealth Catalog`);
     }

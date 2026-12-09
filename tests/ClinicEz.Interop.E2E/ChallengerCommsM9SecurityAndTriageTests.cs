@@ -52,9 +52,9 @@ namespace ClinicEz.Interop.E2E;
 ///  2. Emergency Screening Gate (Confirmation requirement, Zero storage on emergency, Reopen emergency block)
 ///  3. Mandatory Disposition Gate (Permission check, Valid decline codes, Public response requirement, Internal note isolation)
 ///  4. Reopen Lifecycle Limit Guard (Terminal-only reopen, Single reopen limit, Revoked grant on reopen)
-///  5. Teleconsult Payment Gate (Prepaid payment blocking, Non-prepaid allowance)
-///  6. PhilHealth Konsulta YAKAP Auto-Exemption (Active enlistment exemption, Expired/pending non-exemption)
-///  7. Audited Emergency Overrides (Signing authority check, Valid reason code check, Reason length check, WORM audit logging)
+///  5. Teleconsult Direct Admission (Unpaid Prepaid and Postpaid admit without payment gating)
+///  6. PhilHealth Konsulta YAKAP Decoupling (Active or expired enlistments never auto-exempt teleconsults)
+///  7. Non-Teleconsult Admission Guard (InPerson appointments rejected by teleconsult admission handler)
 ///  8. Zero PHI Push Notification Delivery (Internal message dropping, Generic push format, Zero diagnostic text)
 /// </summary>
 public class ChallengerCommsM9SecurityAndTriageTests
@@ -676,11 +676,11 @@ public class ChallengerCommsM9SecurityAndTriageTests
     }
 
     // =========================================================================
-    // 5 & 7. Teleconsult Payment Gate & Audited Emergency Overrides
+    // 5 & 7. Teleconsult Direct Admission & Modality Validation
     // =========================================================================
 
     [Fact]
-    public async Task Challenger_EmergencyOverride_WhenCallerLacksSigningAuthority_StrictlyThrowsForbidden()
+    public async Task Challenger_TeleconsultAdmission_UnpaidPrepaidAdmitsWithoutSigningAuthorityOrPaymentGate()
     {
         await using var cell = new TestCell();
         var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-challenger", "Challenger Clinic"));
@@ -721,85 +721,72 @@ public class ChallengerCommsM9SecurityAndTriageTests
             apptRepo, patRepo, auditRepo, unitOfWork, context, publisher,
             NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
 
-        var overrideDto = new EmergencyOverrideDto(
-            ReasonCode: EmergencyOverrideReasonCodes.AcuteChestPain,
-            ReasonNote: "Emergency override attempt without doctor signing permission");
+        var result = await handler.Handle(new AdmitTeleconsultPatientCommand(appointmentId), CancellationToken.None);
 
-        var act = async () => await handler.Handle(new AdmitTeleconsultPatientCommand(appointmentId, overrideDto), CancellationToken.None);
-        var ex = await act.Should().ThrowAsync<ForbiddenException>();
-        ex.WithMessage("*Only attending clinicians or doctors with signing authority can authorize emergency clinical overrides*");
+        result.Should().NotBeNull();
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        result.IsEmergencyOverride.Should().BeFalse();
+        result.RoomName.Should().StartWith("call-");
     }
 
     [Fact]
-    public async Task Challenger_EmergencyOverride_WhenReasonCodeInvalidOrReasonTooShort_ThrowsBadRequest()
+    public async Task Challenger_TeleconsultAdmission_WhenAppointmentIsNotTeleconsult_ThrowsBadRequest()
     {
         await using var cell = new TestCell();
         var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-challenger", "Challenger Clinic"));
         var doctorId = Guid.NewGuid();
         var patientId = Guid.NewGuid();
-        var appt1 = Guid.NewGuid();
-        var appt2 = Guid.NewGuid();
+        var inPersonApptId = Guid.NewGuid();
 
         await cell.Clinic.DbAsync(async db =>
         {
-            db.Appointments.AddRange(
-                new ClinicAppointment
-                {
-                    Id = appt1,
-                    TenantId = clinic.Tenant,
-                    ClinicId = clinic.Id,
-                    PatientId = patientId,
-                    PatientName = "Patient One",
-                    DoctorId = doctorId,
-                    ScheduledAt = DateTime.UtcNow,
-                    AppointmentType = AppointmentType.Teleconsult,
-                    PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-                    PaymentStatus = TeleconsultPaymentStatus.Pending
-                },
-                new ClinicAppointment
-                {
-                    Id = appt2,
-                    TenantId = clinic.Tenant,
-                    ClinicId = clinic.Id,
-                    PatientId = patientId,
-                    PatientName = "Patient Two",
-                    DoctorId = doctorId,
-                    ScheduledAt = DateTime.UtcNow,
-                    AppointmentType = AppointmentType.Teleconsult,
-                    PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-                    PaymentStatus = TeleconsultPaymentStatus.Pending
-                });
+            db.Appointments.Add(new ClinicAppointment
+            {
+                Id = inPersonApptId,
+                TenantId = clinic.Tenant,
+                ClinicId = clinic.Id,
+                PatientId = patientId,
+                PatientName = "In-Person Patient",
+                DoctorId = doctorId,
+                ScheduledAt = DateTime.UtcNow,
+                AppointmentType = AppointmentType.InPerson,
+                PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+                PaymentStatus = TeleconsultPaymentStatus.Pending
+            });
             await db.SaveChangesAsync();
             return true;
         });
 
-        // 1. Invalid / unrecognized reason code throws BadRequestException
-        var invalidCodeDto = new EmergencyOverrideDto(
-            ReasonCode: "INVALID_UNRECOGNIZED_CODE",
-            ReasonNote: "Substantive clinical justification here");
-
-        var act1 = () => cell.Clinic.SendAsync(
+        var act = () => cell.Clinic.SendAsync(
             clinic.Tenant,
             clinic.Id,
-            new AdmitTeleconsultPatientCommand(appt1, invalidCodeDto),
+            new AdmitTeleconsultPatientCommand(inPersonApptId),
             staffId: doctorId);
 
-        await act1.Should().ThrowAsync<BadRequestException>()
-            .WithMessage("*is not a recognized statutory reason code*");
+        await act.Should().ThrowAsync<BadRequestException>()
+            .WithMessage("*not a teleconsultation*");
+    }
 
-        // 2. Reason note shorter than 5 chars throws BadRequestException
-        var shortNoteDto = new EmergencyOverrideDto(
-            ReasonCode: EmergencyOverrideReasonCodes.AcuteChestPain,
-            ReasonNote: "pain"); // Only 4 chars!
-
-        var act2 = () => cell.Clinic.SendAsync(
-            clinic.Tenant,
-            clinic.Id,
-            new AdmitTeleconsultPatientCommand(appt2, shortNoteDto),
-            staffId: doctorId);
-
-        await act2.Should().ThrowAsync<BadRequestException>()
-            .WithMessage("*minimum 5 characters*");
+    private static async Task EnableTeleconsultLicenseAsync(TestCell cell, Fac clinic)
+    {
+        var token = new ClinicEz.Shared.Licensing.FacilityLicenseSigner().SignLicense(new ClinicEz.Shared.Licensing.FacilityLicensePayload
+        {
+            FacilityId = clinic.Id,
+            TenantId = clinic.Tenant,
+            FacilityName = clinic.Name,
+            FacilityType = nameof(FacilityType.Clinic),
+            PlanTier = "Pro",
+            EnabledFeatures = [ClinicEz.Shared.Licensing.FacilityFeatureKeys.Teleconsultation],
+            ExpiresAtUtc = DateTime.UtcNow.AddYears(1)
+        });
+        await cell.Clinic.DbAsync(async db =>
+        {
+            var settings = await db.Settings.IgnoreQueryFilters().FirstAsync(s => s.ClinicId == clinic.Id);
+            settings.LicenseToken = token;
+            settings.EnableTeleconsultation = true;
+            await db.SaveChangesAsync();
+            return 0;
+        });
     }
 
     [Fact]
@@ -807,6 +794,7 @@ public class ChallengerCommsM9SecurityAndTriageTests
     {
         await using var cell = new TestCell();
         var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-challenger", "Challenger Clinic"));
+        await EnableTeleconsultLicenseAsync(cell, clinic);
         var doctorId = Guid.NewGuid();
         var patientId = Guid.NewGuid();
         var apptPostpaid = Guid.NewGuid();
@@ -843,14 +831,15 @@ public class ChallengerCommsM9SecurityAndTriageTests
     }
 
     // =========================================================================
-    // 6. PhilHealth Konsulta YAKAP Auto-Exemption
+    // 6. PhilHealth Konsulta YAKAP Decoupling
     // =========================================================================
 
     [Fact]
-    public async Task Challenger_YakapAutoExemption_WhenEnlistmentExpiredOrPending_DoesNotExempt()
+    public async Task Challenger_YakapDecoupled_ExpiredEnlistmentStillAdmitsWithoutExemptMutation()
     {
         await using var cell = new TestCell();
         var clinic = await cell.ProvisionAsync(Fac.Clinic("tenant-challenger", "Challenger Clinic"));
+        await EnableTeleconsultLicenseAsync(cell, clinic);
         var doctorId = Guid.NewGuid();
         var patientExpiredId = Guid.NewGuid();
         var apptExpired = Guid.NewGuid();
@@ -870,7 +859,7 @@ public class ChallengerCommsM9SecurityAndTriageTests
                 PhilHealthNumber = "12-999999999-1"
             };
 
-            // Enlistment for 2025 (Expired relative to encounter in 2026!)
+            // Enlistment for 2025 (Expired relative to encounter in 2026)
             patientExpired.AddOrRenewYakapEnlistment(new PatientYakapEnlistment
             {
                 TenantId = clinic.Tenant,
@@ -902,16 +891,17 @@ public class ChallengerCommsM9SecurityAndTriageTests
             return true;
         });
 
-        // Act: Admit teleconsult for patient with EXPIRED enlistment -> Must NOT auto-exempt!
-        var act = () => cell.Clinic.SendAsync(
+        // Act: Admit teleconsult directly without YAKAP exemption or payment gate
+        var result = await cell.Clinic.SendAsync(
             clinic.Tenant,
             clinic.Id,
             new AdmitTeleconsultPatientCommand(apptExpired),
             staffId: doctorId);
 
-        // Blocks with HTTP 409 payment_required
-        var ex = await act.Should().ThrowAsync<TeleconsultPaymentRequiredException>();
-        ex.Which.AppointmentId.Should().Be(apptExpired);
+        result.Should().NotBeNull();
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        result.IsEmergencyOverride.Should().BeFalse();
+        result.RoomName.Should().StartWith("call-");
     }
 
     // =========================================================================

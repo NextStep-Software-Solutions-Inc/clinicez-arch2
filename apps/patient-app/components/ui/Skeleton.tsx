@@ -4,16 +4,18 @@ import ThemedView from './ThemedView';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
 interface SkeletonProps {
+  testID?: string;
   width?: number | string;
   height?: number;
   radius?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-export function Skeleton({ width = '100%', height = 16, radius, style }: SkeletonProps) {
+export function Skeleton({ testID, width = '100%', height = 16, radius, style }: SkeletonProps) {
   const { colors, radii } = useAppTheme();
   return (
     <ThemedView
+      testID={testID}
       style={[
         {
           width: width as any,

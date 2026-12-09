@@ -13,7 +13,9 @@ public sealed record OrganizationSummaryDto(
     int ActiveMemberCount,
     string RequiredShareFieldsJson,
     string RolesJson,
-    string? MembershipStatus = null);
+    string? MembershipStatus = null,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public sealed record OrganizationRoleDto(
     Guid Id,
@@ -37,7 +39,9 @@ public sealed record OrganizationDetailDto(
     string RolesJson,
     int FeaturedScore,
     int ActiveMemberCount,
-    IReadOnlyList<ClinicSummaryDto> LinkedClinics);
+    IReadOnlyList<ClinicSummaryDto> LinkedClinics,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public sealed record ClinicSummaryDto(
     Guid Id,
@@ -54,7 +58,14 @@ public sealed record ClinicSummaryDto(
     int ActiveMemberCount,
     string? MembershipStatus = null,
     bool IsGated = false,
-    bool IsUnlocked = true);
+    bool IsUnlocked = true,
+    bool SupportsTeleconsult = false,
+    bool IsClinicOnline = true,
+    string DeploymentMode = "SharedCloud",
+    int MaxActiveBookingsPerPatient = 2,
+    int MaxAdvanceBookingDays = 30,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public sealed record ClinicHealthcareProviderDto(
     Guid Id,
@@ -90,7 +101,15 @@ public sealed record ClinicDetailDto(
     IReadOnlyList<OrganizationSummaryDto> LinkedOrganizations,
     string? MembershipStatus,
     bool IsGated = false,
-    bool IsUnlocked = true);
+    bool IsUnlocked = true,
+    string? OperatingHours = null,
+    bool SupportsTeleconsult = false,
+    bool IsClinicOnline = true,
+    string DeploymentMode = "SharedCloud",
+    int MaxActiveBookingsPerPatient = 2,
+    int MaxAdvanceBookingDays = 30,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public sealed record DiscoveryPagedDto<T>(
     IReadOnlyList<T> Items,

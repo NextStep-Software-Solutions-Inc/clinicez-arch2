@@ -121,19 +121,19 @@ public class Tier1_AppointmentModalityAndSettingsTests
     }
 
     [Fact]
-    public void F2_T4_ValidUpdate_PaymentPolicyToExempt_UpdatesSuccessfully()
+    public void F2_T4_ValidUpdate_PaymentPolicyToPostpaid_UpdatesSuccessfully()
     {
         var current = new FacilityTeleconsultSettingsDto(_clinicId, _tenantId);
         var cmd = new UpdateFacilityTeleconsultSettingsCommand(
             TeleconsultRecordingPolicy: null,
             TeleconsultRecordingRetentionDays: null,
             TeleconsultRecordingConsentRequired: null,
-            TeleconsultPaymentPolicy: "Exempt",
+            TeleconsultPaymentPolicy: "Postpaid",
             TeleconsultDefaultFee: null);
 
         var updated = FacilitySettingsEngine.ApplyUpdate(current, cmd);
 
-        updated.TeleconsultPaymentPolicy.Should().Be("Exempt");
+        updated.TeleconsultPaymentPolicy.Should().Be("Postpaid");
     }
 
     [Fact]

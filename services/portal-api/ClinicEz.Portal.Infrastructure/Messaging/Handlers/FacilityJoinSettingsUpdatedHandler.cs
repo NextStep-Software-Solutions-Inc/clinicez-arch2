@@ -71,6 +71,7 @@ public sealed class FacilityJoinSettingsUpdatedHandler(
                 DeploymentMode = FacilityDeploymentMode.SharedCloud,
                 Visibility = FacilityVisibility.Public,
                 IsJoinEnabled = payload.IsJoinEnabled,
+                IsMembersOnly = payload.IsMembersOnly ?? (payload.IsJoinEnabled && !string.IsNullOrWhiteSpace(normalizedCode)),
                 JoinCode = normalizedCode,
                 JoinCodeExpiresAtUtc = payload.JoinCodeExpiresAtUtc,
                 JoinSettingsUpdatedAtUtc = payload.UpdatedAtUtc,
@@ -82,6 +83,8 @@ public sealed class FacilityJoinSettingsUpdatedHandler(
         else
         {
             facility.IsJoinEnabled = payload.IsJoinEnabled;
+            if (payload.IsMembersOnly.HasValue)
+                facility.IsMembersOnly = payload.IsMembersOnly.Value;
             facility.JoinCode = normalizedCode;
             facility.JoinCodeExpiresAtUtc = payload.JoinCodeExpiresAtUtc;
             facility.JoinSettingsUpdatedAtUtc = payload.UpdatedAtUtc;

@@ -246,12 +246,6 @@ export default function ScheduleVisitModal({
     return (staff ?? []).filter((s) => s.role === 'Doctor');
   }, [doctorsProp, staff]);
 
-  const hasYakap = Boolean(
-    (patient as any)?.hasActiveYakapEnlistment ??
-    (patient as any)?.isYakapEnrolled ??
-    (patient as any)?.isYakapEligible
-  );
-
   // Form states
   const [modality, setModality] = useState<'InPerson' | 'Teleconsult'>('InPerson');
 
@@ -771,7 +765,7 @@ export default function ScheduleVisitModal({
               Payment Policy
             </ThemedText>
             <View style={styles.chipsRow} testID="teleconsult-policy-picker">
-              {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => (
+              {(['Prepaid', 'Postpaid'] as const).map((pol) => (
                 <Chip
                   key={pol}
                   testID={`btn-policy-option-${pol.toLowerCase()}`}

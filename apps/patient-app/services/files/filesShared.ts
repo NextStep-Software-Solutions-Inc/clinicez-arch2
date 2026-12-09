@@ -40,6 +40,17 @@ export function generateUuid(): string {
   return require('expo-crypto').randomUUID();
 }
 
+async function ensureDefaultDbReady(dbOverride?: any) {
+  if (dbOverride) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const dbModule = require('@db/index');
+    await dbModule.ensureDatabaseReady?.();
+  } catch {
+    // Ignored in custom test environments without @db/index
+  }
+}
+
 async function safeFlushDatabase() {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -286,6 +297,7 @@ export async function refreshDocumentTypes(
 ): Promise<DocumentType[]> {
   const targetDb = options?.db;
   const isCustomRun = Boolean(options?.db || options?.fetchFn);
+  await ensureDefaultDbReady(targetDb);
 
   if (!isCustomRun && !options?.force && Date.now() - lastDocumentTypesSyncedAtMs < DOCUMENT_TYPES_SYNC_TTL_MS) {
     const existing = await resolveDb(targetDb)

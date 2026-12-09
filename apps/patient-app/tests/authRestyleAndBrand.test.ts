@@ -102,18 +102,20 @@ describe('Patient App & Portal Web Auth Restyling and Brand Verification', () =>
   });
 
   describe('Patient Verify Screen Missing Requirements Recovery (Mobile & Web)', () => {
-    test('Mobile Verify screen handles missing_requirements and calls signUp.update() with username', () => {
+    test('Mobile Verify screen handles missing_requirements with shouldPromptUsernameForSignUp and calls signUp.update()', () => {
       const source = readApp('navigation/screens/Verify.screen.tsx');
       expect(source.includes('missing_requirements')).toBe(true);
-      expect(source.includes('signUp!.update')).toBe(true);
+      expect(source.includes('shouldPromptUsernameForSignUp')).toBe(true);
+      expect(source.includes('signUp.update') || source.includes('signUp!.update')).toBe(true);
       expect(source.includes('isMissingRequirements')).toBe(true);
       expect(source.includes('Choose username')).toBe(true);
     });
 
-    test('Web Verify screen handles missing_requirements and calls signUp.update() with username', () => {
+    test('Web Verify screen handles missing_requirements with shouldPromptUsernameForSignUp and calls signUp.update()', () => {
       const source = readApp('navigation/screens/Verify.screen.web.tsx');
       expect(source.includes('missing_requirements')).toBe(true);
-      expect(source.includes('signUp!.update')).toBe(true);
+      expect(source.includes('shouldPromptUsernameForSignUp')).toBe(true);
+      expect(source.includes('signUp.update') || source.includes('signUp!.update')).toBe(true);
       expect(source.includes('isMissingRequirements')).toBe(true);
       expect(source.includes('Choose your username')).toBe(true);
     });

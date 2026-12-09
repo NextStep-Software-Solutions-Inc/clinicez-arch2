@@ -160,11 +160,12 @@ jobs:
           CLINIC_ENCRYPTION_MASTER_SECRET: ${{ secrets.CLINIC_ENCRYPTION_MASTER_SECRET }}
           CLINIC_ENCRYPTION_PREVIOUS_MASTER_SECRET_0: ${{ secrets.CLINIC_ENCRYPTION_PREVIOUS_MASTER_SECRET_0 }}
           CLINIC_ENCRYPTION_PREVIOUS_MASTER_SECRET_1: ${{ secrets.CLINIC_ENCRYPTION_PREVIOUS_MASTER_SECRET_1 }}
-          # Matches patient-api Development fallback when PATIENT_ENCRYPTION_MASTER_SECRET is not explicitly overridden.
-          PATIENT_ENCRYPTION_MASTER_SECRET: ${{ secrets.PATIENT_ENCRYPTION_MASTER_SECRET || 'dev-patient-encryption-master-secret-32chars-min-ok!' }}
+          PATIENT_ENCRYPTION_MASTER_SECRET: ${{ secrets.PATIENT_ENCRYPTION_MASTER_SECRET }}
           PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_0: ${{ secrets.PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_0 }}
           PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_1: ${{ secrets.PATIENT_ENCRYPTION_PREVIOUS_MASTER_SECRET_1 }}
         run: |
+          . scripts/ci/prepare-key-env.sh
+          require_min_length PATIENT_ENCRYPTION_MASTER_SECRET 32
           if [ -z "$BASE_DOMAIN" ]; then
             echo "::error::BASE_DOMAIN is not configured. Set it as a GitHub secret or variable (Settings -> Secrets and variables -> Actions)."
             exit 1

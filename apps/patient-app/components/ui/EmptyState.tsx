@@ -6,27 +6,46 @@ import Button from './Button';
 import { AppIcon, type IconName } from './Icon';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
-interface EmptyStateProps {
+export interface EmptyStateProps {
   title: string;
   message: string;
   icon?: IconName;
   actionLabel?: string;
   onActionPress?: () => void;
+  centered?: boolean;
+  surface?: 'plain' | 'card';
 }
 
-export default function EmptyState({ title, message, icon, actionLabel, onActionPress }: EmptyStateProps) {
+export default function EmptyState({
+  title,
+  message,
+  icon,
+  actionLabel,
+  onActionPress,
+  centered = false,
+  surface = 'plain',
+}: EmptyStateProps) {
   const { colors, radii, spacing, sizes } = useAppTheme();
+  const isCardSurface = surface === 'card';
 
   return (
     <ThemedView
       style={[
-        styles.card,
+        isCardSurface && styles.card,
+        centered && styles.cardCentered,
         {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-          borderRadius: radii.lg,
-          padding: spacing.lg,
-          gap: spacing.xs,
+          backgroundColor: isCardSurface ? colors.surface : colors.transparent,
+          borderColor: isCardSurface ? colors.border : colors.transparent,
+          borderRadius: isCardSurface ? (centered ? radii.xl : radii.lg) : 0,
+          paddingVertical: isCardSurface
+            ? centered
+              ? spacing.xl
+              : spacing.lg
+            : centered
+              ? spacing['3xl']
+              : spacing.xl,
+          paddingHorizontal: spacing.lg,
+          gap: spacing.sm,
         },
       ]}
     >
@@ -35,28 +54,39 @@ export default function EmptyState({ title, message, icon, actionLabel, onAction
           style={[
             styles.iconBox,
             {
-              width: sizes.controlMd,
-              height: sizes.controlMd,
-              borderRadius: radii.md,
+              width: centered ? sizes.avatarMd + spacing.sm : sizes.controlMd,
+              height: centered ? sizes.avatarMd + spacing.sm : sizes.controlMd,
+              borderRadius: radii.full,
               backgroundColor: colors.primaryLight,
               marginBottom: spacing.xs,
             },
           ]}
         >
-          <AppIcon name={icon} size={sizes.iconMd} color="primary" />
+          <AppIcon
+            name={icon}
+            size={centered ? sizes.iconLg : sizes.iconMd}
+            color="primary"
+          />
         </View>
       ) : null}
-      <ThemedText variant="bodyBold">{title}</ThemedText>
-      <ThemedText variant="small" color="textSecondary" style={styles.message}>
+      <ThemedText variant={centered ? 'h3' : 'bodyBold'} style={centered && styles.centeredText}>
+        {title}
+      </ThemedText>
+      <ThemedText
+        variant="small"
+        color="textSecondary"
+        style={[styles.message, centered && styles.centeredText]}
+      >
         {message}
       </ThemedText>
       {actionLabel && onActionPress ? (
         <Button
           label={actionLabel}
           onPress={onActionPress}
-          size="sm"
+          size={centered ? 'md' : 'sm'}
+          shape={centered ? 'pill' : 'rounded'}
           variant="primary"
-          style={styles.actionButton}
+          style={[styles.actionButton, centered && styles.actionButtonCentered]}
         />
       ) : null}
     </ThemedView>
@@ -67,15 +97,24 @@ const styles = StyleSheet.create({
   card: {
     borderWidth: StyleSheet.hairlineWidth,
   },
+  cardCentered: {
+    alignItems: 'center',
+  },
   iconBox: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   message: {
-    lineHeight: 19,
+    maxWidth: 380,
+  },
+  centeredText: {
+    textAlign: 'center',
   },
   actionButton: {
     marginTop: 6,
     alignSelf: 'flex-start',
+  },
+  actionButtonCentered: {
+    alignSelf: 'center',
   },
 });

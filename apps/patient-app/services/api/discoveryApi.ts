@@ -15,6 +15,8 @@ export const organizationSummarySchema = z.object({
     logoUrl: z.string().nullish(),
     coverImageUrl: z.string().nullish(),
     addressHint: z.string().nullish(),
+    latitude: z.number().nullish(),
+    longitude: z.number().nullish(),
     featuredScore: z.number(),
     activeMemberCount: z.number(),
     requiredShareFieldsJson: z.string(),
@@ -28,11 +30,15 @@ export const clinicSummarySchema = z.object({
     name: z.string(),
     description: z.string().nullish(),
     address: z.string().nullish(),
+    latitude: z.number().nullish(),
+    longitude: z.number().nullish(),
     isPublic: z.boolean(),
     supportsAppointments: z.boolean(),
     isGated: z.boolean().optional(),
     isUnlocked: z.boolean().optional(),
     isOnlineBookingPaused: z.boolean().optional(),
+    isClinicOnline: z.boolean().optional(),
+    supportsTeleconsult: z.boolean().optional(),
     operatingHours: z.string().nullish(),
     isPhilHealthAccredited: z.boolean().optional(),
     contactNumber: z.string().nullish(),
@@ -288,6 +294,7 @@ export const unlockClinicResultSchema = z.object({
     isUnlocked: z.boolean(),
     membershipId: z.string().nullish(),
     message: z.string().nullish(),
+    membershipStatus: z.string().nullish(),
 });
 export type UnlockClinicResult = z.infer<typeof unlockClinicResultSchema>;
 

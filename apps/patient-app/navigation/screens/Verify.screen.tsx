@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSignIn, useSignUp } from '@clerk/expo';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -27,6 +28,11 @@ import {
   getSecondFactorStrategyMeta,
   prepareSecondFactorIfNeeded,
 } from '../../utils/mfaHelpers';
+import {
+  shouldPromptUsernameForSignUp,
+  resolvePostEmailVerifyAction,
+  resolvePostUsernameUpdateAction,
+} from '../../utils/signUpVerifyHelpers';
 
 export default function VerifyScreen() {
   const { signIn, fetchStatus: signInFetchStatus } = useSignIn();
@@ -34,10 +40,12 @@ export default function VerifyScreen() {
   const { unlock } = useAuth();
   const headerHeight = useSafeHeaderHeight();
   const { colors, spacing, radii, sizes, typography } = useAppTheme();
+  const layout = useScreenLayout();
 
   const [code, setCode] = useState('');
   const [username, setUsername] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [isSubmittingUsername, setIsSubmittingUsername] = useState(false);
   const [mfaStrategy, setMfaStrategy] = useState<SecondFactorStrategy>(() =>
     resolveDefaultSecondFactorStrategy(signIn),
@@ -47,7 +55,8 @@ export default function VerifyScreen() {
     isSignInSecondFactorRequired(signIn?.status) ||
     signIn?.status === 'needs_second_factor' ||
     signIn?.status === 'needs_client_trust';
-  const isMissingRequirements = !isMFAFlow && signUp?.status === 'missing_requirements';
+  const isMissingRequirements =
+    !isMFAFlow && signUp?.status === 'missing_requirements' && shouldPromptUsernameForSignUp(signUp);
   const isLoading =
     signInFetchStatus === 'fetching' ||
     signUpFetchStatus === 'fetching' ||
@@ -76,6 +85,7 @@ export default function VerifyScreen() {
     if (submittedCode.trim().length < minLen || isLoading) return;
 
     setErrorMessage(null);
+    setInfoMessage(null);
     try {
       if (isMFAFlow) {
         let verifyResult: { error: { message?: string } | null };
@@ -107,20 +117,35 @@ export default function VerifyScreen() {
           setErrorMessage('Verification incomplete. Please try again.');
         }
       } else {
-        const { error: verifyError } = await signUp!.verifications.verifyEmailCode({
+        if (!signUp) {
+          setErrorMessage('Registration session expired. Please sign up again.');
+          return;
+        }
+
+        const { error: verifyError } = await signUp.verifications.verifyEmailCode({
           code: submittedCode.trim(),
         });
         if (verifyError) {
           setErrorMessage(verifyError.message || 'Verification failed. Please check the code.');
           return;
         }
-        if (signUp?.status === 'complete') {
-          await signUp.finalize({
+
+        const postAction = resolvePostEmailVerifyAction(signUp);
+        if (postAction.type === 'finalize') {
+          const { error: finalizeError } = await signUp.finalize({
             navigate: async ({ session }) => {
               if (session?.currentTask) return;
               unlock();
             },
           });
+          if (finalizeError) {
+            setErrorMessage(finalizeError.message || 'Failed to finalize registration.');
+          }
+        } else if (postAction.type === 'prompt-username') {
+          setCode('');
+          setInfoMessage('Email verified. Choose a username to finish creating your account.');
+        } else {
+          setErrorMessage(postAction.message);
         }
       }
     } catch (err: any) {
@@ -133,6 +158,7 @@ export default function VerifyScreen() {
   const handleSwitchMfaStrategy = async (nextStrategy: SecondFactorStrategy) => {
     if (nextStrategy === mfaStrategy || isLoading) return;
     setErrorMessage(null);
+    setInfoMessage(null);
     setCode('');
     setMfaStrategy(nextStrategy);
 
@@ -147,17 +173,25 @@ export default function VerifyScreen() {
   };
 
   const handleSetUsername = async () => {
-    if (!username.trim() || username.trim().length < 3) {
+    if (isLoading) return;
+    const cleanUsername = username.trim().toLowerCase();
+    if (!cleanUsername || cleanUsername.length < 3) {
       setErrorMessage('Username must be at least 3 characters long.');
       return;
     }
 
+    if (!signUp) {
+      setErrorMessage('Registration session expired. Please sign up again.');
+      return;
+    }
+
     setErrorMessage(null);
+    setInfoMessage(null);
     setIsSubmittingUsername(true);
 
     try {
-      const { error: updateError } = await signUp!.update({
-        username: username.trim().toLowerCase(),
+      const { error: updateError } = await signUp.update({
+        username: cleanUsername,
       });
 
       if (updateError) {
@@ -165,13 +199,33 @@ export default function VerifyScreen() {
         return;
       }
 
-      if (signUp?.status === 'complete') {
-        await signUp.finalize({
+      const postAction = resolvePostUsernameUpdateAction(signUp);
+      if (postAction.type === 'finalize') {
+        const { error: finalizeError } = await signUp.finalize({
           navigate: async ({ session }) => {
             if (session?.currentTask) return;
             unlock();
           },
         });
+        if (finalizeError) {
+          setErrorMessage(finalizeError.message || 'Failed to finalize registration.');
+        }
+      } else if (postAction.type === 'verify-email') {
+        const { error: sendError } = await signUp.verifications.sendEmailCode();
+        if (sendError) {
+          setErrorMessage(
+            sendError.message || 'Username saved, but failed to send email verification code.',
+          );
+          return;
+        }
+        setCode('');
+        setInfoMessage(
+          signUp.emailAddress
+            ? `Username saved. We sent a 6-digit verification code to ${signUp.emailAddress}.`
+            : 'Username saved. We sent a 6-digit verification code to your email.',
+        );
+      } else {
+        setErrorMessage(postAction.message);
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to update username.');
@@ -182,21 +236,35 @@ export default function VerifyScreen() {
 
   const handleResend = async () => {
     setErrorMessage(null);
+    setInfoMessage(null);
     try {
       if (isMFAFlow) {
         if (mfaStrategy === 'phone_code') {
           const res = await signIn?.mfa.sendPhoneCode();
           if (res?.error) {
             setErrorMessage(res.error.message || 'Failed to resend SMS code.');
+          } else {
+            setInfoMessage('A fresh SMS verification code has been sent.');
           }
         } else if (mfaStrategy === 'email_code') {
           const res = await signIn?.mfa.sendEmailCode();
           if (res?.error) {
             setErrorMessage(res.error.message || 'Failed to resend email code.');
+          } else {
+            setInfoMessage('A fresh verification code has been sent to your email.');
           }
         }
       } else {
-        await signUp?.verifications.sendEmailCode();
+        if (!signUp) {
+          setErrorMessage('Registration session expired. Please sign up again.');
+          return;
+        }
+        const res = await signUp.verifications.sendEmailCode();
+        if (res?.error) {
+          setErrorMessage(res.error.message || 'Failed to resend verification code.');
+        } else {
+          setInfoMessage('A fresh verification code has been sent to your email.');
+        }
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to resend code.');
@@ -213,7 +281,9 @@ export default function VerifyScreen() {
     ? 'Please choose a username to finalize your patient account.'
     : isMFAFlow
       ? mfaMeta.subtitle
-      : 'We sent a 6-digit code to your email. Enter it below to confirm your account.';
+      : signUp?.emailAddress
+        ? `We sent a 6-digit code to ${signUp.emailAddress}. Enter it below to confirm your account.`
+        : 'We sent a 6-digit code to your email. Enter it below to confirm your account.';
 
   const activeIconName = isMFAFlow ? mfaMeta.icon : 'mail';
 
@@ -227,9 +297,11 @@ export default function VerifyScreen() {
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingHorizontal: spacing.xl,
-            paddingTop: spacing['2xl'],
-            paddingBottom: spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
+            width: '100%',
+            alignSelf: 'center',
             gap: spacing.lg,
           },
         ]}
@@ -247,6 +319,25 @@ export default function VerifyScreen() {
             {subtitle}
           </ThemedText>
         </View>
+
+        {/* Global Info Banner */}
+        {infoMessage ? (
+          <View
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: colors.infoBg,
+                borderColor: colors.infoBorder,
+                borderRadius: radii.md,
+                padding: spacing.md,
+              },
+            ]}
+          >
+            <ThemedText variant="smallBold" color="infoText" style={{ textAlign: 'center' }}>
+              {infoMessage}
+            </ThemedText>
+          </View>
+        ) : null}
 
         {/* Global Error Banner */}
         {errorMessage ? (
@@ -283,6 +374,8 @@ export default function VerifyScreen() {
               leftIcon="user"
               hint="Min. 3 characters (letters, numbers, underscores)"
               autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSetUsername}
               containerStyle={{ marginBottom: 0 }}
             />
 

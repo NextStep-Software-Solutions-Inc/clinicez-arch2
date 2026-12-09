@@ -3,6 +3,7 @@ import { StyleSheet, View, Pressable, TextInput, ScrollView } from 'react-native
 import { useNavigation } from '@react-navigation/native';
 import { useSignIn } from '@clerk/expo';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -22,6 +23,7 @@ const STEP_LABELS = ['Email', 'Code', 'Password'];
 export default function ForgotPasswordScreenWeb() {
   const navigation = useNavigation<any>();
   const { colors, spacing, radii, sizes, typography } = useAppTheme();
+  const layout = useScreenLayout();
   const { signIn, errors, fetchStatus } = useSignIn();
   const { unlock } = useAuth();
   const [step, setStep] = useState<Step>('email');
@@ -97,14 +99,14 @@ export default function ForgotPasswordScreenWeb() {
       contentContainerStyle={[
         styles.scrollContent,
         {
-          paddingVertical: spacing['4xl'],
-          paddingHorizontal: spacing.xl,
+          paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+          paddingHorizontal: layout.horizontalPadding,
         },
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
-      <View style={[styles.cardContainer, { maxWidth: sizes.dialogWidth, gap: spacing.xl }]}>
+      <View style={[styles.cardContainer, { maxWidth: SCREEN_MAX_WIDTH.dialog, gap: spacing.xl }]}>
         {/* Brand Header */}
         <View style={[styles.brandHeader, { gap: spacing.sm }]}>
           <View

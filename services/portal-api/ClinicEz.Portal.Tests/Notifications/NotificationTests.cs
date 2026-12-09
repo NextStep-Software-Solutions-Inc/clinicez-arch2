@@ -438,6 +438,34 @@ public class EmailTemplateRendererTests
         Assert.Contains("Dr. Jose Rizal", mail.Text);
         Assert.Contains("https://manila-family.clinic.clinicez.ph/invitations/abcdef1234567890abcdef1234567890", mail.Text);
     }
+
+    [Fact]
+    public void AllHtmlTemplates_IncludeMobileResponsiveRulesStrippingOuterSpacingAndBorders()
+    {
+        var samples = new (string Key, Dictionary<string, string> Model)[]
+        {
+            (EmailTemplateKeys.StaffInvitation, new() { ["inviteeName"] = "A", ["workspaceName"] = "B", ["role"] = "Admin", ["inviteUrl"] = "https://example.test/i" }),
+            (EmailTemplateKeys.ContactMessage, new() { ["name"] = "A", ["email"] = "a@example.test", ["message"] = "Hello" }),
+            (EmailTemplateKeys.PatientClaimInvitation, new() { ["patientName"] = "A", ["facilityName"] = "B", ["claimUrl"] = "https://example.test/c" }),
+            (EmailTemplateKeys.AdminInvitation, new() { ["inviteeName"] = "A", ["role"] = "Admin", ["inviteUrl"] = "https://example.test/a" }),
+            (EmailTemplateKeys.ClinicStaffInvitation, new() { ["inviteeName"] = "A", ["clinicName"] = "B", ["role"] = "Doctor", ["inviteUrl"] = "https://example.test/s" }),
+            (EmailTemplateKeys.ClinicStaffPasswordReset, new() { ["staffName"] = "A", ["clinicName"] = "B", ["resetUrl"] = "https://example.test/r" }),
+            (EmailTemplateKeys.PortalPasswordReset, new() { ["recipientName"] = "A", ["scopeName"] = "B", ["resetUrl"] = "https://example.test/p" }),
+            (EmailTemplateKeys.PractitionerAffiliationConfirmation, new() { ["practitionerName"] = "A", ["facilityName"] = "B", ["confirmUrl"] = "https://example.test/d" }),
+            (EmailTemplateKeys.AppointmentBookingConfirmation, new() { ["patientName"] = "A", ["bookingReference"] = "EZ-1234567", ["clinicName"] = "B", ["scheduledDate"] = "Dec 7, 2026", ["scheduledTime"] = "8:00 AM PHT", ["appointmentsUrl"] = "https://example.test/appts" }),
+            (EmailTemplateKeys.ClinicPatientDocuments, new() { ["patientName"] = "A", ["clinicName"] = "B", ["documentDate"] = "Dec 7, 2026", ["documentList"] = "Rx #1", ["noticeNote"] = "Keep safe" }),
+        };
+
+        foreach (var (key, model) in samples)
+        {
+            var rendered = _renderer.Render(key, "Subject", model);
+            Assert.Contains("@media only screen and (max-width: 600px)", rendered.Html);
+            Assert.Contains("class=\"email-body\"", rendered.Html);
+            Assert.Contains("class=\"email-card\"", rendered.Html);
+            Assert.Contains("border: 0 !important;", rendered.Html);
+            Assert.Contains("padding: 0 !important;", rendered.Html);
+        }
+    }
 }
 
 public class StaffInvitationEmailTests : IDisposable

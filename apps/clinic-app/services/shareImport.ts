@@ -1,5 +1,6 @@
 import type { ShareImportState, ShareImportStatusDto } from './clinicService';
 import { humanizeEnum, type StatusTone } from './labResultReview';
+import { getConfiguredAppSchemes } from '../utils/appSchemes';
 
 /**
  * Pure logic for the "scan patient QR / paste share token" flow.
@@ -129,8 +130,9 @@ export function isAutoVerifyShareToken(input: string | null | undefined): boolea
       const url = new URL(trimmed);
       const protocol = url.protocol.toLowerCase();
 
-      // Custom app scheme: clinicez://share/<token> or clinicez://<token>
-      if (protocol === 'clinicez:') {
+      // Custom app scheme(s): <scheme>://share/<token> or <scheme>://<token>
+      const allowedSchemes = new Set(['clinicez:', ...getConfiguredAppSchemes().map((s) => `${s}:`)]);
+      if (allowedSchemes.has(protocol)) {
         const extracted = fromUrl(trimmed)?.trim() ?? null;
         return Boolean(
           extracted && (isValidSignedShareToken(extracted) || /^tok_[A-Za-z0-9_-]{8,}$/.test(extracted))
@@ -422,13 +424,29 @@ export function decidePoll(status: ShareImportState | string | null, elapsedMs: 
 
 const SCOPE_LABELS: Record<string, string> = {
   Demographics: 'Demographics',
+  GovernmentIds: 'Government IDs',
+  Addresses: 'Addresses',
+  EmergencyContacts: 'Emergency Contacts',
   Allergies: 'Allergies',
   Medications: 'Medications',
   Conditions: 'Conditions',
+  SurgicalHistory: 'Surgical History',
+  FamilyHistory: 'Family History',
+  SocialHistory: 'Social & Lifestyle',
+  Disabilities: 'Disabilities & Accessibility',
+  TravelHistory: 'Travel History',
+  ReproductiveHealth: 'Reproductive Health',
+  MentalHealth: 'Mental Health',
+  DentalVision: 'Dental & Vision',
   Immunizations: 'Immunizations',
   LabResults: 'Lab results',
+  ImagingResults: 'Imaging Results',
   Prescriptions: 'Prescriptions',
   Vitals: 'Vitals',
+  Consultations: 'Past Consultations',
+  PhysicalExams: 'Physical Exams',
+  NcdQuestionnaire: 'NCD Risk Profile',
+  ClinicalAssessments: 'Clinical Assessments',
 };
 
 export function scopeLabel(scope: string): string {

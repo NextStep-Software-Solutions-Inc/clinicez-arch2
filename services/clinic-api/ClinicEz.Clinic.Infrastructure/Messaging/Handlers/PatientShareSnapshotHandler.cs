@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -15,6 +16,7 @@ using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Workspace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -39,7 +41,25 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
     private const string LabResultKind = "labResult";
     private const string PrescriptionKind = "prescription";
     private const string VitalKind = "vital";
+    private const string DisabilityKind = "disability";
+    private const string TravelHistoryKind = "travelHistory";
+    private const string PregnancyKind = "pregnancy";
+    private const string ContraceptiveHistoryKind = "contraceptiveHistory";
+    private const string MaleReproductiveKind = "maleReproductive";
+    private const string MentalHealthKind = "mentalHealth";
+    private const string DentalVisionKind = "dentalVision";
+    private const string ImagingResultKind = "imagingResult";
+    private const string ConsultationKind = "consultation";
+    private const string PhysicalExamKind = "physicalExam";
+    private const string NcdQuestionnaireKind = "ncdQuestionnaire";
+    private const string ClinicalAssessmentKind = "clinicalAssessment";
     private const string ImportAuthor = "System:PatientShareImport";
+
+    private const SharingScopes PersonalIdentityScopes =
+        SharingScopes.Demographics |
+        SharingScopes.GovernmentIds |
+        SharingScopes.Addresses |
+        SharingScopes.EmergencyContacts;
 
     private static readonly IReadOnlyDictionary<string, SharingScopes> KindScopes =
         new Dictionary<string, SharingScopes>(StringComparer.OrdinalIgnoreCase)
@@ -47,31 +67,49 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             [AllergyKind] = SharingScopes.Allergies,
             [MedicationKind] = SharingScopes.Medications,
             [ConditionKind] = SharingScopes.Conditions,
-            [SurgicalHistoryKind] = SharingScopes.Conditions,
-            [FamilyHistoryKind] = SharingScopes.Conditions,
-            [SocialHistoryKind] = SharingScopes.Conditions,
-            [ObstetricProfileKind] = SharingScopes.Conditions,
+            [SurgicalHistoryKind] = SharingScopes.SurgicalHistory,
+            [FamilyHistoryKind] = SharingScopes.FamilyHistory,
+            [SocialHistoryKind] = SharingScopes.SocialHistory,
+            [DisabilityKind] = SharingScopes.Disabilities,
+            [TravelHistoryKind] = SharingScopes.TravelHistory,
+            [ObstetricProfileKind] = SharingScopes.ReproductiveHealth,
+            [PregnancyKind] = SharingScopes.ReproductiveHealth,
+            [ContraceptiveHistoryKind] = SharingScopes.ReproductiveHealth,
+            [MaleReproductiveKind] = SharingScopes.ReproductiveHealth,
+            [MentalHealthKind] = SharingScopes.MentalHealth,
+            [DentalVisionKind] = SharingScopes.DentalVision,
             [ImmunizationKind] = SharingScopes.Immunizations,
             [LabResultKind] = SharingScopes.LabResults,
+            [ImagingResultKind] = SharingScopes.ImagingResults,
             [PrescriptionKind] = SharingScopes.Prescriptions,
-            [VitalKind] = SharingScopes.Vitals
+            [VitalKind] = SharingScopes.Vitals,
+            [ConsultationKind] = SharingScopes.Consultations,
+            [PhysicalExamKind] = SharingScopes.PhysicalExams,
+            [NcdQuestionnaireKind] = SharingScopes.NcdQuestionnaire,
+            [ClinicalAssessmentKind] = SharingScopes.ClinicalAssessments
         };
 
     private readonly ApplicationDbContext _dbContext;
     private readonly ClinicRecipientResolver _recipient;
     private readonly ILogger<PatientShareSnapshotHandler> _logger;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? _queueNotificationDispatcher;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
 
     public PatientShareSnapshotHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         ILogger<PatientShareSnapshotHandler> logger,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        ClinicEz.Clinic.Application.Features.Queue.Services.IQueueNotificationDispatcher? queueNotificationDispatcher = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _logger = logger;
         _eligibilityPublisher = eligibilityPublisher;
+        _queueNotificationDispatcher = queueNotificationDispatcher;
+        _workspaceProfiles = workspaceProfiles;
     }
 
     public async Task HandleAsync(PatientShareSnapshotPayload message, InteropMessageContext context, CancellationToken ct)
@@ -167,6 +205,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             patient = targetChart;
         }
         var demographicsShared = message.Scopes.HasFlag(SharingScopes.Demographics) && message.Demographics != null;
+        var personalBlockShared = (message.Scopes & PersonalIdentityScopes) != SharingScopes.None && message.Demographics != null;
 
         if (patient == null && !demographicsShared)
         {
@@ -182,12 +221,12 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         var isNewPatient = patient == null;
         if (patient == null)
         {
-            patient = NewPatient(clinic.TenantId, clinic.ClinicId, message.Demographics!, message.PatientId, now);
+            patient = NewPatient(clinic.TenantId, clinic.ClinicId, message.Demographics!, message.PatientId, now, message.Scopes);
             await _dbContext.Patients.AddAsync(patient, ct);
         }
-        else if (demographicsShared)
+        else if (personalBlockShared)
         {
-            MergeDemographics(patient, message.Demographics!);
+            MergeDemographics(patient, message.Demographics!, message.Scopes);
         }
 
         var wasUnlinked = patient.CloudPatientId != message.PatientId;
@@ -197,10 +236,12 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         patient.ShareGrantExpiresAt = message.ExpiresAtUtc;
         patient.UpdatedAt = now;
 
-        if (demographicsShared)
+        if (personalBlockShared)
         {
-            await HydrateAddressesAsync(clinic, patient, isNewPatient, message.Demographics!, now, ct);
-            await HydratePhilHealthMembershipAsync(clinic, patient, isNewPatient, message.Demographics!, now, ct);
+            if (message.Scopes.HasFlag(SharingScopes.Addresses))
+                await HydrateAddressesAsync(clinic, patient, isNewPatient, message.Demographics!, now, ct);
+            if (message.Scopes.HasFlag(SharingScopes.GovernmentIds))
+                await HydratePhilHealthMembershipAsync(clinic, patient, isNewPatient, message.Demographics!, now, ct);
         }
 
         var items = message.Items.Where(i => IsGranted(i, message.Scopes)).ToList();
@@ -225,7 +266,7 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         import.GrantId = message.GrantId;
         import.Scopes = message.Scopes;
         import.GrantExpiresAt = message.ExpiresAtUtc;
-        import.ItemsImported = items.Count + (demographicsShared ? 1 : 0);
+        import.ItemsImported = items.Count + (personalBlockShared ? 1 : 0);
         import.RedemptionNumber = message.RedemptionNumber > 0 ? message.RedemptionNumber : null;
         import.MaxRedemptions = message.MaxRedemptions > 0 ? message.MaxRedemptions : null;
         import.IsRefresh = message.IsRefresh;
@@ -235,37 +276,70 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
 
         if (import.AddToQueue)
         {
-            var queueItem = await QueuePatientAsync(clinic, patient, import, now, ct);
-            import.QueueItemId = queueItem.Id;
-            import.QueueNumber = queueItem.QueueNumber;
-
-            if (_eligibilityPublisher != null)
+            WorkspaceProfile? workspaceProfile = null;
+            if (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(clinic.TenantId))
             {
-                await _eligibilityPublisher.EnqueueGrantAsync(
+                workspaceProfile = await _workspaceProfiles.GetAsync(clinic.TenantId, ct);
+            }
+
+            var effectiveTzId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(clinic, workspaceProfile);
+            var tz = ClinicTimeZoneResolver.ResolveTimeZone(effectiveTzId);
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, tz));
+            var queueGateKey = ClinicConcurrencyGate.QueueKey(clinic.ClinicId, today);
+
+            await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, async () =>
+            {
+                var (queueItem, isNewlyMinted) = await QueuePatientAsync(clinic, patient, import, message.PatientId, today, now, ct);
+                import.QueueItemId = queueItem.Id;
+                import.QueueNumber = queueItem.QueueNumber;
+
+                if (isNewlyMinted && _queueNotificationDispatcher != null)
+                {
+                    await _queueNotificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+                }
+
+                if (_eligibilityPublisher != null && (isNewlyMinted || (wasUnlinked && queueItem.PatientId != patient.Id)))
+                {
+                    await _eligibilityPublisher.EnqueueGrantAsync(
+                        clinic.TenantId,
+                        clinic.ClinicId,
+                        patient.Id,
+                        "QueueVisit",
+                        queueItem.Id.ToString(),
+                        now,
+                        now.AddDays(7),
+                        CommsEligibilityVersions.Initial,
+                        cloudPatientIdOverride: message.PatientId,
+                        ct: ct);
+                }
+
+                if (wasUnlinked && _eligibilityPublisher != null)
+                {
+                    await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
+                        clinic.TenantId,
+                        clinic.ClinicId,
+                        patient.Id,
+                        message.PatientId,
+                        ct);
+                }
+
+                await _dbContext.SaveChangesAsync(ct);
+            }, ct);
+        }
+        else
+        {
+            if (wasUnlinked && _eligibilityPublisher != null)
+            {
+                await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
                     clinic.TenantId,
                     clinic.ClinicId,
                     patient.Id,
-                    "QueueVisit",
-                    queueItem.Id.ToString(),
-                    now,
-                    now.AddDays(7),
-                    CommsEligibilityVersions.Initial,
-                    cloudPatientIdOverride: message.PatientId,
-                    ct: ct);
+                    message.PatientId,
+                    ct);
             }
-        }
 
-        if (wasUnlinked && _eligibilityPublisher != null)
-        {
-            await _eligibilityPublisher.SyncActiveEligibilityForLinkedPatientAsync(
-                clinic.TenantId,
-                clinic.ClinicId,
-                patient.Id,
-                message.PatientId,
-                ct);
+            await _dbContext.SaveChangesAsync(ct);
         }
-
-        await _dbContext.SaveChangesAsync(ct);
 
         _logger.LogInformation("[ClinicEz.Clinic] Share import {ImportId} completed for clinic patient {PatientId} ({Count} items).",
             import.Id, patient.Id, import.ItemsImported);
@@ -306,26 +380,40 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         string.Equals(kind, AllergyKind, StringComparison.OrdinalIgnoreCase)
         || string.Equals(kind, ConditionKind, StringComparison.OrdinalIgnoreCase);
 
-    private static Patient NewPatient(string tenantId, Guid clinicId, ShareDemographicsDto demographics, Guid patientPlaneId, DateTime now)
+    private static Patient NewPatient(string tenantId, Guid clinicId, ShareDemographicsDto demographics, Guid patientPlaneId, DateTime now, SharingScopes grantedScopes)
     {
         var (first, middle, last, suffix) = ResolveNames(demographics);
-        var primaryAddress = demographics.Addresses?.OrderByDescending(a => a.IsPrimary).FirstOrDefault();
-        var primaryEmergency = SelectPrimaryEmergencyContact(demographics.EmergencyContacts);
+        var includeAddresses = grantedScopes.HasFlag(SharingScopes.Addresses);
+        var includeEmergency = grantedScopes.HasFlag(SharingScopes.EmergencyContacts);
+        var includeGovIds = grantedScopes.HasFlag(SharingScopes.GovernmentIds);
+
+        var primaryAddress = includeAddresses
+            ? demographics.Addresses?.OrderByDescending(a => a.IsPrimary).FirstOrDefault()
+            : null;
+        var primaryEmergency = includeEmergency
+            ? SelectPrimaryEmergencyContact(demographics.EmergencyContacts)
+            : null;
 
         var customFields = new Dictionary<string, object?>();
-        var address = Clean(demographics.Address) ?? Clean(primaryAddress?.StreetAddress);
-        SetCustomFieldIfEmpty(customFields, "primary_address_line", address);
-        SetCustomFieldIfEmpty(customFields, "primary_barangay", Clean(primaryAddress?.Barangay));
-        SetCustomFieldIfEmpty(customFields, "primary_city", Clean(primaryAddress?.CityMunicipality));
-        SetCustomFieldIfEmpty(customFields, "primary_province", Clean(primaryAddress?.Province));
-        SetCustomFieldIfEmpty(customFields, "primary_postal_code", Clean(primaryAddress?.ZipCode));
+        if (includeAddresses)
+        {
+            var address = Clean(demographics.Address) ?? Clean(primaryAddress?.StreetAddress);
+            SetCustomFieldIfEmpty(customFields, "primary_address_line", address);
+            SetCustomFieldIfEmpty(customFields, "primary_barangay", Clean(primaryAddress?.Barangay));
+            SetCustomFieldIfEmpty(customFields, "primary_city", Clean(primaryAddress?.CityMunicipality));
+            SetCustomFieldIfEmpty(customFields, "primary_province", Clean(primaryAddress?.Province));
+            SetCustomFieldIfEmpty(customFields, "primary_postal_code", Clean(primaryAddress?.ZipCode));
+        }
 
-        var ecName = Clean(primaryEmergency?.FullName);
-        var ecPhone = Clean(primaryEmergency?.Mobile) ?? Clean(primaryEmergency?.AltPhone);
-        var ecRel = Clean(primaryEmergency?.Relationship);
-        SetCustomFieldIfEmpty(customFields, "emergency_contact_name", ecName);
-        SetCustomFieldIfEmpty(customFields, "emergency_contact_phone", ecPhone);
-        SetCustomFieldIfEmpty(customFields, "emergency_contact_relationship", ecRel);
+        var ecName = includeEmergency ? Clean(primaryEmergency?.FullName) : null;
+        var ecPhone = includeEmergency ? (Clean(primaryEmergency?.Mobile) ?? Clean(primaryEmergency?.AltPhone)) : null;
+        var ecRel = includeEmergency ? Clean(primaryEmergency?.Relationship) : null;
+        if (includeEmergency)
+        {
+            SetCustomFieldIfEmpty(customFields, "emergency_contact_name", ecName);
+            SetCustomFieldIfEmpty(customFields, "emergency_contact_phone", ecPhone);
+            SetCustomFieldIfEmpty(customFields, "emergency_contact_relationship", ecRel);
+        }
 
         return new Patient
         {
@@ -350,83 +438,96 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             EmergencyContactName = ecName,
             EmergencyContactNumber = ecPhone,
             EmergencyContactRelationship = ecRel,
-            PhilHealthNumber = Clean(demographics.PhilHealthPin),
-            SeniorCitizenId = Clean(demographics.SeniorCitizenId),
-            PwdId = Clean(demographics.PersonWithDisabilityId),
+            PhilHealthNumber = includeGovIds ? Clean(demographics.PhilHealthPin) : null,
+            SeniorCitizenId = includeGovIds ? Clean(demographics.SeniorCitizenId) : null,
+            PwdId = includeGovIds ? Clean(demographics.PersonWithDisabilityId) : null,
             CustomFields = customFields,
             CreatedAt = now,
             CreatedBy = ImportAuthor
         };
     }
 
-    private static void MergeDemographics(Patient patient, ShareDemographicsDto demographics)
+    private static void MergeDemographics(Patient patient, ShareDemographicsDto demographics, SharingScopes grantedScopes)
     {
-        var hasDiscreteFirst = !string.IsNullOrWhiteSpace(demographics.FirstName);
-        var hasDiscreteLast = !string.IsNullOrWhiteSpace(demographics.LastName);
-        var hasDiscreteMiddle = !string.IsNullOrWhiteSpace(demographics.MiddleName);
-        var hasDiscreteSuffix = !string.IsNullOrWhiteSpace(demographics.Suffix);
-
-        if (hasDiscreteFirst || hasDiscreteLast || hasDiscreteMiddle || hasDiscreteSuffix)
+        if (grantedScopes.HasFlag(SharingScopes.Demographics))
         {
-            if (hasDiscreteFirst) patient.FirstName = demographics.FirstName!.Trim();
-            if (hasDiscreteLast) patient.LastName = demographics.LastName!.Trim();
-            if (hasDiscreteMiddle) patient.MiddleName = demographics.MiddleName!.Trim();
-            if (hasDiscreteSuffix) patient.Suffix = demographics.Suffix!.Trim();
+            var hasDiscreteFirst = !string.IsNullOrWhiteSpace(demographics.FirstName);
+            var hasDiscreteLast = !string.IsNullOrWhiteSpace(demographics.LastName);
+            var hasDiscreteMiddle = !string.IsNullOrWhiteSpace(demographics.MiddleName);
+            var hasDiscreteSuffix = !string.IsNullOrWhiteSpace(demographics.Suffix);
+
+            if (hasDiscreteFirst || hasDiscreteLast || hasDiscreteMiddle || hasDiscreteSuffix)
+            {
+                if (hasDiscreteFirst) patient.FirstName = demographics.FirstName!.Trim();
+                if (hasDiscreteLast) patient.LastName = demographics.LastName!.Trim();
+                if (hasDiscreteMiddle) patient.MiddleName = demographics.MiddleName!.Trim();
+                if (hasDiscreteSuffix) patient.Suffix = demographics.Suffix!.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(demographics.FullName))
+            {
+                var (first, middle, last, suffix) = SplitFullNameLossless(demographics.FullName);
+                if (!string.IsNullOrWhiteSpace(first)) patient.FirstName = first;
+                if (!string.IsNullOrWhiteSpace(last)) patient.LastName = last;
+                if (!string.IsNullOrWhiteSpace(middle)) patient.MiddleName = middle;
+                if (!string.IsNullOrWhiteSpace(suffix)) patient.Suffix = suffix;
+            }
+
+            var parsedDob = ParseDate(demographics.DateOfBirth);
+            if (parsedDob.HasValue) patient.DateOfBirth = parsedDob.Value;
+
+            if (!string.IsNullOrWhiteSpace(demographics.Sex))
+                patient.Sex = ParseSex(demographics.Sex);
+
+            if (ParseBloodType(demographics.BloodType) is { } bloodType &&
+                (bloodType != BloodType.Unknown || patient.BloodType == null))
+            {
+                patient.BloodType = bloodType;
+            }
+
+            if (ParseCivilStatus(demographics.CivilStatus) is { } civilStatus)
+                patient.CivilStatus = civilStatus;
+
+            if (Clean(demographics.Nationality) is { } nationality) patient.Nationality = nationality;
+            if (Clean(demographics.Religion) is { } religion) patient.Religion = religion;
+            if (Clean(demographics.Occupation) is { } occupation) patient.Occupation = occupation;
+
+            if (!string.IsNullOrWhiteSpace(demographics.MobileNumber)) patient.ContactNumber = demographics.MobileNumber.Trim();
+            if (Clean(demographics.AlternatePhone) is { } altPhone) patient.AlternateContactNumber = altPhone;
+            if (!string.IsNullOrWhiteSpace(demographics.Email)) patient.Email = demographics.Email.Trim();
         }
-        else if (!string.IsNullOrWhiteSpace(demographics.FullName))
-        {
-            var (first, middle, last, suffix) = SplitFullNameLossless(demographics.FullName);
-            if (!string.IsNullOrWhiteSpace(first)) patient.FirstName = first;
-            if (!string.IsNullOrWhiteSpace(last)) patient.LastName = last;
-            if (!string.IsNullOrWhiteSpace(middle)) patient.MiddleName = middle;
-            if (!string.IsNullOrWhiteSpace(suffix)) patient.Suffix = suffix;
-        }
-
-        var parsedDob = ParseDate(demographics.DateOfBirth);
-        if (parsedDob.HasValue) patient.DateOfBirth = parsedDob.Value;
-
-        if (!string.IsNullOrWhiteSpace(demographics.Sex))
-            patient.Sex = ParseSex(demographics.Sex);
-
-        if (ParseBloodType(demographics.BloodType) is { } bloodType &&
-            (bloodType != BloodType.Unknown || patient.BloodType == null))
-        {
-            patient.BloodType = bloodType;
-        }
-
-        if (ParseCivilStatus(demographics.CivilStatus) is { } civilStatus)
-            patient.CivilStatus = civilStatus;
-
-        if (Clean(demographics.Nationality) is { } nationality) patient.Nationality = nationality;
-        if (Clean(demographics.Religion) is { } religion) patient.Religion = religion;
-        if (Clean(demographics.Occupation) is { } occupation) patient.Occupation = occupation;
-
-        if (!string.IsNullOrWhiteSpace(demographics.MobileNumber)) patient.ContactNumber = demographics.MobileNumber.Trim();
-        if (Clean(demographics.AlternatePhone) is { } altPhone) patient.AlternateContactNumber = altPhone;
-        if (!string.IsNullOrWhiteSpace(demographics.Email)) patient.Email = demographics.Email.Trim();
-
-        var primaryEmergency = SelectPrimaryEmergencyContact(demographics.EmergencyContacts);
-        var ecName = Clean(primaryEmergency?.FullName);
-        var ecPhone = Clean(primaryEmergency?.Mobile) ?? Clean(primaryEmergency?.AltPhone);
-        var ecRel = Clean(primaryEmergency?.Relationship);
-        if (ecName != null) patient.EmergencyContactName = ecName;
-        if (ecPhone != null) patient.EmergencyContactNumber = ecPhone;
-        if (ecRel != null) patient.EmergencyContactRelationship = ecRel;
 
         patient.CustomFields ??= new Dictionary<string, object?>();
-        var primaryAddress = demographics.Addresses?.OrderByDescending(a => a.IsPrimary).FirstOrDefault();
-        SetCustomFieldIfEmpty(patient.CustomFields, "primary_address_line", Clean(demographics.Address) ?? Clean(primaryAddress?.StreetAddress));
-        SetCustomFieldIfEmpty(patient.CustomFields, "primary_barangay", Clean(primaryAddress?.Barangay));
-        SetCustomFieldIfEmpty(patient.CustomFields, "primary_city", Clean(primaryAddress?.CityMunicipality));
-        SetCustomFieldIfEmpty(patient.CustomFields, "primary_province", Clean(primaryAddress?.Province));
-        SetCustomFieldIfEmpty(patient.CustomFields, "primary_postal_code", Clean(primaryAddress?.ZipCode));
-        SetCustomFieldIfEmpty(patient.CustomFields, "emergency_contact_name", ecName);
-        SetCustomFieldIfEmpty(patient.CustomFields, "emergency_contact_phone", ecPhone);
-        SetCustomFieldIfEmpty(patient.CustomFields, "emergency_contact_relationship", ecRel);
 
-        if (string.IsNullOrWhiteSpace(patient.PhilHealthNumber)) patient.PhilHealthNumber = Clean(demographics.PhilHealthPin);
-        if (string.IsNullOrWhiteSpace(patient.SeniorCitizenId)) patient.SeniorCitizenId = Clean(demographics.SeniorCitizenId);
-        if (string.IsNullOrWhiteSpace(patient.PwdId)) patient.PwdId = Clean(demographics.PersonWithDisabilityId);
+        if (grantedScopes.HasFlag(SharingScopes.EmergencyContacts))
+        {
+            var primaryEmergency = SelectPrimaryEmergencyContact(demographics.EmergencyContacts);
+            var ecName = Clean(primaryEmergency?.FullName);
+            var ecPhone = Clean(primaryEmergency?.Mobile) ?? Clean(primaryEmergency?.AltPhone);
+            var ecRel = Clean(primaryEmergency?.Relationship);
+            if (ecName != null) patient.EmergencyContactName = ecName;
+            if (ecPhone != null) patient.EmergencyContactNumber = ecPhone;
+            if (ecRel != null) patient.EmergencyContactRelationship = ecRel;
+            SetCustomFieldIfEmpty(patient.CustomFields, "emergency_contact_name", ecName);
+            SetCustomFieldIfEmpty(patient.CustomFields, "emergency_contact_phone", ecPhone);
+            SetCustomFieldIfEmpty(patient.CustomFields, "emergency_contact_relationship", ecRel);
+        }
+
+        if (grantedScopes.HasFlag(SharingScopes.Addresses))
+        {
+            var primaryAddress = demographics.Addresses?.OrderByDescending(a => a.IsPrimary).FirstOrDefault();
+            SetCustomFieldIfEmpty(patient.CustomFields, "primary_address_line", Clean(demographics.Address) ?? Clean(primaryAddress?.StreetAddress));
+            SetCustomFieldIfEmpty(patient.CustomFields, "primary_barangay", Clean(primaryAddress?.Barangay));
+            SetCustomFieldIfEmpty(patient.CustomFields, "primary_city", Clean(primaryAddress?.CityMunicipality));
+            SetCustomFieldIfEmpty(patient.CustomFields, "primary_province", Clean(primaryAddress?.Province));
+            SetCustomFieldIfEmpty(patient.CustomFields, "primary_postal_code", Clean(primaryAddress?.ZipCode));
+        }
+
+        if (grantedScopes.HasFlag(SharingScopes.GovernmentIds))
+        {
+            if (string.IsNullOrWhiteSpace(patient.PhilHealthNumber)) patient.PhilHealthNumber = Clean(demographics.PhilHealthPin);
+            if (string.IsNullOrWhiteSpace(patient.SeniorCitizenId)) patient.SeniorCitizenId = Clean(demographics.SeniorCitizenId);
+            if (string.IsNullOrWhiteSpace(patient.PwdId)) patient.PwdId = Clean(demographics.PersonWithDisabilityId);
+        }
     }
 
     private async Task HydrateAddressesAsync(
@@ -1719,35 +1820,61 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
-    private async Task<QueueItem> QueuePatientAsync(FacilitySettings clinic, Patient patient, ShareImport import, DateTime now, CancellationToken ct)
+    private async Task<(QueueItem QueueItem, bool IsNewlyMinted)> QueuePatientAsync(
+        FacilitySettings clinic,
+        Patient patient,
+        ShareImport import,
+        Guid cloudPatientId,
+        DateOnly today,
+        DateTime now,
+        CancellationToken ct)
     {
-        var today = DateOnly.FromDateTime(now);
-        var lastSequence = await _dbContext.QueueItems
-            .IgnoreQueryFilters()
-            .Where(q => !q.IsDeleted && q.ClinicId == clinic.ClinicId && q.QueueDate == today)
-            .MaxAsync(q => (int?)q.SequenceNumber, ct) ?? 0;
+        var existingActive = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+            _dbContext.QueueItems.IgnoreQueryFilters(),
+            _dbContext.Patients.IgnoreQueryFilters(),
+            clinic.ClinicId,
+            today,
+            patient.Id,
+            cloudPatientId,
+            ct);
 
-        var sequence = lastSequence + 1;
+        if (existingActive != null)
+        {
+            _logger.LogInformation(
+                "[ClinicEz.Clinic] Share import {ImportId} reusing existing active queue ticket {QueueNumber} ({QueueItemId}) for patient {PatientId}.",
+                import.Id, existingActive.QueueNumber, existingActive.Id, patient.Id);
+            return (existingActive, false);
+        }
+
+        var (sequence, queueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
+            _dbContext.QueueItems
+                .IgnoreQueryFilters()
+                .Where(q => !q.IsDeleted && q.ClinicId == clinic.ClinicId && q.QueueDate == today),
+            "Q",
+            ct);
+
         var queueItem = new QueueItem
         {
             Id = Guid.NewGuid(),
             TenantId = clinic.TenantId,
             ClinicId = clinic.ClinicId,
-            QueueNumber = $"Q-{sequence:D3}",
+            QueueNumber = queueNumber,
             SequenceNumber = sequence,
             QueueDate = today,
             PatientId = patient.Id,
+            CloudPatientId = cloudPatientId,
             PatientName = DisplayName(patient),
             Priority = QueuePriority.Routine,
             Status = QueueStatus.Waiting,
+            VisitType = VisitType.RoutineCheckup,
             CheckInTime = now,
             ChiefComplaint = import.ChiefComplaint,
             CreatedAt = now,
-            CreatedBy = import.RequestedByStaffId?.ToString() ?? "System:PatientShareImport"
+            CreatedBy = import.RequestedByStaffId?.ToString() ?? ImportAuthor
         };
 
         await _dbContext.QueueItems.AddAsync(queueItem, ct);
-        return queueItem;
+        return (queueItem, true);
     }
 
     private static string DisplayName(Patient patient)

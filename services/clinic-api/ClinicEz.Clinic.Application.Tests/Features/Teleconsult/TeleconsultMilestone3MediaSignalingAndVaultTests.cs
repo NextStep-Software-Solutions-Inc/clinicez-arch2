@@ -181,7 +181,7 @@ public sealed class TeleconsultMilestone3MediaSignalingAndVaultTests
     }
 
     [Fact]
-    public async Task JoinCall_WhenPatientNotAdmittedAndUnpaidPrepaid_ThrowsTeleconsultPaymentRequiredException()
+    public async Task JoinCall_WhenPatientNotAdmittedAndUnpaidPrepaid_ThrowsInvalidOperationException()
     {
         var (db, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
         var aptRepo = TestDbHelper.CreateRepository<Appointment>(db, sieve);
@@ -213,7 +213,8 @@ public sealed class TeleconsultMilestone3MediaSignalingAndVaultTests
 
         var act = () => handler.Handle(new JoinTeleconsultCallCommand(apt.Id), CancellationToken.None);
 
-        await act.Should().ThrowAsync<TeleconsultPaymentRequiredException>();
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*Patient has not been admitted*");
     }
 
     [Fact]
@@ -278,8 +279,8 @@ public sealed class TeleconsultMilestone3MediaSignalingAndVaultTests
             ScheduledAt = DateTime.UtcNow,
             AppointmentType = AppointmentType.Teleconsult,
             CallId = callId,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             AdmittedAtUtc = DateTime.UtcNow.AddMinutes(-5)
         };
         await aptRepo.AddAsync(apt);
@@ -374,8 +375,8 @@ public sealed class TeleconsultMilestone3MediaSignalingAndVaultTests
             ScheduledAt = DateTime.UtcNow,
             AppointmentType = AppointmentType.Teleconsult,
             CallId = callId,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             AdmittedAtUtc = DateTime.UtcNow.AddMinutes(-2)
         };
         await aptRepo.AddAsync(apt);

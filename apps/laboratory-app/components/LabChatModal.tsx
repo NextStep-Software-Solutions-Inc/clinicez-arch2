@@ -37,7 +37,16 @@ function ActiveThreadView({
   onBack,
   currentUserId,
 }: ActiveThreadViewProps) {
-  const { conversation, messages, isLoading, error, acknowledgeMessage } = useConversation(conversationId);
+  const {
+    conversation,
+    messages,
+    isLoading,
+    isLoadingEarlier,
+    hasEarlierMessages,
+    error,
+    loadEarlierMessages,
+    acknowledgeMessage,
+  } = useConversation(conversationId);
   const { sendMessage, resendMessage } = useSendMessage();
   const [privacyBlur, setPrivacyBlur] = useState(false);
   const isArchived = conversation?.status === 'Closed' || Boolean(initialIsArchived);
@@ -110,6 +119,9 @@ function ActiveThreadView({
         isArchived={isArchived}
         isReadOnly={isArchived}
         isLoading={isLoading}
+        hasMoreHistory={hasEarlierMessages}
+        isLoadingMoreHistory={isLoadingEarlier}
+        onLoadMoreHistory={loadEarlierMessages}
         error={error ? error.message : null}
       />
     </View>

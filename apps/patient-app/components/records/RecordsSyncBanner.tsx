@@ -59,9 +59,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
           styles.banner,
           {
             backgroundColor: colors.warningBg,
-            borderColor: colors.warningBorder,
-            borderWidth: sizes.borderWidth,
-            borderRadius: radii.md,
+            borderRadius: radii.lg,
             paddingHorizontal: spacing.md,
             paddingVertical: spacing.sm,
             marginHorizontal: horizontalMargin,
@@ -70,7 +68,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
         ]}
       >
         <AppIcon name="wifiOff" size={sizes.iconSm} color="warningText" />
-        <ThemedText variant="captionBold" color="warningText" style={styles.flex}>
+        <ThemedText variant="captionMedium" color="warningText" style={styles.flex}>
           Offline Mode — Showing cached health records. Uploads will sync once reconnected.
         </ThemedText>
       </View>
@@ -85,9 +83,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
           styles.banner,
           {
             backgroundColor: colors.emergencyBg,
-            borderColor: colors.emergencyBorder,
-            borderWidth: sizes.borderWidth,
-            borderRadius: radii.md,
+            borderRadius: radii.lg,
             paddingHorizontal: spacing.md,
             paddingVertical: spacing.sm,
             marginHorizontal: horizontalMargin,
@@ -96,7 +92,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
         ]}
       >
         <AppIcon name="alert" size={sizes.iconSm} color="emergencyText" />
-        <ThemedText variant="captionBold" color="emergencyText" style={styles.flex}>
+        <ThemedText variant="captionMedium" color="emergencyText" style={styles.flex}>
           {failedCount} upload{failedCount === 1 ? '' : 's'} failed to sync
         </ThemedText>
         {onRetryFailed && (
@@ -107,10 +103,8 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
               styles.actionButton,
               {
                 backgroundColor: colors.card,
-                borderColor: colors.emergencyBorder,
-                borderWidth: sizes.borderWidth,
-                borderRadius: radii.sm,
-                paddingHorizontal: spacing.sm,
+                borderRadius: radii.full,
+                paddingHorizontal: spacing.md,
                 paddingVertical: spacing.xs,
               },
             ]}
@@ -118,7 +112,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
             {isSyncing ? (
               <ActivityIndicator size="small" color={colors.emergencyText} />
             ) : (
-              <ThemedText variant="captionBold" color="emergencyText">
+              <ThemedText variant="captionMedium" color="emergencyText">
                 Retry Now
               </ThemedText>
             )}
@@ -136,9 +130,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
           styles.banner,
           {
             backgroundColor: colors.infoBg,
-            borderColor: colors.infoBorder,
-            borderWidth: sizes.borderWidth,
-            borderRadius: radii.md,
+            borderRadius: radii.lg,
             paddingHorizontal: spacing.md,
             paddingVertical: spacing.sm,
             marginHorizontal: horizontalMargin,
@@ -151,7 +143,7 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
         ) : (
           <AppIcon name="cloud" size={sizes.iconSm} color="infoText" />
         )}
-        <ThemedText variant="captionBold" color="infoText" style={styles.flex}>
+        <ThemedText variant="captionMedium" color="infoText" style={styles.flex}>
           {isSyncing
             ? 'Syncing records with cloud…'
             : `${pendingCount} record${pendingCount === 1 ? '' : 's'} waiting to sync`}
@@ -163,15 +155,13 @@ export const RecordsSyncBanner: React.FC<RecordsSyncBannerProps> = ({
               styles.actionButton,
               {
                 backgroundColor: colors.card,
-                borderColor: colors.infoBorder,
-                borderWidth: sizes.borderWidth,
-                borderRadius: radii.sm,
-                paddingHorizontal: spacing.sm,
+                borderRadius: radii.full,
+                paddingHorizontal: spacing.md,
                 paddingVertical: spacing.xs,
               },
             ]}
           >
-            <ThemedText variant="captionBold" color="infoText">
+            <ThemedText variant="captionMedium" color="infoText">
               Sync Now
             </ThemedText>
           </TouchableOpacity>

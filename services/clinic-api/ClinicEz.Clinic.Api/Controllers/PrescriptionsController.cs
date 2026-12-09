@@ -2,12 +2,15 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Features.Documents.Commands;
+using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Application.Features.Prescriptions.Commands;
 using ClinicEz.Clinic.Application.Features.Prescriptions.DTOs;
 using ClinicEz.Clinic.Application.Features.Prescriptions.Queries;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Shared.Common;
 using MediatR;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 using ClinicEz.Clinic.Application.Common.Interfaces;
@@ -58,6 +61,21 @@ public sealed class PrescriptionsController : ControllerBase
     {
         var slip = await _sender.Send(new GetPrescriptionSlipQuery(ConsultationId: consultationId), ct);
         return await GeneratePrescriptionPdfFileAsync(slip, wet, ct);
+    }
+
+    [HttpPost("{consultationId:guid}/email")]
+    [HasPermission(ClinicPermissions.ConsultationsRead)]
+    public async Task<ActionResult<ApiResponse<EmailDocumentsResponseDto>>> EmailPrescriptionCopy(
+        [FromRoute] Guid consultationId,
+        [FromBody] EmailDocumentCopyRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var result = await _sender.Send(
+            new EmailDocumentCopyCommand(EmailDocumentKind.Prescription, consultationId, request?.Wet, request?.IdempotencyKey),
+            ct);
+        return StatusCode(
+            StatusCodes.Status202Accepted,
+            ApiResponse<EmailDocumentsResponseDto>.Success(result, $"Email queued for sending to {result.RecipientEmail}."));
     }
 
     [HttpGet("by-number/{prescriptionNumber}/slip")]

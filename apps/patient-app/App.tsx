@@ -27,6 +27,7 @@ import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { AuthProvider, useAuth } from 'contexts/AuthContext';
 import CustomAlertModal from 'components/ui/CustomAlertModal';
 import DialogHost from 'components/ui/DialogHost';
+import GlobalUiTooltip from 'components/ui/GlobalUiTooltip';
 import { OnboardingProvider } from 'contexts/OnboardingContext';
 import { AppearanceProvider } from 'contexts/AppearanceContext';
 import { NotificationProvider } from 'contexts/NotificationContext';
@@ -40,6 +41,7 @@ import { OfflineAlertProvider } from 'contexts/OfflineAlertContext';
 import { useIsLocked, useIsMainReady, useResolvedNavAccess } from 'hooks/useNavState';
 import SessionExpiredBanner from 'components/auth/SessionExpiredBanner';
 import LoadingScreen from './navigation/screens/Loading.screen';
+import { getApiBaseUrl, getClerkPublishableKey } from './services/config/appConfig';
 import LockScreen from './navigation/screens/Lock.screen';
 import UnlockScreen from './navigation/screens/Unlock.screen';
 import * as ExpoNotifications from 'expo-notifications';
@@ -50,6 +52,7 @@ import { scheduleLocalNotification } from 'services/notifications/notificationSe
 import { PrivacyProvider } from 'contexts/PrivacyContext';
 import { CommsProvider } from '@clinicez/comms-sdk';
 import { communicationsService } from 'services/comms/communicationsService';
+import { PatientTourProvider } from 'components/tour';
 
 // ─── Background notification task ─────────────────────────────────────────────
 // This task runs when a push notification is received while the app is
@@ -140,7 +143,7 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
   }
 }
 
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
+const publishableKey = getClerkPublishableKey();
 
 function LockOverlay({ backgroundColor }: { backgroundColor: ColorValue }) {
   const isLocked = useIsLocked();
@@ -302,22 +305,22 @@ function AppWithTheme() {
   return (
     <>
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
-      <DatabaseProvider>
-        <SyncManager />
-        <NotificationProvider>
-          <BottomSheetModalProvider>
-            <ThemeProvider value={selectedTheme}>
-              <OfflineAlertProvider>
-                <PrivacyProvider>
-                  <CommsProvider
-                    baseUrl={process.env.EXPO_PUBLIC_API_URL ?? ''}
-                    getCommsTicket={getCommsTicket}
-                    tenantId="patient-home"
-                    facilityId="patient-portal"
-                    staffId={internalPatientId ?? userId ?? 'patient'}
-                    staffDisplayName={user?.fullName ?? 'Patient'}
-                    options={{ autoConnect: false }}
-                  >
+      <SyncManager />
+      <NotificationProvider>
+        <BottomSheetModalProvider>
+          <ThemeProvider value={selectedTheme}>
+            <OfflineAlertProvider>
+              <PrivacyProvider>
+                <CommsProvider
+                  baseUrl={getApiBaseUrl()}
+                  getCommsTicket={getCommsTicket}
+                  tenantId="patient-home"
+                  facilityId="patient-portal"
+                  staffId={internalPatientId ?? userId ?? 'patient'}
+                  staffDisplayName={user?.fullName ?? 'Patient'}
+                  options={{ autoConnect: false }}
+                >
+                  <PatientTourProvider>
                     <WebShell>
                       <NativeSessionExpiredBanner />
                       {!hasCompletedInitialBoot ? (
@@ -333,25 +336,26 @@ function AppWithTheme() {
                       )}
                       <LockOverlay backgroundColor={selectedTheme.colors.background} />
                     </WebShell>
-                    <DialogHost />
-                    <CustomAlertModal
-                      visible={showUserNotFoundAlert}
-                      title="Profile Setup Incomplete"
-                      message="We could not find a health profile linked to this account yet. Please sign out and try again when connected, or contact clinic support."
-                      buttonText="Sign Out"
-                      iconName="alert"
-                      onClose={async () => {
-                        setShowUserNotFoundAlert(false);
-                        await logout();
-                      }}
-                    />
-                  </CommsProvider>
-                </PrivacyProvider>
-              </OfflineAlertProvider>
-            </ThemeProvider>
-          </BottomSheetModalProvider>
-        </NotificationProvider>
-      </DatabaseProvider>
+                  </PatientTourProvider>
+                  <DialogHost />
+                  <GlobalUiTooltip />
+                  <CustomAlertModal
+                    visible={showUserNotFoundAlert}
+                    title="Profile Setup Incomplete"
+                    message="We could not find a health profile linked to this account yet. Please sign out and try again when connected, or contact clinic support."
+                    buttonText="Sign Out"
+                    iconName="alert"
+                    onClose={async () => {
+                      setShowUserNotFoundAlert(false);
+                      await logout();
+                    }}
+                  />
+                </CommsProvider>
+              </PrivacyProvider>
+            </OfflineAlertProvider>
+          </ThemeProvider>
+        </BottomSheetModalProvider>
+      </NotificationProvider>
     </>
   );
 }
@@ -387,14 +391,16 @@ export default function App() {
         >
           <AppearanceProvider>
             <AppThemeProvider>
-              <OnboardingProvider>
-                <AuthProvider>
-                  <OTAUpdater />
-                  <ErrorBoundary>
-                    <AppWithTheme />
-                  </ErrorBoundary>
-                </AuthProvider>
-              </OnboardingProvider>
+              <DatabaseProvider>
+                <OnboardingProvider>
+                  <AuthProvider>
+                    <OTAUpdater />
+                    <ErrorBoundary>
+                      <AppWithTheme />
+                    </ErrorBoundary>
+                  </AuthProvider>
+                </OnboardingProvider>
+              </DatabaseProvider>
             </AppThemeProvider>
           </AppearanceProvider>
         </ClerkProvider>

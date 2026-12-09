@@ -120,37 +120,42 @@ describe('Issue #270: Past-Slot Validation, Service Preselection & Telehealth UX
     expect(resolveExplicitSelectedService(clinicServices, 'other-clinic', 'svc-consult')).toBeNull();
   });
 
-  test('6. Booking screens & components wire past-slot checks, explicit service resolution, and telehealth copy', () => {
+  test('6. Booking flow hook & components wire past-slot checks, explicit service resolution, and telehealth copy without unbacked checklists', () => {
+    const flowHookSrc = readAppFile('components/booking/useBookingFlow.ts');
+    expect(flowHookSrc.includes('filterOpenFutureSlots')).toBe(true);
+    expect(flowHookSrc.includes('selectRecommendedSlot')).toBe(true);
+    expect(flowHookSrc.includes('isPastManilaSlot')).toBe(true);
+    expect(flowHookSrc.includes('resolveExplicitSelectedService')).toBe(true);
+    // Old fallback that silently auto-selected first alphabetical service must be gone
+    expect(flowHookSrc.includes('services.find((s) => s.clinicId === selectedDoctor.clinicId)')).toBe(false);
+
+    const flowContentSrc = readAppFile('components/booking/BookingFlowContent.tsx');
+    expect(flowContentSrc.includes('consultationMode={flow.consultationMode}')).toBe(true);
+
     for (const screenPath of [
       'navigation/screens/BookingDraft.screen.tsx',
       'navigation/screens/BookingDraft.screen.web.tsx',
     ]) {
       const src = readAppFile(screenPath);
-      expect(src.includes('filterOpenFutureSlots')).toBe(true);
-      expect(src.includes('selectRecommendedSlot')).toBe(true);
-      expect(src.includes('isPastManilaSlot')).toBe(true);
-      expect(src.includes('resolveExplicitSelectedService')).toBe(true);
-      expect(src.includes('consultationMode={consultationMode}')).toBe(true);
-      // Old fallback that silently auto-selected first alphabetical service must be gone
-      expect(src.includes('services.find((s) => s.clinicId === selectedDoctor.clinicId)')).toBe(false);
+      expect(src.includes('useBookingFlow(')).toBe(true);
+      expect(src.includes('consultationMode={flow.consultationMode}')).toBe(true);
     }
 
     const slotStepSrc = readAppFile('components/booking/BookingSlotStep.tsx');
     expect(slotStepSrc.includes('isPastManilaSlot')).toBe(true);
     expect(slotStepSrc.includes('selectRecommendedSlot')).toBe(true);
-    expect(slotStepSrc.includes('Virtual Waiting Room Check-In')).toBe(true);
+    expect(slotStepSrc.includes('Virtual Waiting Room Check-In')).toBe(false);
     expect(slotStepSrc.includes("s.time.startsWith('10:')")).toBe(false);
 
-    const reviewStepSrc = readAppFile('components/booking/BookingReviewStep.tsx');
-    expect(reviewStepSrc.includes('Join 10 minutes early')).toBe(true);
-    expect(reviewStepSrc.includes('Payable before or during teleconsultation')).toBe(true);
-    expect(reviewStepSrc.includes('Due before teleconsultation on')).toBe(true);
+    const costCardSrc = readAppFile('components/booking/BookingCostBreakdownCard.tsx');
+    expect(costCardSrc.includes('Payable before or during teleconsultation')).toBe(true);
+    expect(costCardSrc.includes('Due before teleconsultation on')).toBe(true);
 
     const footerSrc = readAppFile('components/booking/BookingStickyFooter.tsx');
     expect(footerSrc.includes("'due at session'")).toBe(true);
 
     const confirmSrc = readAppFile('components/booking/BookingConfirmationStep.tsx');
-    expect(confirmSrc.includes('Before Your Virtual Visit')).toBe(true);
-    expect(confirmSrc.includes('Camera & Microphone Check')).toBe(true);
+    expect(confirmSrc.includes('Before Your Virtual Visit')).toBe(false);
+    expect(confirmSrc.includes('No Fasting Required')).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Licensing;
 
 namespace ClinicEz.Clinic.Application.Features.Settings.Services;
 
@@ -157,7 +158,9 @@ public static class ClinicDirectorySnapshotBuilder
         FacilitySettings settings,
         IReadOnlyList<StaffMember> staffMembers,
         IReadOnlyList<ServiceItem> serviceItems,
-        IReadOnlyList<DoctorScheduleTemplate> scheduleTemplates)
+        IReadOnlyList<DoctorScheduleTemplate> scheduleTemplates,
+        IFacilityLicenseValidator? licenseValidator = null,
+        IReadOnlyDictionary<Guid, PublicImagePayload>? providerAvatarImages = null)
     {
         // Only opted-in active Doctor and Nurse clinicians may ever appear in the public directory.
         var eligibleClinicians = staffMembers
@@ -170,25 +173,31 @@ public static class ClinicDirectorySnapshotBuilder
             .ThenBy(s => s.FirstName)
             .ToList();
 
-        var providerDtos = eligibleClinicians.Select((d, idx) => new FacilityProviderDto(
-            Id: d.Id,
-            Name: FormatProviderName(d),
-            Specialty: ResolveSpecialty(d),
-            ProfessionalLicenseNo: d.PrcLicenseNumber,
-            IsActive: true,
-            DisplayOrder: idx,
-            Role: d.Role == StaffRole.Nurse ? "Nurse" : "Doctor",
-            CanonicalProviderId: d.CanonicalProviderId,
-            NormalizedLicenseNo: PractitionerIdentity.NormalizePrc(d.PrcLicenseNumber),
-            PrcExpiryDate: d.PrcExpiryDate,
-            IsDirectoryOptIn: d.IsDirectoryOptIn,
-            VerificationStatus: d.PublicVerificationStatus,
-            FirstName: d.FirstName,
-            LastName: d.LastName,
-            Bio: d.PublicBio,
-            AvatarUrl: StaffAvatarUrlResolver.ResolveForPublicDirectory(d.AvatarUrl),
-            Availabilities: MapAvailabilities(d.Id, scheduleTemplates)
-        )).ToList();
+        var providerDtos = eligibleClinicians.Select((d, idx) =>
+        {
+            PublicImagePayload? avatarImage = null;
+            providerAvatarImages?.TryGetValue(d.Id, out avatarImage);
+            return new FacilityProviderDto(
+                Id: d.Id,
+                Name: FormatProviderName(d),
+                Specialty: ResolveSpecialty(d),
+                ProfessionalLicenseNo: d.PrcLicenseNumber,
+                IsActive: true,
+                DisplayOrder: idx,
+                Role: d.Role == StaffRole.Nurse ? "Nurse" : "Doctor",
+                CanonicalProviderId: d.CanonicalProviderId,
+                NormalizedLicenseNo: PractitionerIdentity.NormalizePrc(d.PrcLicenseNumber),
+                PrcExpiryDate: d.PrcExpiryDate,
+                IsDirectoryOptIn: d.IsDirectoryOptIn,
+                VerificationStatus: d.PublicVerificationStatus,
+                FirstName: d.FirstName,
+                LastName: d.LastName,
+                Bio: d.PublicBio,
+                AvatarUrl: StaffAvatarUrlResolver.ResolveForPublicDirectory(d.AvatarUrl),
+                Availabilities: MapAvailabilities(d.Id, scheduleTemplates),
+                AvatarImage: avatarImage,
+                ClearAvatar: string.IsNullOrWhiteSpace(d.AvatarUrl));
+        }).ToList();
 
         var serviceDtos = serviceItems
             .Where(s => s.IsActive && !s.IsDeleted)
@@ -203,6 +212,7 @@ public static class ClinicDirectorySnapshotBuilder
 
         var isPlatformVerified = settings.PlatformVerificationStatus == PlatformVerificationStatus.Verified;
         var isPublic = settings.IsWorkspaceEligible && settings.IsDirectoryPublished && isPlatformVerified;
+        var (resolvedLogoUrl, resolvedLogoImage) = PublicDirectoryMediaEncoder.ResolveLogoForPublicDirectory(settings.PrimaryLogoUrl);
 
         return new FacilityCreatedEvent
         {
@@ -214,8 +224,13 @@ public static class ClinicDirectorySnapshotBuilder
             Slug = settings.FacilitySlug,
             OperatingHours = settings.OperatingHours,
             Address = settings.LetterheadAddress,
+            Latitude = settings.Latitude,
+            Longitude = settings.Longitude,
             ContactNumber = settings.LetterheadContact,
             Classification = MapClassification(settings.SpecialtyMode),
+            LogoUrl = resolvedLogoUrl,
+            LogoImage = resolvedLogoImage,
+            ClearLogo = string.IsNullOrWhiteSpace(settings.PrimaryLogoUrl),
             IsPhilHealthAccredited = settings.IsPhilHealthConfigured,
             IsDirectoryPublished = settings.IsDirectoryPublished,
             IsWorkspaceEligible = settings.IsWorkspaceEligible,
@@ -226,9 +241,12 @@ public static class ClinicDirectorySnapshotBuilder
             ReplaceProvidersSnapshot = true,
             IsPublic = isPublic,
             IsBookingPaused = settings.IsOnlineBookingPaused,
-            IsJoinGated = settings.IsJoinEnabled && !string.IsNullOrWhiteSpace(settings.JoinCode),
-            JoinCode = settings.JoinCode,
-            JoinCodeExpiresAtUtc = settings.JoinCodeExpiresAt,
+            IsJoinGated = settings.IsMembersOnly,
+            JoinCode = settings.IsMembersOnly ? settings.JoinCode : null,
+            JoinCodeExpiresAtUtc = settings.IsMembersOnly ? settings.JoinCodeExpiresAt : null,
+            SupportsTeleconsult = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, licenseValidator),
+            MaxActiveBookingsPerPatient = settings.MaxActiveBookingsPerPatient,
+            MaxAdvanceBookingDays = settings.MaxAdvanceBookingDays,
             Providers = providerDtos,
             Services = serviceDtos
         };
@@ -287,7 +305,8 @@ public static class ClinicDirectorySnapshotBuilder
         string requestKind,
         string? submittedByClinicUserId,
         string? submittedByDisplayName,
-        DateTime submittedAtUtc)
+        DateTime submittedAtUtc,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         var practitioners = BuildBundledPractitioners(staffMembers, scheduleTemplates);
         var serviceDtos = BuildActiveServiceDtos(serviceItems);
@@ -312,7 +331,7 @@ public static class ClinicDirectorySnapshotBuilder
             PhilHealthAccreditationNumber = ResolvePhilHealthAccreditationNumber(settings),
             IsPhilHealthAccredited = IsClinicPhilHealthAccredited(settings),
             SupportsInPerson = true,
-            SupportsTeleconsult = settings.EnableTeleconsultation,
+            SupportsTeleconsult = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, licenseValidator),
             RequestKind = requestKind,
             SubmittedByClinicUserId = submittedByClinicUserId,
             SubmittedByDisplayName = submittedByDisplayName,
@@ -330,7 +349,8 @@ public static class ClinicDirectorySnapshotBuilder
         string? submittedByClinicUserId,
         string? submittedByDisplayName,
         DateTime updatedAtUtc,
-        Guid? expectedRequestId = null)
+        Guid? expectedRequestId = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         var practitioners = BuildBundledPractitioners(staffMembers, scheduleTemplates);
         var serviceDtos = BuildActiveServiceDtos(serviceItems);
@@ -354,7 +374,7 @@ public static class ClinicDirectorySnapshotBuilder
             PhilHealthAccreditationNumber = ResolvePhilHealthAccreditationNumber(settings),
             IsPhilHealthAccredited = IsClinicPhilHealthAccredited(settings),
             SupportsInPerson = true,
-            SupportsTeleconsult = settings.EnableTeleconsultation,
+            SupportsTeleconsult = ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(settings, licenseValidator),
             SubmittedByClinicUserId = submittedByClinicUserId,
             SubmittedByDisplayName = submittedByDisplayName,
             UpdatedAtUtc = updatedAtUtc,

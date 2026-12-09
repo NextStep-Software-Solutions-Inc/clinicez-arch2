@@ -12,12 +12,14 @@ using ClinicEz.Portal.Tests.Support;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
+using ClinicEz.Shared.Interop.Requests;
 using ClinicEz.Shared.Interoperability;
 using ClinicEz.Shared.Security.ClaimTokens;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace ClinicEz.Portal.Tests.PublicJoin;
@@ -523,5 +525,94 @@ public class PublicJoinEndpointsTests : IDisposable
         Assert.NotNull(outboxMessage);
         Assert.Contains("1300000000", outboxMessage.EnvelopeJson);
         Assert.Contains("1339010001", outboxMessage.EnvelopeJson);
+    }
+
+    [Fact]
+    public async Task GetFacilityJoinData_IncludesFacilityId()
+    {
+        _clinic.IsJoinEnabled = true;
+        await _context.SaveChangesAsync();
+
+        var result = await PublicJoinEndpoints.GetFacilityJoinDataAsync("metro-health", "main-clinic", _context);
+        var okResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
+        var response = Assert.IsAssignableFrom<ApiResponse<PublicFacilityJoinData>>(okResult.Value);
+        Assert.True(response.Succeeded);
+        Assert.Equal(_clinic.Id, response.Data!.FacilityId);
+    }
+
+    [Fact]
+    public async Task GetJoinStatusAsync_WhenClinicAssigned_ReturnsAssignedWithRealCodeAndQueueNumber()
+    {
+        var trackingId = Guid.NewGuid();
+        var requestClient = new Mock<IInteropRequestClient>();
+        requestClient
+            .Setup(c => c.RequestAsync<PatientJoinStatusRequestedPayload, PatientJoinStatusRespondedPayload>(
+                InteropTypes.PatientJoinStatusRequested,
+                InteropTypes.PatientJoinStatusResponded,
+                It.IsAny<Party>(),
+                It.Is<Party>(to => to.FacilityId == _clinic.Id.ToString()),
+                It.Is<PatientJoinStatusRequestedPayload>(p => p.TrackingId == trackingId),
+                It.IsAny<TimeSpan>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PatientJoinStatusRespondedPayload
+            {
+                Found = true,
+                PatientCode = "PAT-2026-01129",
+                QueueNumber = "Q-004",
+                VerificationStatus = "PendingVerification",
+                IngestedAtUtc = DateTime.UtcNow
+            });
+
+        var result = await PublicJoinEndpoints.GetJoinStatusAsync(
+            "metro-health",
+            "main-clinic",
+            trackingId,
+            _context,
+            NullLogger<PublicJoinEndpoints>.Instance,
+            requestClient.Object,
+            CancellationToken.None);
+
+        var ok = Assert.IsAssignableFrom<IValueHttpResult>(result);
+        var status = Assert.IsType<PublicJoinStatusResponse>(ok.Value);
+        Assert.True(status.Success);
+        Assert.Equal("Assigned", status.Status);
+        Assert.Equal("PAT-2026-01129", status.PatientCode);
+        Assert.Equal("Q-004", status.QueueNumber);
+    }
+
+    [Fact]
+    public async Task GetJoinStatusAsync_WhenNotFoundOrTimedOut_ReturnsPending()
+    {
+        var trackingId = Guid.NewGuid();
+        var requestClient = new Mock<IInteropRequestClient>();
+        requestClient
+            .Setup(c => c.RequestAsync<PatientJoinStatusRequestedPayload, PatientJoinStatusRespondedPayload>(
+                InteropTypes.PatientJoinStatusRequested,
+                InteropTypes.PatientJoinStatusResponded,
+                It.IsAny<Party>(),
+                It.IsAny<Party>(),
+                It.IsAny<PatientJoinStatusRequestedPayload>(),
+                It.IsAny<TimeSpan>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InteropRequestTimeoutException(
+                InteropTypes.PatientJoinStatusRequested,
+                Guid.NewGuid(),
+                TimeSpan.FromSeconds(5)));
+
+        var result = await PublicJoinEndpoints.GetJoinStatusAsync(
+            "metro-health",
+            "main-clinic",
+            trackingId,
+            _context,
+            NullLogger<PublicJoinEndpoints>.Instance,
+            requestClient.Object,
+            CancellationToken.None);
+
+        var ok = Assert.IsAssignableFrom<IValueHttpResult>(result);
+        var status = Assert.IsType<PublicJoinStatusResponse>(ok.Value);
+        Assert.True(status.Success);
+        Assert.Equal("Pending", status.Status);
+        Assert.Null(status.PatientCode);
+        Assert.Null(status.QueueNumber);
     }
 }

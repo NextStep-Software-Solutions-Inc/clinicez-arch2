@@ -134,6 +134,59 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
         }
 
         await _dbContext.SaveChangesAsync(ct);
+
+        var linkSourceId = message.LinkRequestId.ToString();
+        var displayName = string.Join(" ", new[] { message.FirstName?.Trim(), message.LastName?.Trim() }
+            .Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            displayName = !string.IsNullOrWhiteSpace(message.ClinicEzId) ? message.ClinicEzId.Trim() : "Patient";
+        }
+
+        var existingNotif = await _dbContext.StaffNotifications
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(n =>
+                n.ClinicId == clinic.ClinicId &&
+                n.SourceType == "PatientLinkRequest" &&
+                n.SourceId == linkSourceId,
+                ct);
+
+        if (existingNotif is not null)
+        {
+            existingNotif.IsDeleted = false;
+            existingNotif.DeletedAt = null;
+            existingNotif.DeletedBy = null;
+            existingNotif.Title = $"Verification Required: {displayName}";
+            existingNotif.Body = $"{displayName} entered your clinic join code and awaits staff verification.";
+            existingNotif.Urgency = NotificationUrgency.Urgent;
+            existingNotif.IsRead = false;
+            existingNotif.ReadAt = null;
+            existingNotif.CreatedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+            {
+                Id = Guid.NewGuid(),
+                TenantId = clinic.TenantId,
+                ClinicId = clinic.ClinicId,
+                RecipientStaffId = null,
+                RecipientRole = null,
+                Title = $"Verification Required: {displayName}",
+                Body = $"{displayName} entered your clinic join code and awaits staff verification.",
+                Category = StaffNotificationCategory.System,
+                Urgency = NotificationUrgency.Urgent,
+                ActionRoute = "Patients",
+                ActionParamsJson = $"{{\"openJoinRequests\":true,\"linkRequestId\":\"{message.LinkRequestId}\"}}",
+                SourceType = "PatientLinkRequest",
+                SourceId = linkSourceId,
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "System:PatientLinkRequested"
+            }, ct);
+        }
+
+        await _dbContext.SaveChangesAsync(ct);
         _logger.LogInformation(
             "[ClinicEz.Clinic] Persisted PatientLinkRequest {LinkRequestId} for clinic {ClinicId} with {Count} scored candidates.",
             message.LinkRequestId, clinic.ClinicId, candidates.Count);
@@ -153,7 +206,7 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
         var baseQuery = _dbContext.Patients
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .Where(p => !p.IsDeleted && p.ClinicId == clinicId && p.CloudPatientId == null);
+            .Where(p => !p.IsDeleted && !p.IsArchived && p.ClinicId == clinicId && p.CloudPatientId == null);
 
         var shortlist = await baseQuery
             .Where(p =>
@@ -213,6 +266,7 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
                             SELECT p.*
                             FROM "Patients" p
                             WHERE NOT p."IsDeleted"
+                              AND NOT p."IsArchived"
                               AND p."ClinicId" = {0}
                               AND p."CloudPatientId" IS NULL
                               AND p."CustomFields" IS NOT NULL
@@ -318,15 +372,106 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
                     p.Email,
                     p.ContactNumber,
                     score,
-                    signals));
+                    signals,
+                    CreatedAt: p.CreatedAt,
+                    CreatedBy: p.CreatedBy));
             }
         }
 
-        return scored
+        var topScored = scored
             .OrderByDescending(c => c.Score)
             .ThenBy(c => c.FullName)
             .Take(10)
             .ToList();
+
+        if (topScored.Count == 0)
+        {
+            return topScored;
+        }
+
+        var topIds = topScored.Select(c => c.PatientId).ToList();
+        var summaries = await LoadCandidateSummariesAsync(clinicId, topIds, ct);
+
+        return topScored
+            .Select(c =>
+            {
+                if (!summaries.TryGetValue(c.PatientId, out var summary))
+                {
+                    return c;
+                }
+                return c with
+                {
+                    ConsultationCount = summary.ConsultationCount,
+                    LastVisitAt = summary.LastVisitAt,
+                    HasClinicalRecords = summary.HasClinicalRecords,
+                    IsEmptyDuplicate = !summary.HasClinicalRecords
+                };
+            })
+            .ToList();
+    }
+
+    private async Task<Dictionary<Guid, (int ConsultationCount, DateTime? LastVisitAt, bool HasClinicalRecords)>> LoadCandidateSummariesAsync(
+        Guid clinicId,
+        List<Guid> candidateIds,
+        CancellationToken ct)
+    {
+        var consultStats = await _dbContext.Consultations
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(c => !c.IsDeleted && c.ClinicId == clinicId && candidateIds.Contains(c.PatientId))
+            .GroupBy(c => c.PatientId)
+            .Select(g => new
+            {
+                PatientId = g.Key,
+                Count = g.Count(),
+                LastAt = g.Max(x => (DateTime?)x.EncounterDate)
+            })
+            .ToDictionaryAsync(x => x.PatientId, ct);
+
+        var queueStats = await _dbContext.QueueItems
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(q => !q.IsDeleted && q.ClinicId == clinicId && candidateIds.Contains(q.PatientId))
+            .GroupBy(q => q.PatientId)
+            .Select(g => new
+            {
+                PatientId = g.Key,
+                LastAt = g.Max(x => (DateTime?)x.CheckInTime)
+            })
+            .ToDictionaryAsync(x => x.PatientId, ct);
+
+        var nonEmptyOtherIds = new HashSet<Guid>();
+        void AddRange(IEnumerable<Guid> ids)
+        {
+            foreach (var id in ids) nonEmptyOtherIds.Add(id);
+        }
+
+        AddRange(await _dbContext.Appointments.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.Invoices.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && e.PatientId.HasValue && candidateIds.Contains(e.PatientId.Value)).Select(e => e.PatientId!.Value).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.LabOrders.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.Procedures.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.MedicalCertificates.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.ReferralLetters.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.RecordAttachments.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.PatientVitals.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+        AddRange(await _dbContext.HealthScreenings.IgnoreQueryFilters().AsNoTracking().Where(e => !e.IsDeleted && e.ClinicId == clinicId && candidateIds.Contains(e.PatientId)).Select(e => e.PatientId).Distinct().ToListAsync(ct));
+
+        var result = new Dictionary<Guid, (int, DateTime?, bool)>();
+        foreach (var id in candidateIds)
+        {
+            consultStats.TryGetValue(id, out var cs);
+            queueStats.TryGetValue(id, out var qs);
+            var consultCount = cs?.Count ?? 0;
+            DateTime? lastVisit = cs?.LastAt;
+            if (qs?.LastAt != null && (!lastVisit.HasValue || qs.LastAt.Value > lastVisit.Value))
+            {
+                lastVisit = qs.LastAt;
+            }
+            var hasClinical = consultCount > 0 || qs != null || nonEmptyOtherIds.Contains(id);
+            result[id] = (consultCount, lastVisit, hasClinical);
+        }
+
+        return result;
     }
 
     private static Dictionary<string, string> SanitizeClaims(Dictionary<string, string>? raw)

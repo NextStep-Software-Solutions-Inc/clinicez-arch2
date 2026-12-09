@@ -10,6 +10,17 @@ import {
 } from '@clinicez/design-tokens';
 import type { CommsThemeColors, CommsThemeShadows } from './types';
 
+function isTouchOnlyDevice(): boolean {
+  if (!isLiveWebDom || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return window.matchMedia('(hover: none), (pointer: coarse)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export interface OverlayTooltipProps {
   label: string;
   placement?: 'top' | 'bottom';
@@ -52,7 +63,10 @@ export const OverlayTooltip: React.FC<OverlayTooltipProps> = ({
       typeof anchorNode.getBoundingClientRect === 'function'
   );
 
+  const dismissTooltip = () => setHovered(false);
+
   const captureAnchorAndShow = (event?: any) => {
+    if (isTouchOnlyDevice()) return;
     const candidate =
       (event?.currentTarget && typeof event.currentTarget.getBoundingClientRect === 'function'
         ? event.currentTarget
@@ -64,6 +78,21 @@ export const OverlayTooltip: React.FC<OverlayTooltipProps> = ({
       setAnchorNode(candidate);
     }
     setHovered(true);
+  };
+
+  const handleFocus = (event?: any) => {
+    if (isTouchOnlyDevice()) return;
+    const target = event?.target ?? event?.currentTarget;
+    if (target && typeof target.matches === 'function') {
+      try {
+        if (!target.matches(':focus-visible')) {
+          return;
+        }
+      } catch {
+        // Ignore environments without :focus-visible selector support
+      }
+    }
+    captureAnchorAndShow(event);
   };
 
   useEffect(() => {
@@ -141,12 +170,14 @@ export const OverlayTooltip: React.FC<OverlayTooltipProps> = ({
     if (typeof window !== 'undefined') {
       window.addEventListener('scroll', updatePosition, true);
       window.addEventListener('resize', updatePosition);
+      window.addEventListener('pointerdown', dismissTooltip, true);
     }
 
     return () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('scroll', updatePosition, true);
         window.removeEventListener('resize', updatePosition);
+        window.removeEventListener('pointerdown', dismissTooltip, true);
       }
       tipEl.remove();
     };
@@ -164,9 +195,12 @@ export const OverlayTooltip: React.FC<OverlayTooltipProps> = ({
 
   const webHoverHandlers: Record<string, (e?: any) => void> = {
     onMouseEnter: captureAnchorAndShow,
-    onMouseLeave: () => setHovered(false),
-    onFocus: captureAnchorAndShow,
-    onBlur: () => setHovered(false)
+    onMouseLeave: dismissTooltip,
+    onPointerDown: dismissTooltip,
+    onTouchStart: dismissTooltip,
+    onClick: dismissTooltip,
+    onFocus: handleFocus,
+    onBlur: dismissTooltip
   };
 
   return (

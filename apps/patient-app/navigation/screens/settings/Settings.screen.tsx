@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import * as Updates from 'expo-updates';
 import { useUser } from '@clerk/expo';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { useAuth } from '../../../contexts/AuthContext';
-import { useAppearance } from '../../../contexts/AppearanceContext';
+import { TEXT_SCALE_LABELS, useAppearance } from '../../../contexts/AppearanceContext';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import PinModal from '@ui/PinModal';
 import ProfileCard from '../../../components/ProfileCard';
 import { dialog } from '@utils/dialog';
+import { useOptionalPatientTour } from '../../../components/tour';
 
 const THEME_LABELS: Record<string, string> = {
   system: 'System',
@@ -20,9 +22,11 @@ const THEME_LABELS: Record<string, string> = {
 export default function SettingsScreen() {
   const navigation = useNavigation<any>();
   const { colors, spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const { user, isLoaded: isUserLoaded } = useUser();
   const { logout, hasPIN } = useAuth();
-  const { themePreference } = useAppearance();
+  const { themePreference, textScale } = useAppearance();
+  const patientTour = useOptionalPatientTour();
   const [changePwdPinVisible, setChangePwdPinVisible] = useState(false);
 
   const isPasswordEnabled = isUserLoaded ? user?.passwordEnabled !== false : true;
@@ -71,8 +75,17 @@ export default function SettingsScreen() {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={[styles.container, { padding: spacing.lg }]}
+      style={{ backgroundColor: colors.background }}
+      contentContainerStyle={[
+        styles.scrollContent,
+        {
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
+        },
+      ]}
     >
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.content }]}>
       <ProfileCard />
 
       {/* Account */}
@@ -142,13 +155,21 @@ export default function SettingsScreen() {
           right={{ type: 'chevron' }}
           onPress={() => navigation.navigate('Main', { screen: 'AppearanceSettingsScreen' })}
         />
+        <SettingsRow
+          title="Text Size"
+          subtitle={TEXT_SCALE_LABELS[textScale]}
+          icon={{ android: 'text_fields', ios: 'textformat.size' }}
+          iconColor={colors.primary}
+          right={{ type: 'chevron' }}
+          onPress={() => navigation.navigate('Main', { screen: 'AppearanceSettingsScreen' })}
+        />
       </SettingsSection>
 
       {/* Notifications */}
       <SettingsSection title="Notifications">
         <SettingsRow
           title="Notifications"
-          subtitle="Coming soon"
+          subtitle="Push & in-app alert preferences"
           icon={{ android: 'notifications', ios: 'bell.fill' }}
           iconColor={colors.primary}
           right={{ type: 'chevron' }}
@@ -192,6 +213,51 @@ export default function SettingsScreen() {
         </SettingsSection>
       )}
 
+      {/* Help & Guided Tour */}
+      {patientTour && (
+        <SettingsSection title="Help & Guided Tour">
+          <SettingsRow
+            title="Take a Quick Tour"
+            subtitle="Full walkthrough of Home, Records, Appointments & Messages"
+            icon={{ android: 'helpCircle', ios: 'questionmark.circle.fill' }}
+            iconColor={colors.primary}
+            right={{ type: 'chevron' }}
+            onPress={() => patientTour.startHomeTour()}
+          />
+          <SettingsRow
+            title="Records & Sharing Guide"
+            subtitle="Preview health records & category filters"
+            icon={{ android: 'folder', ios: 'folder.fill' }}
+            iconColor={colors.success}
+            right={{ type: 'chevron' }}
+            onPress={() => patientTour.startTourById('patient-records-tour')}
+          />
+          <SettingsRow
+            title="Appointments & Teleconsult Guide"
+            subtitle="Preview clinic visits & video consultations"
+            icon={{ android: 'calendar', ios: 'calendar' }}
+            iconColor={colors.warning}
+            right={{ type: 'chevron' }}
+            onPress={() => patientTour.startTourById('patient-appointments-tour')}
+          />
+          <SettingsRow
+            title="Reset Tour Tips"
+            subtitle="Show first-time spotlight tips again"
+            icon={{ android: 'rotateCcw', ios: 'arrow.counterclockwise' }}
+            iconColor={colors.info}
+            right={{ type: 'none' }}
+            onPress={() => {
+              void patientTour.resetAllPatientTours().then(() => {
+                dialog.alert(
+                  'Tour Tips Reset',
+                  'First-time guided tour tips will appear again on your next visit to Home.',
+                );
+              });
+            }}
+          />
+        </SettingsSection>
+      )}
+
       {/* About */}
       <SettingsSection title="About">
         <SettingsRow
@@ -230,10 +296,17 @@ export default function SettingsScreen() {
         }}
         onDismiss={() => setChangePwdPinVisible(false)}
       />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {},
+  scrollContent: {
+    flexGrow: 1,
+  },
+  container: {
+    width: '100%',
+    alignSelf: 'center',
+  },
 });

@@ -38,7 +38,7 @@ public sealed class PatientSearchProvider : ISearchProvider
 
         var boundedLimit = limit <= 0 ? 10 : Math.Min(limit, 50);
 
-        var patients = await _patientRepo.Query(e => !e.IsDeleted && e.ClinicId == tenantId, ignoreQueryFilters: true)
+        var patients = await _patientRepo.Query(e => !e.IsDeleted && !e.IsArchived && e.ClinicId == tenantId, ignoreQueryFilters: true)
             .Include(p => p.Alerts)
             .AsNoTracking()
             .WhereMatchesSearchTerm(query)

@@ -134,6 +134,7 @@ export function buildReceptionPlacardPdfBytes(data: ReceptionPlacardData): Uint8
   const address = data.letterhead?.address;
   const contact = data.letterhead?.contact;
   const joinCode = data.joinCode?.trim() || '';
+  const requiresPasscode = Boolean(data.requiresPasscode || joinCode);
   const expiresAt = data.expiresAtFormatted?.trim() || '';
 
   const ops: string[] = [];
@@ -205,7 +206,7 @@ export function buildReceptionPlacardPdfBytes(data: ReceptionPlacardData): Uint8
   }
   ops.push(`f`);
 
-  // 6. Access Passcode Pill (if joinCode present)
+  // 6. Access Passcode Pill (legacy explicit joinCode OR static passcode-required notice on permanent placards)
   if (joinCode) {
     ops.push(`${hexToPdfRgb(printColors.primaryLight)} rg`);
     ops.push(`${hexToPdfRgb(printColors.primaryBorder)} RG`);
@@ -218,6 +219,22 @@ export function buildReceptionPlacardPdfBytes(data: ReceptionPlacardData): Uint8
     if (expiresAt) {
       drawCenteredText(ops, `Passcode validity: ${expiresAt}`, 276, 'F1', 8.5, printColors.textSecondary, pageWidth);
     }
+  } else if (requiresPasscode) {
+    ops.push(`${hexToPdfRgb(printColors.primaryLight)} rg`);
+    ops.push(`${hexToPdfRgb(printColors.primaryBorder)} RG`);
+    ops.push(`1 w`);
+    ops.push(`166 292 280 54 re B`);
+
+    drawCenteredText(ops, 'PASSCODE REQUIRED', 330, 'F2', 8.5, printColors.primaryDark, pageWidth);
+    drawCenteredText(
+      ops,
+      "Ask clinic reception for today's Join Code",
+      305,
+      'F2',
+      11,
+      printColors.primaryDark,
+      pageWidth
+    );
   }
 
   // 7. Instructions for Patients Box
@@ -240,7 +257,9 @@ export function buildReceptionPlacardPdfBytes(data: ReceptionPlacardData): Uint8
   );
   drawLeftText(
     ops,
-    '2. Fill in your patient demographics, PhilHealth PIN, and visit reason.',
+    requiresPasscode
+      ? "2. Enter today's clinic Join Code if prompted, then fill in your patient details."
+      : '2. Fill in your patient demographics, PhilHealth PIN, and visit reason.',
     94,
     stepsBoxY + 44,
     'F1',

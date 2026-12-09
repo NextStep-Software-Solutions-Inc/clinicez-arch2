@@ -19,6 +19,9 @@ export interface JoinLinkControlsColumnProps {
   isDesktop: boolean;
   isEnabled: boolean;
   onToggleEnabled: (val: boolean) => void;
+  isMembersOnly: boolean;
+  onToggleMembersOnly: (val: boolean) => void;
+  passcodeControlsEnabled: boolean;
   joinCode: string;
   joinCodeError?: string;
   onChangeJoinCode: (val: string) => void;
@@ -42,6 +45,9 @@ export default function JoinLinkControlsColumn({
   isDesktop,
   isEnabled,
   onToggleEnabled,
+  isMembersOnly,
+  onToggleMembersOnly,
+  passcodeControlsEnabled,
   joinCode,
   joinCodeError,
   onChangeJoinCode,
@@ -62,12 +68,12 @@ export default function JoinLinkControlsColumn({
 }: JoinLinkControlsColumnProps) {
   return (
     <View style={[styles.controlsColumn, isDesktop && styles.controlsColumnDesktop]}>
-      {/* Master Toggle */}
+      {/* Master Toggle 1: Walk-In QR Self-Registration */}
       <View style={styles.toggleRow}>
         <View style={styles.toggleTextCol}>
           <ThemedText variant="bodyBold">Allow Walk-In QR Check-In</ThemedText>
           <ThemedText variant="caption" color={theme.colors.textSecondary}>
-            Let walk-in patients scan your reception QR poster or open the link to register themselves
+            Let walk-in patients scan your permanent reception QR poster or open your link to register themselves
           </ThemedText>
         </View>
         <Switch
@@ -77,22 +83,41 @@ export default function JoinLinkControlsColumn({
         />
       </View>
 
+      {/* Master Toggle 2: Members-Only Access Policy */}
+      <View style={styles.toggleRow}>
+        <View style={styles.toggleTextCol}>
+          <ThemedText variant="bodyBold">Members-Only Access</ThemedText>
+          <ThemedText variant="caption" color={theme.colors.textSecondary}>
+            Require a Join Passcode (or partner organization) in the Patient App before requesting membership and viewing services. Independent of Walk-In QR Check-In.
+          </ThemedText>
+        </View>
+        <Switch
+          value={isMembersOnly}
+          onValueChange={onToggleMembersOnly}
+          accessibilityLabel="Members-Only Access"
+        />
+      </View>
+
       {!isEnabled ? (
         <View style={styles.disabledAlert}>
           <Icon name="info" size={theme.sizes.iconSm} color={theme.colors.infoText} />
           <ThemedText variant="caption" color={theme.colors.infoText} style={styles.flexOne}>
-            Walk-in QR check-in is currently turned off. Patients scanning the QR code will be asked to register with front-desk staff.
+            {isMembersOnly
+              ? 'Walk-in QR check-in is off, while the clinic stays Members-Only in the Patient App. Reception staff can still manage walk-ins manually.'
+              : 'Walk-in QR check-in is off. Walk-in patients must register with front-desk staff, while the clinic stays open in the Patient App.'}
           </ThemedText>
         </View>
       ) : null}
 
       {/* Join Passcode */}
-      <View style={[styles.section, !isEnabled && styles.dimmed]}>
+      <View style={[styles.section, !passcodeControlsEnabled && styles.dimmed]}>
         <ThemedText variant="smallBold" color={theme.colors.text}>
           Join Passcode
         </ThemedText>
         <ThemedText variant="caption" color={theme.colors.textSecondary}>
-          Optional letters and numbers patients enter before registering so only clinic visitors can sign up.
+          {isMembersOnly
+            ? "Required to unlock your clinic in the Patient App and on reception QR check-ins. Rotating it never requires reprinting your QR poster."
+            : 'Optional anti-spam passcode for walk-in QR check-ins. Leave blank for open walk-in self-registration while keeping Patient App booking open.'}
         </ThemedText>
 
         <View style={styles.codeRow}>
@@ -102,8 +127,8 @@ export default function JoinLinkControlsColumn({
             onChangeText={onChangeJoinCode}
             placeholder="Enter or generate passcode"
             maxLength={MAX_CLINIC_JOIN_CODE_LENGTH}
-            disabled={!isEnabled}
-            error={isEnabled ? joinCodeError : undefined}
+            disabled={!passcodeControlsEnabled}
+            error={passcodeControlsEnabled ? joinCodeError : undefined}
             accessibilityLabel="Join Passcode"
           />
           <Button
@@ -112,20 +137,20 @@ export default function JoinLinkControlsColumn({
             variant="secondary"
             size="md"
             onPress={onGenerateCode}
-            disabled={!isEnabled}
+            disabled={!passcodeControlsEnabled}
           />
           <Button
             title="Clear"
             variant="ghost"
             size="md"
             onPress={onClearCode}
-            disabled={!isEnabled || !joinCode}
+            disabled={!passcodeControlsEnabled || !joinCode}
           />
         </View>
       </View>
 
       {/* Expiration Selection */}
-      <View style={[styles.section, !isEnabled && styles.dimmed]}>
+      <View style={[styles.section, !passcodeControlsEnabled && styles.dimmed]}>
         <ThemedText variant="smallBold" color={theme.colors.text}>
           Passcode Expiration
         </ThemedText>
@@ -134,12 +159,12 @@ export default function JoinLinkControlsColumn({
         </ThemedText>
 
         <View
-          pointerEvents={!isEnabled || !hasPasscode ? 'none' : 'auto'}
-          accessibilityState={{ disabled: !isEnabled || !hasPasscode }}
+          pointerEvents={!passcodeControlsEnabled || !hasPasscode ? 'none' : 'auto'}
+          accessibilityState={{ disabled: !passcodeControlsEnabled || !hasPasscode }}
           style={!hasPasscode ? styles.dimmed : undefined}
         >
           <SegmentedControl
-            disabled={!isEnabled || !hasPasscode}
+            disabled={!passcodeControlsEnabled || !hasPasscode}
             options={[
               { value: '24h', label: '24 Hours' },
               { value: '7d', label: '7 Days' },
@@ -156,7 +181,9 @@ export default function JoinLinkControlsColumn({
           <View style={styles.lockedHelperBanner}>
             <Icon name="lock" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
             <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.flexOne}>
-              {BLANK_PASSCODE_EXPIRATION_HELPER}
+              {isMembersOnly
+                ? 'Generate or enter a Join Passcode above so patients can unlock this Members-Only clinic.'
+                : BLANK_PASSCODE_EXPIRATION_HELPER}
             </ThemedText>
           </View>
         ) : null}
@@ -168,8 +195,8 @@ export default function JoinLinkControlsColumn({
               value={customDateStr}
               onChangeText={onChangeCustomDateStr}
               boundaryMode="futureOrToday"
-              disabled={!isEnabled}
-              error={isEnabled ? customDateError : undefined}
+              disabled={!passcodeControlsEnabled}
+              error={passcodeControlsEnabled ? customDateError : undefined}
               required
             />
           </View>

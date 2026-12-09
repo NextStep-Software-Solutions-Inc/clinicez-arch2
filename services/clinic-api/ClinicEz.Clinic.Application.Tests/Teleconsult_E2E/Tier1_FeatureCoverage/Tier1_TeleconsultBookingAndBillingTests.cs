@@ -57,12 +57,12 @@ public class Tier1_TeleconsultBookingAndBillingTests
 
         var req = new CreateTeleconsultAppointmentDto(
             _clinicId, _tenantId, _patientId, "Andres Bonifacio",
-            DateTime.UtcNow.AddDays(1), 30, AppointmentType: "Teleconsult", PaymentPolicy: "Exempt");
+            DateTime.UtcNow.AddDays(1), 30, AppointmentType: "Teleconsult", PaymentPolicy: "Postpaid");
 
         var result = BookingAndBillingEngine.CreateAppointment(req, settings, appointments, invoices, events);
 
-        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
+        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
         invoices.Should().BeEmpty();
     }
 

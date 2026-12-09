@@ -11,7 +11,8 @@ public sealed record PatientChangeSet(
     IReadOnlyList<PatientAccessGrant> Grants,
     IReadOnlyList<Notification> Notifications,
     DateTime Cursor,
-    bool HasMore);
+    bool HasMore,
+    IReadOnlyList<ReferralLetter>? ReferralLetters = null);
 
 /// <summary>The documents facilities issue to a patient (right of access): lab slips, prescriptions, lab reports and medical certificates.</summary>
 public interface IPatientDocumentRepository
@@ -25,6 +26,8 @@ public interface IPatientDocumentRepository
     Task AddPrescriptionAsync(PrescriptionDocument prescription, CancellationToken cancellationToken = default);
     void RemovePrescriptionLines(IEnumerable<Prescription> lines);
     void AddPrescriptionLines(IEnumerable<Prescription> lines);
+    Task<IReadOnlyList<Prescription>> GetPrescriptionLinesByIdsAsync(Guid patientId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Prescription>>(Array.Empty<Prescription>());
     Task<IReadOnlyList<PrescriptionDocument>> GetPrescriptionsAsync(Guid patientId, CancellationToken cancellationToken = default);
 
     /// <summary>The report with its analytes (tracked), looked up by its source id.</summary>
@@ -40,6 +43,10 @@ public interface IPatientDocumentRepository
     Task<MedicalCertificate?> GetCertificateAsync(Guid patientId, Guid certificateId, CancellationToken cancellationToken = default);
     Task AddCertificateAsync(MedicalCertificate certificate, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MedicalCertificate>> GetCertificatesAsync(Guid patientId, CancellationToken cancellationToken = default);
+
+    Task<ReferralLetter?> GetReferralLetterAsync(Guid patientId, Guid referralId, CancellationToken cancellationToken = default);
+    Task AddReferralLetterAsync(ReferralLetter referralLetter, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ReferralLetter>> GetReferralLettersAsync(Guid patientId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Rows created or updated after <paramref name="since"/> (null = everything), at most about <paramref name="take"/> per kind.

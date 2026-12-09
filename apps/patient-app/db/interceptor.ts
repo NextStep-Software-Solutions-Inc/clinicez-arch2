@@ -353,8 +353,25 @@ async function handleInterceptWrite(
         { idType: 'PagIbig', idNumber: values.pagibigId },
         { idType: 'TIN', idNumber: values.tin },
         { idType: 'SeniorCitizen', idNumber: values.seniorCitizenId },
-        { idType: 'PWD', idNumber: values.pwdIdNumber },
-        { idType: 'HMO', idNumber: values.hmoPolicyNumber },
+        {
+          idType: 'PWD',
+          idNumber: values.pwdIdNumber,
+          extra: {
+            disabilityType: values.disabilityType || null,
+          },
+        },
+        {
+          idType: 'HMO',
+          idNumber: values.hmoPolicyNumber,
+          extra: {
+            hmoProvider: values.hmoProvider || null,
+            hmoPlanType: values.hmoPlanType || null,
+            issuedAt: values.hmoCoverageStart || null,
+            expiresAt: values.hmoCoverageEnd || null,
+            hmoCoverageStart: values.hmoCoverageStart || null,
+            hmoCoverageEnd: values.hmoCoverageEnd || null,
+          },
+        },
       ];
 
       const prevTs = preCapturedRow?.updatedAt ? new Date(preCapturedRow.updatedAt).getTime() : 0;

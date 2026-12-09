@@ -33,7 +33,7 @@ public sealed class UpdateClinicSettingsCommandValidator : AbstractValidator<Upd
             RuleFor(x => x.TeleconsultPaymentPolicy!.Value)
                 .IsInEnum()
                 .OverridePropertyName(nameof(UpdateClinicSettingsCommand.TeleconsultPaymentPolicy))
-                .WithMessage("TeleconsultPaymentPolicy must be 'Prepaid', 'Postpaid', or 'Exempt'.");
+                .WithMessage("TeleconsultPaymentPolicy must be 'Prepaid' or 'Postpaid'.");
         });
 
         When(x => x.TeleconsultDefaultFee.HasValue, () =>
@@ -66,6 +66,31 @@ public sealed class UpdateClinicSettingsCommandValidator : AbstractValidator<Upd
                 .InclusiveBetween(1, 24)
                 .OverridePropertyName(nameof(UpdateClinicSettingsCommand.MaxLockedSessionHours))
                 .WithMessage("MaxLockedSessionHours must be between 1 and 24 hours.");
+        });
+
+        When(x => !x.ClearCoordinates && (x.Latitude.HasValue || x.Longitude.HasValue), () =>
+        {
+            RuleFor(x => x.Latitude)
+                .NotNull()
+                .OverridePropertyName(nameof(UpdateClinicSettingsCommand.Latitude))
+                .WithMessage("Latitude and Longitude must both be provided.");
+
+            RuleFor(x => x.Longitude)
+                .NotNull()
+                .OverridePropertyName(nameof(UpdateClinicSettingsCommand.Longitude))
+                .WithMessage("Latitude and Longitude must both be provided.");
+
+            RuleFor(x => x.Latitude!.Value)
+                .InclusiveBetween(-90, 90)
+                .When(x => x.Latitude.HasValue)
+                .OverridePropertyName(nameof(UpdateClinicSettingsCommand.Latitude))
+                .WithMessage("Latitude must be between -90 and 90.");
+
+            RuleFor(x => x.Longitude!.Value)
+                .InclusiveBetween(-180, 180)
+                .When(x => x.Longitude.HasValue)
+                .OverridePropertyName(nameof(UpdateClinicSettingsCommand.Longitude))
+                .WithMessage("Longitude must be between -180 and 180.");
         });
     }
 }

@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import NumericKeypad from '@ui/NumericKeypad';
@@ -35,6 +36,7 @@ function PINDots({ filled, error }: { filled: number; error: boolean }) {
 
 export default function CreatePINScreen() {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const { savePin } = useAuth();
   const [phase, setPhase] = useState<Phase>('create');
   const [firstPIN, setFirstPIN] = useState('');
@@ -106,9 +108,9 @@ export default function CreatePINScreen() {
         style={[
           styles.container,
           {
-            maxWidth: sizes.dialogWidth,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
             gap: spacing.xl,
-            paddingHorizontal: spacing.xl,
+            paddingHorizontal: layout.horizontalPadding,
           },
         ]}
       >

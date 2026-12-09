@@ -7,6 +7,7 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Licensing;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -32,6 +33,7 @@ public sealed class ToggleOnlineBookingPauseCommandHandler : IRequestHandler<Tog
     private readonly IRepository<StaffMember>? _staffRepo;
     private readonly IRepository<ServiceItem>? _servicesRepo;
     private readonly IRepository<DoctorScheduleTemplate>? _scheduleRepo;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
 
     public ToggleOnlineBookingPauseCommandHandler(
         IRepository<FacilitySettings> settingsRepo,
@@ -41,7 +43,8 @@ public sealed class ToggleOnlineBookingPauseCommandHandler : IRequestHandler<Tog
         IClinicDirectorySyncService? directorySyncService = null,
         IRepository<StaffMember>? staffRepo = null,
         IRepository<ServiceItem>? servicesRepo = null,
-        IRepository<DoctorScheduleTemplate>? scheduleRepo = null)
+        IRepository<DoctorScheduleTemplate>? scheduleRepo = null,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         _settingsRepo = settingsRepo;
         _clinicContext = clinicContext;
@@ -51,6 +54,7 @@ public sealed class ToggleOnlineBookingPauseCommandHandler : IRequestHandler<Tog
         _staffRepo = staffRepo;
         _servicesRepo = servicesRepo;
         _scheduleRepo = scheduleRepo;
+        _licenseValidator = licenseValidator;
     }
 
     public async Task<ClinicBookingPauseResultDto> Handle(ToggleOnlineBookingPauseCommand request, CancellationToken ct)
@@ -72,12 +76,12 @@ public sealed class ToggleOnlineBookingPauseCommandHandler : IRequestHandler<Tog
             }
             else if (_staffRepo != null && _servicesRepo != null)
             {
-                var syncService = new ClinicDirectorySyncService(_staffRepo, _servicesRepo, _interopPublisher, _scheduleRepo);
+                var syncService = new ClinicDirectorySyncService(_staffRepo, _servicesRepo, _interopPublisher, _scheduleRepo, licenseValidator: _licenseValidator);
                 await syncService.EnqueueDirectoryUpdateAsync(settings, ct);
             }
             else
             {
-                var directoryEvent = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(settings, [], [], []);
+                var directoryEvent = ClinicDirectorySnapshotBuilder.BuildFacilityDirectoryEvent(settings, [], [], [], _licenseValidator);
                 var from = Party.ForFacility(settings.TenantId, settings.ClinicId.ToString(), FacilityType.Clinic);
                 var to = new Party { Kind = PartyKind.ControlPlane, Service = InteropServices.Patient };
                 _interopPublisher.Enqueue(

@@ -98,6 +98,18 @@ mock.module('../constants/fonts', () => ({
   fontAssets: {},
 }));
 
+// Mock Icon component to prevent cross-module react version divergence with lucide-react-native
+mock.module('../components/ui/Icon', () => {
+  const MockIcon = ({ name }: any) => React.createElement('span', { 'data-icon': name });
+  return {
+    default: MockIcon,
+    Icon: MockIcon,
+    IconSlot: ({ icon }: any) => (icon ? React.createElement('span', { 'data-icon': icon }) : null),
+    resolveIconName: (n: any) => n,
+    ICONS: {},
+  };
+});
+
 const {
   default: GeneralSettingsTab,
   CLINIC_SPECIALTY_OPTIONS,
@@ -618,5 +630,49 @@ describe('GeneralSettingsTab — Modular Decomposition & Card Restyling', () => 
     expect(clinicalMarkup).toContain('Custom Registration Fields');
     expect(clinicalMarkup).toContain('Registration Questions tab');
     expect(clinicalMarkup).not.toContain('Custom Fields tab');
+  });
+
+  test('14. FacilityIdentityCard puts icon-only map pin trigger inside Address input and opens simplified Modal', () => {
+    const unpinnedMarkup = renderToStaticMarkup(
+      React.createElement(GeneralSettingsTab, { ...baseProps, activeSection: 'general' })
+    );
+    expect(unpinnedMarkup).toContain('Pin clinic location on map');
+    expect(unpinnedMarkup).not.toContain('Location pin optional');
+    expect(unpinnedMarkup).not.toContain('Use "');
+
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const identitySrc = fs.readFileSync(
+      path.resolve(import.meta.dir, '../components/settings/cards/FacilityIdentityCard.tsx'),
+      'utf8',
+    );
+    const pinPickerSrc = fs.readFileSync(
+      path.resolve(import.meta.dir, '../components/settings/cards/ClinicLocationPinPicker.tsx'),
+      'utf8',
+    );
+    const clinicSvcSrc = fs.readFileSync(
+      path.resolve(import.meta.dir, '../services/clinicService.ts'),
+      'utf8',
+    );
+    expect(identitySrc).toContain('rightElement={');
+    expect(identitySrc).toContain('iconOnly');
+    expect(identitySrc).toContain('variant="ghost"');
+    expect(identitySrc).toContain('testID="clinic-location-pin-modal"');
+    expect(identitySrc).toContain('Pin Clinic Location');
+    expect(identitySrc).toContain('title="Clear Pin"');
+    expect(identitySrc).toContain('title="Apply"');
+    expect(identitySrc).not.toContain('title="Done"');
+    expect(clinicSvcSrc).toContain('searchGeocode(query: string, limit = 6, signal?: AbortSignal)');
+    expect(pinPickerSrc).toContain('AbortController');
+    expect(pinPickerSrc).toContain('cancelPendingSearch');
+    expect(pinPickerSrc).toContain('leftElement={');
+    expect(pinPickerSrc).toContain('rightElement={');
+    expect(pinPickerSrc).toContain('icon="search"');
+    expect(pinPickerSrc).toContain('icon="navigation"');
+    expect(pinPickerSrc).toContain('resultsCard');
+    expect(pinPickerSrc).toContain('dx <= 2');
+    expect(pinPickerSrc).toContain('onPointerDown');
+    expect(pinPickerSrc).not.toContain('Apply Coords');
+    expect(pinPickerSrc).not.toContain('Auto-filled from Geolocation');
   });
 });

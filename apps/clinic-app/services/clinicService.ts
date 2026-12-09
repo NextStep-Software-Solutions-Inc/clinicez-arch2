@@ -1,8 +1,9 @@
 import axios, { type AxiosRequestConfig } from 'axios';
-import { clinicApiClient, clinicApiUrl } from './apiClient';
+import { clinicApiClient, clinicApiUrl, clinicApiV1Url } from './apiClient';
 import {
   SyncStatus,
   ApiError,
+  joinApiUrl,
   publicRoutes,
   stripMarkdownSingleLine,
   type SearchResponseDto,
@@ -25,6 +26,44 @@ function toEvidenceUploadFormData(
     formData.append('file', fileInput as any);
   }
   return formData;
+}
+
+export interface PatientLinkCandidateDto {
+  patientId: string;
+  patientCode: string;
+  fullName: string;
+  dateOfBirth?: string | null;
+  email?: string | null;
+  contactNumber?: string | null;
+  score: number;
+  matchedSignals: string[];
+  consultationCount?: number;
+  lastVisitAt?: string | null;
+  hasClinicalRecords?: boolean;
+  createdAt?: string | null;
+  createdBy?: string | null;
+  isEmptyDuplicate?: boolean;
+}
+
+export interface PatientLinkRequestDto {
+  id: string;
+  cloudPatientId: string;
+  clinicEzId: string;
+  firstName: string;
+  middleName?: string | null;
+  lastName: string;
+  suffix?: string | null;
+  dateOfBirth?: string | null;
+  verifiedEmail?: string | null;
+  contactNumber?: string | null;
+  identifierClaims: Record<string, string>;
+  status: string;
+  matchedPatientId?: string | null;
+  reviewedByStaffName?: string | null;
+  reviewedAtUtc?: string | null;
+  rejectionReason?: string | null;
+  requestedAtUtc: string;
+  candidates: PatientLinkCandidateDto[];
 }
 
 export type QueuePriority = 'Routine' | 'Urgent' | 'Emergency';
@@ -865,8 +904,8 @@ export interface ConsultationRecord {
 // Teleconsultation & Virtual Care DTOs (Milestone 5)
 // ============================================================================
 
-export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid' | 'Exempt';
-export type TeleconsultPaymentStatus = 'Pending' | 'Paid' | 'Exempt' | 'Overridden';
+export type TeleconsultPaymentPolicy = 'Prepaid' | 'Postpaid';
+export type TeleconsultPaymentStatus = 'Pending' | 'Paid' | 'Overridden';
 export type TeleconsultRecordingPolicy = 'Disabled' | 'WorkspaceVaultOnly' | 'Both';
 export type AppointmentType = 'InPerson' | 'Teleconsult';
 
@@ -903,7 +942,6 @@ export interface TeleconsultStatusDto {
   paymentPolicy: TeleconsultPaymentPolicy | string;
   paymentStatus: TeleconsultPaymentStatus | string;
   canAdmit: boolean;
-  hasActiveYakapEnlistment: boolean;
   callId?: string | null;
   isEmergencyOverride: boolean;
   overrideReason?: string | null;
@@ -912,7 +950,6 @@ export interface TeleconsultStatusDto {
   recordingPolicy?: 'Disabled' | 'WorkspaceVaultOnly' | 'Both' | string;
   recordingConsentRequired?: boolean;
   activeRecordingSessionId?: string | null;
-  isYakapExempt?: boolean;
   admittedAtUtc?: string | null;
 }
 
@@ -1053,6 +1090,8 @@ export interface AppointmentItem {
   status: AppointmentStatus;
   serviceType?: string;
   reason?: string;
+  chiefComplaint?: string | null;
+  termsAccepted?: boolean;
   notes?: string;
   createdAt: string;
   reminder24hSent?: boolean;
@@ -1077,8 +1116,16 @@ export interface AppointmentItem {
   admittedAtUtc?: string | null;
   isEmergencyOverride?: boolean;
   emergencyOverrideReasonCode?: string | null;
-  hasActiveYakapEnlistment?: boolean;
   patientHasDateOfBirth?: boolean | null;
+  isTimeSlotUnassigned?: boolean;
+  patientVerificationStatus?: 'Verified' | 'PendingVerification' | 'Rejected' | 'None' | string | null;
+}
+
+export interface ConfirmAppointmentRequest {
+  doctorId?: string;
+  scheduledAt?: string;
+  durationMinutes?: number;
+  assignmentNote?: string;
 }
 
 export interface GetAppointmentsOptions {
@@ -3051,7 +3098,11 @@ export interface PatientDemographics {
   alerts?: string | null;
   patientCode?: string | null;
   clinicEzId?: string | null;
+  syncPatientId?: string | null;
   verificationStatus?: string;
+  verifiedAt?: string | null;
+  verifiedByStaffId?: string | null;
+  verifiedByStaffName?: string | null;
   isSenior?: boolean;
   isPwd?: boolean;
   hasActiveCaseNo?: boolean;
@@ -3177,6 +3228,19 @@ export interface RecordAefiPayload {
   recordedAtUtc: string; // ISO
 }
 
+export interface SharedRecordItemRecord {
+  kind: string;
+  categoryLabel: string;
+  name: string;
+  detail?: string | null;
+  category?: string | null;
+  status?: string | null;
+  severity?: string | null;
+  notes?: string | null;
+  recordedAtUtc?: string | null;
+  attributes?: Record<string, string> | null;
+}
+
 export interface PatientChart {
   patientId: string;
   patientName: string;
@@ -3214,6 +3278,7 @@ export interface PatientChart {
   homeMedications?: PatientHomeMedicationRecord[];
   sharedPrescriptions?: SharedPrescriptionRecord[];
   draftConsultations?: ConsultationRecord[];
+  sharedRecords?: SharedRecordItemRecord[];
 }
 
 export type ToothStatus =
@@ -3302,6 +3367,8 @@ export interface PatientDirectoryServerFilters {
   sex?: string;
   queueStatus?: string;
   coverage?: string;
+  includeArchived?: boolean;
+  archivedOnly?: boolean;
 }
 
 function appendPatientDirectoryFilters(
@@ -3324,6 +3391,12 @@ function appendPatientDirectoryFilters(
   if (filters.coverage && filters.coverage !== 'ALL') {
     params.append('coverage', filters.coverage);
   }
+  if (filters.includeArchived) {
+    params.append('includeArchived', 'true');
+  }
+  if (filters.archivedOnly) {
+    params.append('archivedOnly', 'true');
+  }
 }
 
 export interface PatientDirectoryCounts {
@@ -3333,6 +3406,7 @@ export interface PatientDirectoryCounts {
   alerts: number;
   seniorPwd: number;
   myPatients?: number;
+  archivedCount?: number;
 }
 
 
@@ -3386,6 +3460,9 @@ export interface ClinicPatient {
   syncPatientId?: string;
   customFields?: Record<string, any>;
   verificationStatus?: string;
+  verifiedAt?: string | null;
+  verifiedByStaffId?: string | null;
+  verifiedByStaffName?: string | null;
   createdAt: string;
   updatedAt?: string | null;
   activeQueueTicket?: string | null;
@@ -3401,6 +3478,34 @@ export interface ClinicPatient {
   barangayPsgc?: string | null;
   zipCode?: string | null;
   avatarUrl?: string | null;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  archivedByStaffId?: string | null;
+  archivedByStaffName?: string | null;
+  archiveReason?: string | null;
+  mergedIntoPatientId?: string | null;
+}
+
+export const ZERO_GUID = '00000000-0000-0000-0000-000000000000';
+
+export function isPatientCloudAccountLinked(
+  patient: { syncPatientId?: string | null; clinicEzId?: string | null } | null | undefined
+): boolean {
+  if (!patient) return false;
+  const syncId = patient.syncPatientId?.trim();
+  if (syncId && syncId !== ZERO_GUID) {
+    return true;
+  }
+  return Boolean(patient.clinicEzId && patient.clinicEzId.trim().length > 0);
+}
+
+export interface MergeClinicPatientsResult {
+  survivorPatientId: string;
+  survivorPatientCode: string;
+  mergedSourcePatientIds: string[];
+  repointedRecordCount: number;
+  transferredCloudLink: boolean;
+  mergedAtUtc: string;
 }
 
 export interface DuplicateMatch {
@@ -3413,6 +3518,8 @@ export interface DuplicateMatch {
   matchReason: string;
   similarityScore?: number | null;
   confidence?: 'High' | 'Medium' | 'Low' | null;
+  activeQueueTicket?: string | null;
+  activeQueueStatus?: string | null;
 }
 
 export interface DuplicatePatientCheckResult {
@@ -3740,6 +3847,29 @@ export interface ClinicBookingPauseResult {
   message: string;
 }
 
+export interface ClinicGeocodeResult {
+  latitude: number;
+  longitude: number;
+  formattedAddress: string;
+  suggestedName?: string | null;
+  displayName?: string | null;
+  street?: string | null;
+  city?: string | null;
+  province?: string | null;
+  region?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  source: string;
+}
+
+export interface ClinicGeocodeSearchResult {
+  displayName: string;
+  formattedAddress: string;
+  suggestedName?: string | null;
+  latitude: number;
+  longitude: number;
+}
+
 export interface ClinicOperationsSummary {
   clinicId: string;
   tenantId: string;
@@ -3747,6 +3877,7 @@ export interface ClinicOperationsSummary {
   tenantSlug?: string | null;
   facilitySlug?: string | null;
   isJoinEnabled: boolean;
+  isMembersOnly?: boolean;
   joinCode?: string | null;
   joinCodeExpiresAt?: string | null;
   tvDisplayMaskPatientNames: boolean;
@@ -3777,6 +3908,8 @@ export interface ClinicSettingsRecord {
   accreditationNumber?: string;
   operatingHours: string;
   defaultSlotDurationMinutes: number;
+  maxActiveBookingsPerPatient?: number;
+  maxAdvanceBookingDays?: number;
   queuePrefix: string;
   invoicePrefix: string;
   defaultConsultationFee: number;
@@ -3785,6 +3918,9 @@ export interface ClinicSettingsRecord {
   letterheadSubHeader?: string;
   letterheadAddress?: string;
   letterheadContact?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  clearCoordinates?: boolean;
   letterheadFooter?: string;
   letterheadAccentColorHex?: string | null;
   documentAccentColorHex?: string | null;
@@ -3796,6 +3932,7 @@ export interface ClinicSettingsRecord {
   paperSize?: 'Letter' | 'A4' | 'A5';
   preferredChartLayout?: 'modal' | 'split' | 'drawer';
   isJoinEnabled?: boolean;
+  isMembersOnly?: boolean;
   joinCode?: string | null;
   joinCodeExpiresAt?: string | null;
   clearJoinCode?: boolean;
@@ -4484,6 +4621,16 @@ export const clinicService = {
     return clinicApiClient.post<ConsultationRecord>(`/consultations/${id}/sign`, payload);
   },
 
+  async emailConsultationDocuments(
+    consultationId: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/consultations/${consultationId}/email-documents`,
+      options ?? {}
+    );
+  },
+
   // PhilHealth Konsulta (Yakap) Statutory Claim Readiness
   async validateConsultationYakapReadiness(consultationId: string) {
     return clinicApiClient.get<YakapClaimReadinessDto>(`/consultations/${consultationId}/yakap-readiness`);
@@ -4516,6 +4663,16 @@ export const clinicService = {
   getPrescriptionSlipPdfByNumberUrl(prescriptionNumber: string, options?: { wet?: boolean }) {
     const qs = options?.wet !== undefined ? `?wet=${options.wet ? 'true' : 'false'}` : '';
     return clinicApiUrl(`/prescriptions/by-number/${encodeURIComponent(prescriptionNumber)}/slip-pdf${qs}`);
+  },
+
+  async emailPrescriptionSlip(
+    consultationId: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/prescriptions/${consultationId}/email`,
+      options ?? {}
+    );
   },
 
   // ICD-10 Search
@@ -4764,6 +4921,16 @@ export const clinicService = {
   getLabOrderSlipPdfUrl(orderId: string, options?: { wet?: boolean }) {
     const qs = options?.wet !== undefined ? `?wet=${options.wet ? 'true' : 'false'}` : '';
     return clinicApiUrl(`/lab-orders/${orderId}/slip-pdf${qs}`);
+  },
+
+  async emailLabOrderDocument(
+    orderId: string,
+    payload: { documentKind: 'Requisition' | 'Report'; wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/lab-orders/${orderId}/email`,
+      payload
+    );
   },
 
   // Interop: patient share-token import (scan-to-fetch)
@@ -5320,28 +5487,30 @@ export const clinicService = {
     }
 
     // 4. Query Portal directory to resolve tenant -> facility mapping (if portal is reachable)
-    const portalUrl = getSetting('EXPO_PUBLIC_PORTAL_URL') || getPortalBaseUrl();
-    const cleanPortalBase = portalUrl.endsWith('/api/v1') ? portalUrl : `${portalUrl.replace(/\/+$/, '')}/api/v1`;
-    try {
-      const portalRes = await axios.get(`${cleanPortalBase}/tenants/lookup/${encodeURIComponent(clean)}`, {
-        timeout: 5000,
-      });
-      const data = portalRes?.data;
-      if (data?.exists) {
-        const resolvedFacilitySlug = data.facilitySlug || (data.facilityId ? clean : null);
-        if (resolvedFacilitySlug) {
-          const [verified] = await clinicApiClient.get<FacilityLicenseStatus>('/clinic/license', {
-            headers: { 'X-Facility-Slug': resolvedFacilitySlug },
-            params: { facilitySlug: resolvedFacilitySlug },
-            skipAuth: true,
-          });
-          if (verified && verified.status === 'Active' && verified.facilitySlug) {
-            return [verified, null];
+    const portalUrl = (getSetting('EXPO_PUBLIC_PORTAL_URL') || getPortalBaseUrl()).trim();
+    if (portalUrl) {
+      try {
+        const portalRes = await axios.get(
+          joinApiUrl(portalUrl, `/tenants/lookup/${encodeURIComponent(clean)}`),
+          { timeout: 5000 },
+        );
+        const data = portalRes?.data;
+        if (data?.exists) {
+          const resolvedFacilitySlug = data.facilitySlug || (data.facilityId ? clean : null);
+          if (resolvedFacilitySlug) {
+            const [verified] = await clinicApiClient.get<FacilityLicenseStatus>('/clinic/license', {
+              headers: { 'X-Facility-Slug': resolvedFacilitySlug },
+              params: { facilitySlug: resolvedFacilitySlug },
+              skipAuth: true,
+            });
+            if (verified && verified.status === 'Active' && verified.facilitySlug) {
+              return [verified, null];
+            }
           }
         }
+      } catch {
+        // Portal lookup unavailable; fall through
       }
-    } catch {
-      // Portal lookup unavailable; fall through
     }
 
     if (tenantFacility && tenantFacility.facilitySlug) {
@@ -5499,6 +5668,68 @@ export const clinicService = {
     return clinicApiClient.put<ClinicPatient>(`/patients/${id}`, payload);
   },
 
+  async getPatientLinkRequests(status: string = 'PendingReview') {
+    return clinicApiClient.get<PatientLinkRequestDto[]>('/patients/link-requests', {
+      params: status ? { status } : undefined,
+    });
+  },
+
+  async approvePatientLinkRequest(
+    id: string,
+    targetPatientId?: string | null,
+    archiveEmptyDuplicateIds?: string[]
+  ) {
+    return clinicApiClient.post<PatientLinkRequestDto>(`/patients/link-requests/${id}/approve`, {
+      targetPatientId: targetPatientId ?? null,
+      archiveEmptyDuplicateIds:
+        archiveEmptyDuplicateIds && archiveEmptyDuplicateIds.length > 0
+          ? archiveEmptyDuplicateIds
+          : null,
+    });
+  },
+
+  async rejectPatientLinkRequest(id: string, reason: string) {
+    return clinicApiClient.post<PatientLinkRequestDto>(`/patients/link-requests/${id}/reject`, {
+      reason,
+    });
+  },
+
+  async verifyPatient(
+    id: string,
+    approve: boolean = true,
+    rejectionReason?: string,
+    attachToExistingPatientId?: string | null
+  ) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/verify`, {
+      approve,
+      rejectionReason: rejectionReason ?? null,
+      attachToExistingPatientId: attachToExistingPatientId ?? null,
+    });
+  },
+
+  async archivePatient(id: string, reason: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/archive`, {
+      reason,
+    });
+  },
+
+  async unarchivePatient(id: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/unarchive`, {});
+  },
+
+  async mergePatients(survivorId: string, sourcePatientIds: string[], notes?: string) {
+    return clinicApiClient.post<MergeClinicPatientsResult>(`/patients/${survivorId}/merge`, {
+      sourcePatientIds,
+      notes: notes ?? null,
+    });
+  },
+
+  async unlinkPatientCloudAccount(id: string, reason: string) {
+    return clinicApiClient.post<ClinicPatient>(`/patients/${id}/unlink-cloud-account`, {
+      reason,
+    });
+  },
+
   // Appointment Scheduling & Desk Bookings
   async createAppointment(payload: {
     patientId: string;
@@ -5514,6 +5745,14 @@ export const clinicService = {
     paymentPolicy?: TeleconsultPaymentPolicy | string;
   }) {
     return clinicApiClient.post<AppointmentItem>('/appointments', payload);
+  },
+
+  async confirmAppointment(id: string) {
+    return clinicApiClient.put<AppointmentItem>(`/appointments/${id}/confirm`, {});
+  },
+
+  async assignAndConfirmAppointment(id: string, payload: ConfirmAppointmentRequest) {
+    return clinicApiClient.put<AppointmentItem>(`/appointments/${id}/confirm`, payload);
   },
 
   async rescheduleAppointment(id: string, payload: RescheduleAppointmentRequest) {
@@ -5633,6 +5872,16 @@ export const clinicService = {
     return clinicApiUrl(`/documents/medical-certificates/${id}/pdf${qs}`);
   },
 
+  async emailMedicalCertificate(
+    id: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/documents/medical-certificates/${id}/email`,
+      options ?? {}
+    );
+  },
+
   async issueReferralLetter(payload: {
     patientId: string;
     patientName: string;
@@ -5669,6 +5918,16 @@ export const clinicService = {
   getReferralLetterPdfUrl(id: string, options?: { wet?: boolean }) {
     const qs = options?.wet !== undefined ? `?wet=${options.wet ? 'true' : 'false'}` : '';
     return clinicApiUrl(`/documents/referrals/${id}/pdf${qs}`);
+  },
+
+  async emailReferralLetter(
+    id: string,
+    options?: { wet?: boolean; idempotencyKey?: string }
+  ) {
+    return clinicApiClient.post<EmailDocumentsResponse>(
+      `/documents/referrals/${id}/email`,
+      options ?? {}
+    );
   },
 
   getPatientVitalsPdfUrl(
@@ -5856,6 +6115,23 @@ export const clinicService = {
     return clinicApiClient.get<ClinicPublishingReadiness>('/clinic-settings/readiness');
   },
 
+  async reverseGeocode(lat: number, lng: number) {
+    return clinicApiClient.get<ClinicGeocodeResult>('/clinic-settings/geocode/reverse', {
+      params: { lat, lng },
+    });
+  },
+
+  async searchGeocode(query: string, limit = 6, signal?: AbortSignal) {
+    return clinicApiClient.get<ClinicGeocodeSearchResult[]>('/clinic-settings/geocode/search', {
+      params: { q: query, limit },
+      signal,
+    });
+  },
+
+  getMapTileUrl(z: number, x: number, y: number): string {
+    return clinicApiV1Url(`/clinic-settings/geocode/tile/${z}/${x}/${y}.png`);
+  },
+
   async uploadLtoProof(
     fileInput: FormData | Blob | { uri: string; name: string; type: string },
     fileName?: string,
@@ -5906,11 +6182,21 @@ export const clinicService = {
     });
   },
 
-  getReceptionPlacardPdfUrl(params?: { qrUrl?: string; joinCode?: string; expiresAt?: string }) {
+  getReceptionPlacardPdfUrl(params?: {
+    qrUrl?: string;
+    joinCode?: string;
+    expiresAt?: string;
+    isMembersOnly?: boolean;
+    requiresPasscode?: boolean;
+  }) {
     const qp = new URLSearchParams();
     if (params?.qrUrl) qp.append('qrUrl', params.qrUrl);
-    if (params?.joinCode) qp.append('joinCode', params.joinCode);
-    if (params?.expiresAt) qp.append('expiresAt', params.expiresAt);
+    if (typeof params?.isMembersOnly === 'boolean') {
+      qp.append('isMembersOnly', String(params.isMembersOnly));
+    }
+    if (typeof params?.requiresPasscode === 'boolean') {
+      qp.append('requiresPasscode', String(params.requiresPasscode));
+    }
     const qs = qp.toString();
     return clinicApiUrl(`/settings/reception-placard-pdf${qs ? `?${qs}` : ''}`);
   },
@@ -6325,14 +6611,14 @@ export const clinicService = {
   // Teleconsultation & Virtual Care API Client Methods (Milestone 5)
   // ============================================================================
 
-  /** 1. Retrieves live teleconsult admission, payment gate status, and recording status. */
+  /** 1. Retrieves live teleconsult admission and recording status. */
   async getTeleconsultStatus(appointmentId: string) {
     return clinicApiClient.get<TeleconsultStatusDto>(
       `/teleconsult/appointments/${encodeURIComponent(appointmentId)}/status`,
     );
   },
 
-  /** 2. Updates the teleconsultation payment policy (Prepaid, Postpaid, Exempt). */
+  /** 2. Updates the teleconsultation payment policy (Prepaid, Postpaid). */
   async updateTeleconsultPaymentPolicy(
     appointmentId: string,
     paymentPolicy: TeleconsultPaymentPolicy | string,
@@ -6543,16 +6829,26 @@ export const clinicService = {
       {},
     );
     if (res && res.inviteToken) {
-      const legacyHost = ['portal', 'clinicez', 'com'].join('.');
-      if (
-        !res.inviteUrl ||
-        res.inviteUrl.includes(legacyHost) ||
-        res.inviteUrl.includes('/guest/teleconsult')
-      ) {
-        res.inviteUrl = publicRoutes.teleconsultJoin({
-          baseUrl: getPortalBaseUrl(),
-          token: res.inviteToken,
-        });
+      const portalBase = getPortalBaseUrl().trim();
+      if (portalBase) {
+        let matchesPortalOrigin = false;
+        if (res.inviteUrl) {
+          try {
+            matchesPortalOrigin = new URL(res.inviteUrl).origin === new URL(portalBase).origin;
+          } catch {
+            matchesPortalOrigin = false;
+          }
+        }
+        if (
+          !res.inviteUrl ||
+          !matchesPortalOrigin ||
+          res.inviteUrl.includes('/guest/teleconsult')
+        ) {
+          res.inviteUrl = publicRoutes.teleconsultJoin({
+            baseUrl: portalBase,
+            token: res.inviteToken,
+          });
+        }
       }
     }
     return [res, err] as const;
@@ -6661,6 +6957,23 @@ export interface LabOrderSlipData {
   items: { testName: string; category: string; instructions?: string }[];
   publicUploadUrl: string;
   qrPayload: string;
+  patientEmail?: string | null;
+}
+
+export interface EmailedDocumentSummary {
+  documentType: 'Prescription' | 'MedicalCertificate' | 'ReferralLetter' | 'LabRequisition' | 'LabReport' | string;
+  documentId: string;
+  referenceNumber: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface EmailDocumentsResponse {
+  correlationId: string;
+  recipientEmail: string;
+  attachmentCount: number;
+  documents: EmailedDocumentSummary[];
+  warnings?: string[] | null;
 }
 
 export interface PrescriptionSlipItem {
@@ -6718,6 +7031,7 @@ export interface PrescriptionSlipData {
   dispenseNotes?: string;
   /** Where the prescription stands at the pharmacy, as last reported by it. */
   pharmacyStatus?: RxPharmacyStatus | null;
+  patientEmail?: string | null;
 }
 
 export type RxStage = 'Issued' | 'Accepted' | 'PartiallyAccepted' | 'Rejected' | 'Dispensed' | 'ExternalDispensed';

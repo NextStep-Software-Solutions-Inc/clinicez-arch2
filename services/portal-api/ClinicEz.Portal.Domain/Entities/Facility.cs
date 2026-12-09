@@ -75,6 +75,8 @@ public class Facility : BaseEntity
     public string? Barangay { get; set; }
     public string? ZipCode { get; set; }
     public string? StreetAddress { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public string? ContactNumber { get; set; }
     public string? ContactEmail { get; set; }
 
@@ -90,8 +92,9 @@ public class Facility : BaseEntity
     // Notification Preferences
     public string? NotificationPreferencesJson { get; set; }
 
-    // Public Join Link Settings
+    // Public Join Link & Access Policy Settings
     public bool IsJoinEnabled { get; set; } = true;
+    public bool IsMembersOnly { get; set; } = false;
     public string? JoinCode { get; set; }
     public DateTime? JoinCodeExpiresAtUtc { get; set; }
     public DateTime? JoinSettingsUpdatedAtUtc { get; set; }

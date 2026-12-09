@@ -2,6 +2,7 @@
 import type { ExpoConfig, ConfigContext } from 'expo/config';
 import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
+import { validateClinicAppBuildEnv } from '../../packages/shared-ts/buildEnvValidation.cjs';
 
 /**
  * Native + web build configuration for the Clinic app.
@@ -12,7 +13,7 @@ import * as crypto from 'node:crypto';
  * 2. Production: strictly scoped to release tags (clinic-app-v*) or explicit APP_VARIANT=production.
  * Dev client is strictly manual via workflow_dispatch (APP_VARIANT=development).
  */
-const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID ?? '031bb39b-fac2-413c-8e6b-a777f9acabdf';
+const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID?.trim() || '031bb39b-fac2-413c-8e6b-a777f9acabdf';
 const BASE_ID = 'com.nextstepsoftware.clinicez.clinic';
 const ALLOW_CLEARTEXT_LAN = (process.env.ALLOW_CLEARTEXT_LAN ?? 'true') !== 'false';
 
@@ -55,6 +56,10 @@ function sanitizePackageSegment(slug: string): string {
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  if (process.env.EAS_BUILD === 'true' || process.env.VALIDATE_BUILD_ENV === '1') {
+    validateClinicAppBuildEnv(process.env);
+  }
+
   const rawTag = (
     process.env.APP_TAG ??
     process.env.GIT_TAG ??
@@ -202,6 +207,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildNumber: '2',
       infoPlist: {
         NSFaceIDUsageDescription: 'Clinic EZ uses Face ID to unlock this device when the clinic server is unreachable.',
+        NSCameraUsageDescription: 'Clinic EZ uses your camera to scan patient check-in and document QR codes.',
+        NSMicrophoneUsageDescription: 'Clinic EZ uses your microphone during video teleconsultations with patients.',
         ITSAppUsesNonExemptEncryption: false,
         ...(ALLOW_CLEARTEXT_LAN
           ? { NSAppTransportSecurity: { NSAllowsLocalNetworking: true } }
@@ -221,6 +228,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'android.permission.INTERNET',
         'android.permission.ACCESS_NETWORK_STATE',
         'android.permission.CAMERA',
+        'android.permission.RECORD_AUDIO',
+        'android.permission.MODIFY_AUDIO_SETTINGS',
         'android.permission.USE_BIOMETRIC',
         'android.permission.USE_FINGERPRINT',
         'android.permission.VIBRATE',
@@ -239,6 +248,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-secure-store',
       'expo-sqlite',
       'expo-updates',
+      [
+        'expo-camera',
+        {
+          cameraPermission: 'Clinic EZ uses your camera to scan patient check-in and document QR codes.',
+          microphonePermission: 'Clinic EZ uses your microphone during video teleconsultations with patients.',
+          recordAudioAndroid: true,
+        },
+      ],
       [
         'expo-splash-screen',
         {

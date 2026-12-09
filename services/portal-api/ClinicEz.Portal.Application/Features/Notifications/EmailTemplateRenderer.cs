@@ -17,6 +17,7 @@ public static class EmailTemplateKeys
     public const string PortalPasswordReset = "portal.password_reset";
     public const string PractitionerAffiliationConfirmation = "practitioner.affiliation.confirmation";
     public const string AppointmentBookingConfirmation = NotificationEmailTemplates.AppointmentBookingConfirmation;
+    public const string ClinicPatientDocuments = NotificationEmailTemplates.ClinicPatientDocuments;
 }
 
 /// <param name="ReplyTo">Where a reply should go, when the template knows (for example the visitor of the contact form).</param>
@@ -60,6 +61,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
             EmailTemplateKeys.PortalPasswordReset => RenderPortalPasswordReset(subject, model),
             EmailTemplateKeys.PractitionerAffiliationConfirmation => RenderPractitionerAffiliationConfirmation(subject, model),
             EmailTemplateKeys.AppointmentBookingConfirmation => RenderAppointmentBookingConfirmation(subject, model),
+            EmailTemplateKeys.ClinicPatientDocuments => RenderClinicPatientDocuments(subject, model),
             _ => throw new EmailTemplateException($"Unknown email template '{templateKey}'.")
         };
     }
@@ -185,10 +187,53 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
     private static string Encode(string value) => WebUtility.HtmlEncode(value);
 
+    private const string ResponsiveEmailStyles = """
+        <style>
+          @media only screen and (max-width: 600px) {
+            body.email-body {
+              padding: 0 !important;
+              margin: 0 !important;
+              background-color: #ffffff !important;
+            }
+            table.email-card {
+              width: 100% !important;
+              max-width: 100% !important;
+              border: 0 !important;
+              border-radius: 0 !important;
+              box-shadow: none !important;
+            }
+            td.email-header {
+              padding: 20px 16px 16px 16px !important;
+            }
+            td.email-content {
+              padding: 20px 16px !important;
+            }
+            td.email-footer {
+              padding: 16px !important;
+            }
+            table.email-inner-card {
+              padding: 12px 14px !important;
+              border-radius: 10px !important;
+            }
+            a.email-cta-btn {
+              display: block !important;
+              width: 100% !important;
+              box-sizing: border-box !important;
+              text-align: center !important;
+              padding: 14px 16px !important;
+            }
+          }
+        </style>
+        """;
+
     /// <summary>Single pass, so a value that happens to contain <c>{{token}}</c> is never expanded again.</summary>
     private static string Fill(string template, IReadOnlyDictionary<string, string> values) =>
         PlaceholderPattern().Replace(template, match =>
-            values.TryGetValue(match.Groups[1].Value, out var value) ? value : match.Value);
+        {
+            var key = match.Groups[1].Value;
+            if (key == "responsiveStyles") return ResponsiveEmailStyles;
+            return values.TryGetValue(key, out var value) ? value : match.Value;
+        });
 
     [GeneratedRegex(@"\{\{(\w+)\}\}")]
     private static partial Regex PlaceholderPattern();
@@ -200,12 +245,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #e0e7ff; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Clinical Operations &amp; Healthcare Platform</p>
               </td>
@@ -213,7 +259,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 16px 0;">
                   Hello {{inviteeName}},
                 </h2>
@@ -222,7 +268,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </p>
 
                 <!-- Details Card -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
                   <tr>
                     <td>
                       <p style="margin: 4px 0; color: #475569; font-size: 14px;"><strong>Workspace:</strong> {{workspaceName}}</p>
@@ -240,7 +286,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0">
                   <tr>
                     <td align="center">
-                      <a href="{{inviteUrl}}" target="_blank" style="display: inline-block; background-color: #4f46e5; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(79, 70, 229, 0.3);">
+                      <a class="email-cta-btn" href="{{inviteUrl}}" target="_blank" style="display: inline-block; background-color: #4f46e5; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(79, 70, 229, 0.3);">
                         Accept &amp; Join Workspace &rarr;
                       </a>
                     </td>
@@ -257,7 +303,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 12px; color: #64748b; margin: 0 0 4px 0;">
                   This invitation expires in <strong>7 days</strong>.
                 </p>
@@ -276,12 +322,20 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
         <html lang="en">
         <head>
           <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body>
-          <p>Name: {{name}}</p>
-          <p>Email: {{email}}</p>
-          <p>Message: {{message}}</p>
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden;">
+            <tr>
+              <td class="email-content" style="padding: 24px 32px;">
+                <p style="margin: 0 0 8px 0; font-size: 14px;"><strong>Name:</strong> {{name}}</p>
+                <p style="margin: 0 0 8px 0; font-size: 14px;"><strong>Email:</strong> {{email}}</p>
+                <p style="margin: 0; font-size: 14px; line-height: 22px;"><strong>Message:</strong><br />{{message}}</p>
+              </td>
+            </tr>
+          </table>
         </body>
         </html>
         """;
@@ -293,12 +347,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Teal Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Patient Health Records &amp; Clinic Portal</p>
               </td>
@@ -306,7 +361,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Content Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 16px 0;">Hello {{patientName}},</h2>
                 <p style="font-size: 15px; line-height: 24px; color: #334155; margin: 0 0 20px 0;">
                   Your intake registration at <strong>{{facilityName}}</strong> was received. You can now claim your permanent Clinic EZ Patient Account to access test results, e-prescriptions, and fast-track future check-ins.
@@ -316,7 +371,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 28px 0;">
                   <tr>
                     <td align="center">
-                      <a href="{{claimUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                      <a class="email-cta-btn" href="{{claimUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
                         Claim My Patient Account &rarr;
                       </a>
                     </td>
@@ -338,7 +393,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 11px; color: #94a3b8; margin: 0;">
                   If you did not register at {{facilityName}}, you can safely ignore this email.
                 </p>
@@ -390,12 +445,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Teal Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Platform Administration &amp; Governance</p>
               </td>
@@ -403,7 +459,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Content Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 16px 0;">
                   Hello {{inviteeName}},
                 </h2>
@@ -412,7 +468,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </p>
 
                 <!-- Details Card -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
                   <tr>
                     <td>
                       <p style="margin: 4px 0; color: #475569; font-size: 14px;"><strong>Target Domain:</strong> Clinic EZ Main Portal</p>
@@ -429,7 +485,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0">
                   <tr>
                     <td align="center">
-                      <a href="{{inviteUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                      <a class="email-cta-btn" href="{{inviteUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
                         Accept Admin Invitation &rarr;
                       </a>
                     </td>
@@ -446,7 +502,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 12px; color: #64748b; margin: 0 0 4px 0;">
                   This invitation expires in <strong>7 days</strong>.
                 </p>
@@ -497,12 +553,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Teal Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Clinical Operations &amp; Practice Management</p>
               </td>
@@ -510,7 +567,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Content Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 16px 0;">
                   Hello {{inviteeName}},
                 </h2>
@@ -519,7 +576,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </p>
 
                 <!-- Details Card -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
                   <tr>
                     <td>
                       <p style="margin: 4px 0; color: #475569; font-size: 14px;"><strong>Clinic / Healthcare Facility:</strong> {{clinicName}}</p>
@@ -536,7 +593,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0">
                   <tr>
                     <td align="center">
-                      <a href="{{inviteUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                      <a class="email-cta-btn" href="{{inviteUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
                         Accept Invitation &amp; Set Password &rarr;
                       </a>
                     </td>
@@ -553,7 +610,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 12px; color: #64748b; margin: 0 0 4px 0;">
                   This invitation expires in <strong>7 days</strong>.
                 </p>
@@ -605,12 +662,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Teal Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Clinical Operations &amp; Practice Management</p>
               </td>
@@ -618,7 +676,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Content Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 16px 0;">
                   Hello {{staffName}},
                 </h2>
@@ -627,7 +685,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </p>
 
                 <!-- Details Card -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
                   <tr>
                     <td>
                       <p style="margin: 4px 0; color: #475569; font-size: 14px;"><strong>Clinic / Healthcare Facility:</strong> {{clinicName}}</p>
@@ -644,7 +702,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0">
                   <tr>
                     <td align="center">
-                      <a href="{{resetUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                      <a class="email-cta-btn" href="{{resetUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
                         Set New Workstation Password &rarr;
                       </a>
                     </td>
@@ -661,7 +719,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 12px; color: #64748b; margin: 0 0 4px 0;">
                   This password reset link expires in <strong>7 days</strong>.
                 </p>
@@ -721,23 +779,28 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
         var html = $"""
             <!DOCTYPE html>
             <html lang="en">
-            <head><meta charset="utf-8" /><title>{Encode(subject)}</title></head>
-            <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-              <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden;">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>{Encode(subject)}</title>
+              {ResponsiveEmailStyles}
+            </head>
+            <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+              <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden;">
                 <tr>
-                  <td style="padding: 24px 32px; background-color: #0D6963;">
+                  <td class="email-header" style="padding: 24px 32px; background-color: #0D6963;">
                     <h1 style="color: #ffffff; margin: 0; font-size: 20px;">Clinic EZ Directory Verification</h1>
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding: 28px 32px;">
+                  <td class="email-content" style="padding: 28px 32px;">
                     <p style="font-size: 15px; line-height: 22px; margin: 0 0 16px 0;">Hello {Encode(practitionerName)},</p>
                     <p style="font-size: 14px; line-height: 22px; color: #334155; margin: 0 0 16px 0;">
                       <strong>{Encode(facilityName)}</strong> requested to list your verified {Encode(professionKind)} credentials under their clinic directory on Clinic EZ.
                     </p>
                     {otpBlock}
                     <p style="margin: 24px 0;">
-                      <a href="{Encode(confirmUrl)}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 8px;">Confirm Clinic Affiliation</a>
+                      <a class="email-cta-btn" href="{Encode(confirmUrl)}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 8px;">Confirm Clinic Affiliation</a>
                     </p>
                     <p style="font-size: 12px; color: #64748b; word-break: break-all;">Link: <a href="{Encode(confirmUrl)}">{Encode(confirmUrl)}</a></p>
                   </td>
@@ -794,7 +857,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 28px 0 0 0;">
                   <tr>
                     <td align="center">
-                      <a href="{Encode(appointmentsUrl)}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                      <a class="email-cta-btn" href="{Encode(appointmentsUrl)}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
                         View in My Appointments &rarr;
                       </a>
                     </td>
@@ -824,7 +887,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
         var textBuilder = new StringBuilder();
         textBuilder.AppendLine($"Hello {patientName},");
         textBuilder.AppendLine();
-        textBuilder.AppendLine($"Your consultation at {clinicName} is confirmed.");
+        textBuilder.AppendLine($"Your appointment request at {clinicName} has been sent to the clinic for confirmation.");
         textBuilder.AppendLine();
         textBuilder.AppendLine($"Booking Ref: #{bookingReference}");
         textBuilder.AppendLine($"Clinic: {clinicName}");
@@ -846,10 +909,151 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
             textBuilder.AppendLine($"View your appointment details at: {appointmentsUrl}");
         }
         textBuilder.AppendLine();
-        textBuilder.Append("Please arrive or join 10 minutes early. If you need to reschedule or cancel, manage your booking in Clinic EZ.");
+        textBuilder.Append("We'll notify you once the clinic confirms your appointment. You can track, reschedule, or cancel your request anytime in Clinic EZ.");
 
         return new RenderedEmail(html, textBuilder.ToString());
     }
+
+    private static RenderedEmail RenderClinicPatientDocuments(string subject, IReadOnlyDictionary<string, string> model)
+    {
+        var patientName = Required(model, "patientName");
+        var clinicName = Required(model, "clinicName");
+        var documentDate = Required(model, "documentDate");
+        var documentListRaw = Required(model, "documentList");
+        var clinicContact = Optional(model, "clinicContact");
+        var noticeNote = Optional(model, "noticeNote");
+
+        var documentLines = documentListRaw
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+
+        if (documentLines.Length == 0)
+        {
+            throw new EmailTemplateException("Template value 'documentList' must contain at least one document item.");
+        }
+
+        var listItemsHtml = new StringBuilder();
+        foreach (var line in documentLines)
+        {
+            listItemsHtml.Append($"""<li style="margin: 6px 0; color: #334155; font-size: 14px; line-height: 20px;">{Encode(line)}</li>""");
+        }
+
+        var contactRowHtml = clinicContact is null
+            ? string.Empty
+            : $"""<p style="margin: 6px 0 0 0; color: #475569; font-size: 13px;"><strong>Clinic Contact:</strong> {Encode(clinicContact)}</p>""";
+
+        var noticeBlockHtml = noticeNote is null
+            ? string.Empty
+            : $"""
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px 16px; margin-bottom: 20px;">
+                  <tr>
+                    <td>
+                      <p style="margin: 0; color: #92400e; font-size: 13px; line-height: 19px;"><strong>Important Notice:</strong> {Encode(noticeNote)}</p>
+                    </td>
+                  </tr>
+                </table>
+                """;
+
+        var html = Fill(ClinicPatientDocumentsHtml, new Dictionary<string, string>
+        {
+            ["subject"] = Encode(subject),
+            ["patientName"] = Encode(patientName),
+            ["clinicName"] = Encode(clinicName),
+            ["documentDate"] = Encode(documentDate),
+            ["documentItems"] = listItemsHtml.ToString(),
+            ["contactRow"] = contactRowHtml,
+            ["noticeBlock"] = noticeBlockHtml
+        });
+
+        var textBuilder = new StringBuilder();
+        textBuilder.AppendLine($"Hello {patientName},");
+        textBuilder.AppendLine();
+        textBuilder.AppendLine($"Please find attached your official signed clinical document copy(ies) from {clinicName} ({documentDate}).");
+        textBuilder.AppendLine();
+        textBuilder.AppendLine("Attached Documents:");
+        foreach (var line in documentLines)
+        {
+            textBuilder.AppendLine($"- {line}");
+        }
+        if (noticeNote is not null)
+        {
+            textBuilder.AppendLine();
+            textBuilder.AppendLine($"Important Notice: {noticeNote}");
+        }
+        if (clinicContact is not null)
+        {
+            textBuilder.AppendLine();
+            textBuilder.AppendLine($"Clinic Contact: {clinicContact}");
+        }
+        textBuilder.AppendLine();
+        textBuilder.Append("CONFIDENTIALITY NOTICE: This email and its attached medical documents contain sensitive personal health information protected under the Philippine Data Privacy Act of 2012 (RA 10173). If you received this message in error, please delete it immediately and notify the issuing clinic.");
+
+        return new RenderedEmail(html, textBuilder.ToString());
+    }
+
+    private const string ClinicPatientDocumentsHtml = """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <title>{{subject}}</title>
+          {{responsiveStyles}}
+        </head>
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+            <!-- Teal Header -->
+            <tr>
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+                <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">{{clinicName}}</h1>
+                <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Official Signed Clinical Documents &bull; Powered by Clinic EZ</p>
+              </td>
+            </tr>
+
+            <!-- Content Body -->
+            <tr>
+              <td class="email-content" style="padding: 28px 32px;">
+                <h2 style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 0 0 12px 0;">
+                  Hello {{patientName}},
+                </h2>
+                <p style="font-size: 15px; line-height: 24px; color: #334155; margin: 0 0 20px 0;">
+                  Please find attached your official signed clinical document copy(ies) issued by <strong>{{clinicName}}</strong> on <strong>{{documentDate}}</strong>.
+                </p>
+
+                <!-- Attached Document Summary Card -->
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px 20px; margin-bottom: 20px;">
+                  <tr>
+                    <td>
+                      <p style="margin: 0 0 8px 0; color: #0f172a; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;">Attached Documents</p>
+                      <ul style="margin: 0; padding-left: 18px;">
+                        {{documentItems}}
+                      </ul>
+                      {{contactRow}}
+                    </td>
+                  </tr>
+                </table>
+
+                {{noticeBlock}}
+
+                <p style="font-size: 13px; line-height: 20px; color: #475569; margin: 0;">
+                  For your privacy, clinical details are contained strictly within the attached official PDF documents. You may download, print, or present these documents as needed.
+                </p>
+              </td>
+            </tr>
+
+            <!-- Confidentiality Footer -->
+            <tr>
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+                <p style="font-size: 11px; color: #64748b; line-height: 17px; margin: 0;">
+                  <strong>Confidentiality Notice (RA 10173):</strong> This email and its attached documents contain sensitive personal health information intended solely for the named patient. If you received this in error, please delete it immediately and notify {{clinicName}}.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
+        """;
 
     private const string AppointmentBookingConfirmationHtml = """
         <!DOCTYPE html>
@@ -858,12 +1062,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Teal Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Appointment Booking Summary</p>
               </td>
@@ -871,16 +1076,16 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Content Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0;">
-                  Appointment Confirmed!
+                  Appointment Request Received!
                 </h2>
                 <p style="font-size: 15px; line-height: 24px; color: #334155; margin: 0 0 20px 0;">
-                  Hello {{patientName}}, your consultation at <strong>{{clinicName}}</strong> is officially scheduled.
+                  Hello {{patientName}}, we've received your appointment request for <strong>{{clinicName}}</strong> and sent it to the clinic for confirmation.
                 </p>
 
                 <!-- Booking Reference Pill -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
                   <tr>
                     <td align="center">
                       <span style="font-size: 12px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: #0f766e;">Booking Reference</span><br />
@@ -890,7 +1095,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </table>
 
                 <!-- Details Card -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
                   <tr>
                     <td>
                       <p style="margin: 6px 0; color: #475569; font-size: 14px;"><strong>Clinic:</strong> {{clinicName}}</p>
@@ -905,7 +1110,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </table>
 
                 <p style="font-size: 13px; line-height: 20px; color: #475569; margin: 0;">
-                  Please arrive or join 10 minutes before your scheduled time. You can view, reschedule, or cancel this appointment anytime in your Clinic EZ Patient Portal.
+                  We'll notify you once the clinic confirms your appointment. You can view, reschedule, or cancel this request anytime in your Clinic EZ Patient Portal.
                 </p>
 
                 {{ctaBlock}}
@@ -914,9 +1119,9 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 11px; color: #94a3b8; margin: 0;">
-                  This is an automated confirmation for your appointment at {{clinicName}}. If you did not make this booking, please contact the clinic directly.
+                  This is an automated booking summary for your appointment request at {{clinicName}}. If you did not make this request, please contact the clinic directly.
                 </p>
               </td>
             </tr>
@@ -932,12 +1137,13 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>{{subject}}</title>
+          {{responsiveStyles}}
         </head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #0f172a;">
-          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <body class="email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 16px; color: #0f172a;">
+          <table class="email-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
             <!-- Teal Header -->
             <tr>
-              <td style="padding: 32px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
+              <td class="email-header" style="padding: 28px 32px 20px 32px; background: linear-gradient(135deg, #0D6963 0%, #084c47 100%); text-align: center;">
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Clinic EZ</h1>
                 <p style="color: #ccfbf1; margin: 6px 0 0 0; font-size: 13px; font-weight: 500;">Healthcare Operations &amp; Workspace Portal</p>
               </td>
@@ -945,7 +1151,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Content Body -->
             <tr>
-              <td style="padding: 32px;">
+              <td class="email-content" style="padding: 28px 32px;">
                 <h2 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 16px 0;">
                   Hello {{recipientName}},
                 </h2>
@@ -954,7 +1160,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 </p>
 
                 <!-- Details Card -->
-                <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+                <table class="email-inner-card" width="100%" border="0" cellspacing="0" cellpadding="0" style="background: #f1f5f9; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
                   <tr>
                     <td>
                       <p style="margin: 4px 0; color: #475569; font-size: 14px;"><strong>Organization / Scope:</strong> {{scopeName}}</p>
@@ -971,7 +1177,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
                 <table width="100%" border="0" cellspacing="0" cellpadding="0">
                   <tr>
                     <td align="center">
-                      <a href="{{resetUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
+                      <a class="email-cta-btn" href="{{resetUrl}}" target="_blank" style="display: inline-block; background-color: #0D6963; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: 700; padding: 14px 32px; border-radius: 10px; box-shadow: 0 2px 4px rgba(13, 105, 99, 0.3);">
                         Set New Password &rarr;
                       </a>
                     </td>
@@ -988,7 +1194,7 @@ public sealed partial class EmailTemplateRenderer : IEmailTemplateRenderer
 
             <!-- Footer -->
             <tr>
-              <td style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              <td class="email-footer" style="padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
                 <p style="font-size: 12px; color: #64748b; margin: 0 0 4px 0;">
                   This password reset link expires in <strong>7 days</strong>.
                 </p>

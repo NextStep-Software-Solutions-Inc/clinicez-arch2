@@ -15,6 +15,7 @@ import ThemedText from '@ui/ThemedText';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { dialog } from '@utils/dialog';
 import { getPatientProfile, updatePatientDemographics, type PatientSummary } from 'services/api/patientApi';
 import { flushAndSyncProfile } from 'services/api/syncService';
@@ -36,6 +37,7 @@ export default function ContactInfoScreen() {
   const accountEmail = user?.primaryEmailAddress?.emailAddress ?? '';
   const navigation = useNavigation();
   const { spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const headerHeight = useSafeHeaderHeight();
   const [saving, setSaving] = useState(false);
 
@@ -65,7 +67,7 @@ export default function ContactInfoScreen() {
         reset({
           mobile: row.mobile ?? '',
           altPhone: row.altPhone ?? '',
-          email: row.email || accountEmail,
+          email: row.email?.trim() || accountEmail,
           messengerHandle: row.messengerHandle ?? '',
         });
       }
@@ -87,7 +89,7 @@ export default function ContactInfoScreen() {
           reset({
             mobile: row.mobile ?? '',
             altPhone: row.altPhone ?? '',
-            email: row.email || accountEmail,
+            email: row.email?.trim() || accountEmail,
             messengerHandle: row.messengerHandle ?? '',
           });
         }
@@ -105,7 +107,7 @@ export default function ContactInfoScreen() {
               reset({
                 mobile: profile.demographics.mobile ?? '',
                 altPhone: profile.demographics.altPhone ?? '',
-                email: profile.demographics.email || accountEmail,
+                email: profile.demographics.email?.trim() || accountEmail,
                 messengerHandle: profile.demographics.messengerHandle ?? '',
               });
             }
@@ -268,7 +270,7 @@ export default function ContactInfoScreen() {
   });
 
   return (
-    <Screen width="form" scroll={false} padded={false}>
+    <Screen width="full" scroll={false} padded={false}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -279,7 +281,17 @@ export default function ContactInfoScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          contentContainerStyle={[styles.content, { padding: spacing.md }]}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingTop: layout.pageTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding + spacing.xl,
+              maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
         >
           <ProfileSectionHeader title="Phone Numbers" />
           <Controller control={control} name="mobile" render={({ field }) => (

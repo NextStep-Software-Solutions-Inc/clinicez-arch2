@@ -30,35 +30,32 @@ function TodayScheduleSectionComponent({
   onAddOrManagePress,
   onLogMedicationPress,
 }: TodayScheduleSectionProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
   const hasItems = schedule.items.length > 0;
 
   return (
-    <View style={{ gap: spacing.md }}>
+    <View style={{ gap: spacing.sm }}>
       <View style={styles.headerRow}>
         <View style={[styles.headerLeft, { gap: spacing.sm }]}>
           <Text style={[typography.headlineSm, { color: colors.navyText }]}>
-            Today&apos;s Schedule
+            Today&apos;s Medications
           </Text>
-          <View
-            style={[
-              styles.countCircle,
-              {
-                backgroundColor: hasItems ? colors.mintAvatarBg : colors.slatePillBg,
-                borderRadius: radii.full,
-                paddingHorizontal: spacing.sm,
-              },
-            ]}
-          >
-            <Text
+          {hasItems ? (
+            <View
               style={[
-                typography.labelSm,
-                { color: hasItems ? colors.mintAvatarText : colors.slatePillText },
+                styles.countCircle,
+                {
+                  backgroundColor: colors.mintSoftBg,
+                  borderRadius: radii.full,
+                  paddingHorizontal: spacing.sm,
+                },
               ]}
             >
-              {schedule.activeCount}
-            </Text>
-          </View>
+              <Text style={[typography.labelSm, { color: colors.primary }]}>
+                {schedule.activeCount}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <Pressable
@@ -88,7 +85,6 @@ function TodayScheduleSectionComponent({
                 key={item.medicationId}
                 style={[
                   styles.medCard,
-                  elevation.card,
                   {
                     backgroundColor: colors.surface,
                     borderColor: colors.borderSubtle,
@@ -118,7 +114,7 @@ function TodayScheduleSectionComponent({
                 </View>
 
                 <View style={styles.medCopy}>
-                  <Text numberOfLines={1} style={[typography.labelLg, { color: colors.navyText }]}>
+                  <Text numberOfLines={1} style={[typography.labelMd, { color: colors.navyText }]}>
                     {item.medicationName}
                     {item.dosage ? (
                       <Text style={[typography.bodySm, { color: colors.mutedText }]}>
@@ -127,12 +123,14 @@ function TodayScheduleSectionComponent({
                       </Text>
                     ) : null}
                   </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[typography.bodySm, { color: colors.bodyText }]}
-                  >
-                    {subtitleLine}
-                  </Text>
+                  {subtitleLine ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[typography.bodySm, { color: colors.bodyText }]}
+                    >
+                      {subtitleLine}
+                    </Text>
+                  ) : null}
                 </View>
 
                 {item.isTakenToday ? (
@@ -179,7 +177,6 @@ function TodayScheduleSectionComponent({
         <View
           style={[
             styles.emptyCard,
-            elevation.card,
             {
               backgroundColor: colors.surface,
               borderColor: colors.borderSubtle,
@@ -203,10 +200,10 @@ function TodayScheduleSectionComponent({
 
           <View style={styles.medCopy}>
             <Text numberOfLines={1} style={[typography.labelMd, { color: colors.navyText }]}>
-              No active medications scheduled
+              No active medications
             </Text>
-            <Text style={[typography.bodySm, { color: colors.bodyText }]}>
-              Have an existing prescription? Tap to add medication or sync with your clinic records.
+            <Text style={[typography.bodySm, { color: colors.mutedText }]}>
+              Add regular medicines to track your daily doses.
             </Text>
           </View>
 

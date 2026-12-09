@@ -32,6 +32,7 @@ jobs:
     environment: production
     env:
       APP_VARIANT: production
+      VALIDATE_BUILD_ENV: "1"
 
   get_android_build:
     name: Check Existing Production Android Build
@@ -52,6 +53,7 @@ jobs:
       profile: production
     env:
       APP_VARIANT: production
+      VALIDATE_BUILD_ENV: "1"
 
   update:
     name: Publish Production
@@ -60,5 +62,6 @@ jobs:
     environment: production
     env:
       APP_VARIANT: production
+      VALIDATE_BUILD_ENV: "1"
     params:
       channel: production

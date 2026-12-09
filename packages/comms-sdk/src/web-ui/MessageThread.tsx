@@ -53,30 +53,42 @@ export const MessageThread: React.FC<WebMessageThreadProps> = ({
     switch (msg.state) {
       case 'Sending':
         return (
-          <span className="flex items-center gap-1 text-xs text-white/80" title="Sending to comms hub...">
-            <LoaderIcon size={12} className="animate-spin" />
-            <span>Sending...</span>
+          <span
+            className="flex items-center text-xs text-white/80"
+            title="Sending..."
+            aria-label="Sending"
+          >
+            <LoaderIcon size={13} className="animate-spin" />
           </span>
         );
       case 'Waiting':
         return (
-          <span className="flex items-center gap-1 text-xs text-white/80" title="Delivered to hub, awaiting recipient storage confirmation">
-            <CheckIcon size={12} />
-            <span>Sent, waiting</span>
+          <span
+            className="flex items-center text-xs text-white/80"
+            title="Sent, awaiting recipient confirmation"
+            aria-label="Sent"
+          >
+            <CheckIcon size={13} />
           </span>
         );
       case 'Received':
         return (
-          <span className="flex items-center gap-1 text-xs text-white font-semibold" title="Recipient device confirmed storage">
-            <CheckCheckIcon size={12} />
-            <span>Delivered</span>
+          <span
+            className="flex items-center text-xs text-white font-semibold"
+            title="Delivered"
+            aria-label="Delivered"
+          >
+            <CheckCheckIcon size={13} />
           </span>
         );
       case 'NotReceived':
         return (
-          <span className="flex items-center gap-1.5 text-xs text-red-200 font-bold" title="Retention deadline expired without receipt confirmation">
-            <AlertCircleIcon size={12} className="text-red-300" />
-            <span>Not delivered</span>
+          <span
+            className="flex items-center gap-1.5 text-xs text-red-200 font-bold"
+            title="Not delivered"
+            aria-label="Not delivered"
+          >
+            <AlertCircleIcon size={13} className="text-red-300" />
             <button
               type="button"
               onClick={() => onResendMessage(msg.id)}

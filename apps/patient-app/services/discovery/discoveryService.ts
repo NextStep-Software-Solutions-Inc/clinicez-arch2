@@ -14,6 +14,7 @@ import { vitalSigns } from '@db/schema/vitalSigns';
 import {
     searchOrganizations as apiSearchOrgs,
     searchClinics as apiSearchClinics,
+    getOrganizationRoles as apiGetOrgRoles,
     getOrganizationByInviteCode as apiGetOrgByInvite,
     getClinicDetail as apiGetClinicDetail,
     joinOrganization as apiJoinOrg,
@@ -30,6 +31,7 @@ import {
 import { createBookingDraft as apiCreateDraft, submitBookingDraft as apiSubmitDraft } from '../api/bookingApi';
 import { ApiError } from '../api/apiClient';
 import { localMembershipStatus } from './membershipStatus';
+import { getDefaultPrivacyPolicyUrl, getDefaultTermsUrl } from '../config/appConfig';
 import { GATED_CATALOG_STRINGS } from '../../constants/gatedCatalogStrings';
 import { validateClinicJoinCode } from '../../utils/joinCode';
 import {
@@ -59,24 +61,35 @@ import {
     ShareableFieldKey,
 } from './types';
 
-const shareFieldLabels: Record<ShareableFieldKey, string> = {
-    fullName: 'Full name',
-    dateOfBirth: 'Date of birth',
+const shareFieldLabels: Record<string, string> = {
+    fullName: 'Full Name',
+    dateOfBirth: 'Date of Birth',
     sex: 'Sex',
-    mobile: 'Mobile number',
-    email: 'Email address',
+    mobile: 'Mobile Number',
+    email: 'Email Address',
     address: 'Address',
-    emergencyContact: 'Emergency contact',
+    emergencyContact: 'Emergency Contact',
     philhealthId: 'PhilHealth ID',
+    demographics: 'Demographics',
+    allergies: 'Allergies',
+    medications: 'Medications',
+    vitals: 'Vital Signs',
+    consultations: 'Past Visits',
+    conditions: 'Medical Conditions',
+    chronicConditions: 'Chronic Conditions',
+    labResults: 'Lab Results',
+    imagingResults: 'Imaging Results',
+    immunizations: 'Immunizations',
+    surgicalHistory: 'Surgical History',
+    familyHistory: 'Family History',
 };
 
 
 
-const DEFAULT_PRIVACY_POLICY_URL = 'https://portal.clinicez.com/privacy';
-const DEFAULT_TERMS_URL = 'https://portal.clinicez.com/terms';
-
 const cachedClinicProviders = new Map<string, ClinicProvider[]>();
 const cachedClinicServices = new Map<string, NonNullable<ClinicDetail['services']>>();
+const cachedClinicOnline = new Map<string, boolean>();
+const cachedClinicTeleconsult = new Map<string, boolean>();
 
 function now(): Date {
     return new Date();
@@ -94,6 +107,61 @@ function parseJsonArray<T>(value: string | null | undefined, fallback: T[]): T[]
     } catch {
         return fallback;
     }
+}
+
+const DEFAULT_ORGANIZATION_ROLES: OrganizationRole[] = [
+    { id: 'member', name: 'Member', description: 'General access.' },
+];
+
+/** Normalizes both object arrays and flat string arrays (`["Employee", ...]`) into OrganizationRole entries. */
+export function parseOrganizationRoles(raw: unknown): OrganizationRole[] {
+    let items: unknown[] | null = null;
+    if (Array.isArray(raw)) {
+        items = raw;
+    } else if (typeof raw === 'string' && raw.trim()) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                items = parsed;
+            }
+        } catch {
+            items = null;
+        }
+    }
+
+    if (!items || items.length === 0) {
+        return DEFAULT_ORGANIZATION_ROLES;
+    }
+
+    const normalized: OrganizationRole[] = [];
+    const seen = new Set<string>();
+    for (const entry of items) {
+        if (typeof entry === 'string') {
+            const label = entry.trim();
+            if (!label) continue;
+            const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'member';
+            if (seen.has(slug)) continue;
+            seen.add(slug);
+            normalized.push({ id: slug, name: label, description: '' });
+            continue;
+        }
+        if (entry && typeof entry === 'object') {
+            const obj = entry as Record<string, unknown>;
+            const rawName = typeof obj.name === 'string' ? obj.name.trim() : '';
+            const rawId =
+                (typeof obj.id === 'string' && obj.id.trim()) ||
+                (typeof obj.roleId === 'string' && obj.roleId.trim()) ||
+                (rawName ? rawName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') : '');
+            const rawDesc = typeof obj.description === 'string' ? obj.description.trim() : '';
+            const id = rawId || 'member';
+            const name = rawName || id;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            normalized.push({ id, name, description: rawDesc });
+        }
+    }
+
+    return normalized.length > 0 ? normalized : DEFAULT_ORGANIZATION_ROLES;
 }
 
 function hasAllConsent(consent: ConsentSelection): boolean {
@@ -129,9 +197,9 @@ function mapOrganizationRows(rows: Array<Record<string, any>>) {
         coverImageUrl: row.coverImageUrl ?? undefined,
         inviteCode: row.inviteCode ?? undefined,
         addressHint: row.addressHint ?? undefined,
-        privacyPolicyUrl: (row.privacyPolicyUrl as string) || DEFAULT_PRIVACY_POLICY_URL,
-        termsAndConditionsUrl: (row.termsAndConditionsUrl as string) || DEFAULT_TERMS_URL,
-        roles: parseJsonArray<OrganizationRole>(row.rolesJson, [{ id: 'member', name: 'Member', description: 'General access.' }]),
+        privacyPolicyUrl: (row.privacyPolicyUrl as string) || getDefaultPrivacyPolicyUrl(),
+        termsAndConditionsUrl: (row.termsAndConditionsUrl as string) || getDefaultTermsUrl(),
+        roles: parseOrganizationRoles(row.rolesJson),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(row.requiredShareFieldsJson, ['fullName', 'mobile']),
         partneredClinicIds: [] as string[],
         featuredScore: Number(row.featuredScore ?? 0),
@@ -149,8 +217,8 @@ function mapClinicRows(rows: Array<Record<string, any>>) {
         supportsAppointments: Boolean(row.supportsAppointments ?? true),
         organizationIds: [] as string[],
         requiredShareFields: parseJsonArray<ShareableFieldKey>(row.requiredShareFieldsJson, ['fullName', 'mobile']),
-        privacyPolicyUrl: row.privacyPolicyUrl ?? DEFAULT_PRIVACY_POLICY_URL,
-        termsAndConditionsUrl: row.termsAndConditionsUrl ?? DEFAULT_TERMS_URL,
+        privacyPolicyUrl: row.privacyPolicyUrl ?? getDefaultPrivacyPolicyUrl(),
+        termsAndConditionsUrl: row.termsAndConditionsUrl ?? getDefaultTermsUrl(),
         logoUrl: row.logoUrl ?? undefined,
         coverImageUrl: row.coverImageUrl ?? undefined,
         specialties: parseJsonArray<string>(row.specialtiesJson, []),
@@ -227,6 +295,8 @@ async function loadCatalogSnapshot(patientId: string) {
             isVisible,
             unlockedByOrganizationIds,
             membershipStatus: parseMembershipStatus(membership?.status),
+            isClinicOnline: cachedClinicOnline.get(clinic.id),
+            supportsTeleconsult: cachedClinicTeleconsult.get(clinic.id),
             healthcareProviders: [],
             services: [],
         } satisfies ClinicDetail;
@@ -309,7 +379,9 @@ function createHealthMetrics(snapshot: Awaited<ReturnType<typeof loadCatalogSnap
 }
 
 function createAppointmentLineup(snapshot: Awaited<ReturnType<typeof loadCatalogSnapshot>>): AppointmentLineupItem[] {
-    const draftLineup = snapshot.bookingDraftRows.map((row) => ({
+    const draftLineup = snapshot.bookingDraftRows
+        .filter((row) => row.status === 'draft')
+        .map((row) => ({
         id: String(row.id),
         clinicId: String(row.clinicId),
         title: 'Booking draft',
@@ -365,7 +437,7 @@ function buildOrganizationPayload(row: Record<string, any>): OrganizationEntity 
         addressHint: row.addressHint ?? undefined,
         privacyPolicyUrl: String(row.privacyPolicyUrl),
         termsAndConditionsUrl: String(row.termsAndConditionsUrl),
-        roles: parseJsonArray<OrganizationRole>(String(row.rolesJson ?? '[]'), [{ id: 'member', name: 'Member', description: 'General access.' }]),
+        roles: parseOrganizationRoles(String(row.rolesJson ?? '[]')),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(String(row.requiredShareFieldsJson ?? '[]'), ['fullName', 'mobile']),
         partneredClinicIds: [],
         featuredScore: Number(row.featuredScore ?? 0),
@@ -383,8 +455,8 @@ function buildClinicPayload(row: Record<string, any>): ClinicEntity {
         supportsAppointments: Boolean(row.supportsAppointments ?? true),
         organizationIds: [],
         requiredShareFields: parseJsonArray<ShareableFieldKey>(String(row.requiredShareFieldsJson ?? '[]'), ['fullName', 'mobile']),
-        privacyPolicyUrl: String(row.privacyPolicyUrl ?? DEFAULT_PRIVACY_POLICY_URL),
-        termsAndConditionsUrl: String(row.termsAndConditionsUrl ?? DEFAULT_TERMS_URL),
+        privacyPolicyUrl: String(row.privacyPolicyUrl ?? getDefaultPrivacyPolicyUrl()),
+        termsAndConditionsUrl: String(row.termsAndConditionsUrl ?? getDefaultTermsUrl()),
         logoUrl: row.logoUrl ?? undefined,
         coverImageUrl: row.coverImageUrl ?? undefined,
         specialties: parseJsonArray<string>(String(row.specialtiesJson ?? '[]'), []),
@@ -466,8 +538,8 @@ async function updateOrganizationCache(patientId: string, remoteOrgs: RemoteOrgS
             logoUrl: org.logoUrl ?? null,
             coverImageUrl: org.coverImageUrl ?? null,
             addressHint: org.addressHint ?? null,
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             rolesJson: org.rolesJson,
             requiredShareFieldsJson: org.requiredShareFieldsJson,
             featuredScore: org.featuredScore,
@@ -549,6 +621,12 @@ async function updateClinicCache(patientId: string, remoteClinics: RemoteClinicS
     }
 
     for (const clinic of remoteClinics) {
+        if (typeof clinic.isClinicOnline === 'boolean') {
+            cachedClinicOnline.set(clinic.id, clinic.isClinicOnline);
+        }
+        if (typeof clinic.supportsTeleconsult === 'boolean') {
+            cachedClinicTeleconsult.set(clinic.id, clinic.supportsTeleconsult);
+        }
         // Handle seed ID to API GUID migration for clinics based on name
         const existingClinic = await db.select({ id: clinics.id })
             .from(clinics)
@@ -582,8 +660,8 @@ async function updateClinicCache(patientId: string, remoteClinics: RemoteClinicS
             coverImageUrl: clinic.coverImageUrl ?? null,
             isPublic: clinic.isPublic,
             supportsAppointments: clinic.supportsAppointments,
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
             specialtiesJson: clinic.specialtiesJson,
             requiredShareFieldsJson: clinic.requiredShareFieldsJson,
             activeMemberCount: clinic.activeMemberCount,
@@ -714,6 +792,8 @@ export async function listClinics(
                 isJoined,
                 isVisible,
                 membershipStatus: parseMembershipStatus(clinicMembership?.status),
+                isClinicOnline: cachedClinicOnline.get(clinic.id),
+                supportsTeleconsult: cachedClinicTeleconsult.get(clinic.id),
                 healthcareProviders: cachedClinicProviders.get(clinic.id) ?? [],
                 services: cachedClinicServices.get(clinic.id) ?? [],
             } as ClinicDetail;
@@ -835,6 +915,8 @@ export async function loadLocalClinics(
                 isJoined,
                 isVisible,
                 membershipStatus: parseMembershipStatus(clinicMembership?.status),
+                isClinicOnline: cachedClinicOnline.get(clinic.id),
+                supportsTeleconsult: cachedClinicTeleconsult.get(clinic.id),
                 healthcareProviders: cachedClinicProviders.get(clinic.id) ?? [],
                 services: cachedClinicServices.get(clinic.id) ?? [],
             } as ClinicDetail;
@@ -882,6 +964,85 @@ export async function getOrganizationDetail(patientId: string, organizationId: s
     };
 }
 
+export async function getOrganizationDetailOnline(
+    patientId: string,
+    organizationId: string,
+    getToken: () => Promise<string | null>,
+): Promise<OrganizationDetail | null> {
+    if (!organizationId) return null;
+
+    await refreshOrganizationsFromApi(patientId, '', getToken);
+
+    let localOrg: OrganizationDetail | null = null;
+    try {
+        localOrg = await getOrganizationDetail(patientId, organizationId);
+    } catch {
+        localOrg = null;
+    }
+    if (!localOrg) return null;
+
+    const [remoteClinics, remoteRoles] = await Promise.all([
+        searchClinicsOnline(getToken, undefined, organizationId, patientId).catch(() => []),
+        apiGetOrgRoles(getToken, organizationId).catch(() => []),
+    ]);
+
+    const mappedRemoteClinics: ClinicEntity[] = remoteClinics.map((clinic) => {
+        if (typeof clinic.isClinicOnline === 'boolean') {
+            cachedClinicOnline.set(clinic.id, clinic.isClinicOnline);
+        }
+        if (typeof clinic.supportsTeleconsult === 'boolean') {
+            cachedClinicTeleconsult.set(clinic.id, clinic.supportsTeleconsult);
+        }
+        return {
+            id: clinic.id,
+            name: clinic.name,
+            description: clinic.description ?? '',
+            address: clinic.address ?? '',
+            latitude: clinic.latitude ?? undefined,
+            longitude: clinic.longitude ?? undefined,
+            isPublic: clinic.isPublic,
+            supportsAppointments: clinic.supportsAppointments,
+            isGated: clinic.isGated,
+            isUnlocked: clinic.isUnlocked,
+            isOnlineBookingPaused: clinic.isOnlineBookingPaused,
+            isClinicOnline: clinic.isClinicOnline,
+            supportsTeleconsult: clinic.supportsTeleconsult,
+            operatingHours: clinic.operatingHours ?? undefined,
+            isPhilHealthAccredited: clinic.isPhilHealthAccredited,
+            contactNumber: clinic.contactNumber ?? undefined,
+            contactEmail: clinic.contactEmail ?? undefined,
+            organizationIds: [organizationId],
+            requiredShareFields: parseJsonArray<ShareableFieldKey>(clinic.requiredShareFieldsJson, ['fullName', 'mobile']),
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
+            logoUrl: clinic.logoUrl ?? undefined,
+            coverImageUrl: clinic.coverImageUrl ?? undefined,
+            specialties: parseJsonArray<string>(clinic.specialtiesJson, []),
+            featuredScore: clinic.featuredScore ?? 0,
+            activeMemberCount: clinic.activeMemberCount ?? 0,
+        };
+    });
+
+    const mergedClinicMap = new Map<string, ClinicEntity>();
+    for (const clinic of localOrg.linkedClinics) {
+        mergedClinicMap.set(clinic.id, clinic);
+    }
+    for (const clinic of mappedRemoteClinics) {
+        mergedClinicMap.set(clinic.id, clinic);
+    }
+    const mergedClinics = Array.from(mergedClinicMap.values());
+
+    return {
+        ...localOrg,
+        roles:
+            remoteRoles.length > 0
+                ? remoteRoles.map((r) => ({ id: r.roleId || r.id, name: r.name, description: r.description }))
+                : localOrg.roles,
+        linkedClinics: mergedClinics,
+        partneredClinicIds: mergedClinics.map((c) => c.id),
+    };
+}
+
 export async function getClinicDetail(patientId: string, clinicId: string): Promise<ClinicDetail> {
     const snapshot = await loadCatalogSnapshot(patientId);
     const clinic = snapshot.clinics.find((item) => item.id === clinicId);
@@ -914,6 +1075,8 @@ export async function getClinicDetail(patientId: string, clinicId: string): Prom
         isVisible,
         unlockedByOrganizationIds,
         membershipStatus: parseMembershipStatus(membership?.status),
+        isClinicOnline: cachedClinicOnline.get(clinic.id),
+        supportsTeleconsult: cachedClinicTeleconsult.get(clinic.id),
         healthcareProviders: cachedClinicProviders.get(clinic.id) ?? [],
         services: cachedClinicServices.get(clinic.id) ?? [],
     };
@@ -992,7 +1155,7 @@ export async function joinClinic(
     const clinic = snapshot.clinics.find((item) => item.id === input.clinicId);
     if (!clinic) throw new Error('Clinic not found.');
 
-    if (!clinic.isPublic) {
+    if (!clinic.isPublic && !clinic.isGated) {
         const canAccessPrivateClinic = snapshot.organizations.some((organization) => organization.partneredClinicIds.includes(clinic.id) && snapshot.organizationMembershipRows.some((membership: Record<string, any>) => String(membership.organizationId) === organization.id && membership.status === 'active'));
         if (!canAccessPrivateClinic) {
             throw new Error('This private clinic is only available to eligible organization members.');
@@ -1041,6 +1204,8 @@ export async function getBookingDraft(patientId: string, clinicId: string): Prom
         id: String(row.id),
         clinicId: String(row.clinicId),
         organizationId: row.organizationId ?? null,
+        providerId: row.providerId ?? null,
+        providerName: row.providerName ?? null,
         preferredDate: row.preferredDate ?? null,
         preferredTime: row.preferredTime ?? null,
         reason: row.reason ?? null,
@@ -1059,12 +1224,18 @@ export async function saveBookingDraft(
 ): Promise<BookingDraftRecord> {
     const timestamp = now();
 
-    // Check if draft exists for the clinic
-    const existing = await db
-        .select()
-        .from(bookingDrafts)
-        .where(and(eq(bookingDrafts.patientId, patientId), eq(bookingDrafts.clinicId, input.clinicId)))
-        .limit(1);
+    // Look up existing row by serverId when supplied so distinct bookings at the same clinic don't share createdAt
+    const existing = serverId
+        ? await db
+            .select()
+            .from(bookingDrafts)
+            .where(eq(bookingDrafts.id, serverId))
+            .limit(1)
+        : await db
+            .select()
+            .from(bookingDrafts)
+            .where(and(eq(bookingDrafts.patientId, patientId), eq(bookingDrafts.clinicId, input.clinicId)))
+            .limit(1);
 
     const rowId = serverId || (existing.length > 0 ? existing[0].id : getMembershipId('booking-draft', patientId, input.clinicId));
 
@@ -1073,6 +1244,8 @@ export async function saveBookingDraft(
         patientId,
         clinicId: input.clinicId,
         organizationId: input.organizationId ?? null,
+        providerId: input.providerId ?? null,
+        providerName: input.providerName ?? null,
         preferredDate: input.preferredDate ?? null,
         preferredTime: input.preferredTime ?? null,
         reason: input.reason,
@@ -1092,6 +1265,8 @@ export async function saveBookingDraft(
         id: row.id,
         clinicId: row.clinicId,
         organizationId: row.organizationId,
+        providerId: row.providerId,
+        providerName: row.providerName,
         preferredDate: row.preferredDate,
         preferredTime: row.preferredTime,
         reason: row.reason,
@@ -1125,6 +1300,8 @@ export async function listBookingDrafts(patientId: string): Promise<BookingDraft
         id: String(row.id),
         clinicId: String(row.clinicId),
         organizationId: row.organizationId ?? null,
+        providerId: row.providerId ?? null,
+        providerName: row.providerName ?? null,
         preferredDate: row.preferredDate ?? null,
         preferredTime: row.preferredTime ?? null,
         reason: row.reason ?? null,
@@ -1136,8 +1313,17 @@ export async function listBookingDrafts(patientId: string): Promise<BookingDraft
     }));
 }
 
-export function getShareFieldLabel(field: ShareableFieldKey): string {
-    return shareFieldLabels[field] ?? field;
+export function getShareFieldLabel(field: ShareableFieldKey | string): string {
+    const key = String(field ?? '').trim();
+    if (!key) return '';
+    if (shareFieldLabels[key]) return shareFieldLabels[key];
+    const lowerKey = key.toLowerCase();
+    const matchedKey = Object.keys(shareFieldLabels).find((k) => k.toLowerCase() === lowerKey);
+    if (matchedKey) return shareFieldLabels[matchedKey];
+    return key
+        .replace(/[_-]+/g, ' ')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export function getOrganizationVisibilityLabel(organization: OrganizationEntity): string {
@@ -1248,8 +1434,11 @@ export async function createBookingDraftOnline(
         providerName?: string | null;
         preferredDate?: string | null;
         preferredTime?: string | null;
+        appointmentType?: 'InPerson' | 'Teleconsult';
         reason?: string | null;
+        chiefComplaint?: string | null;
         notes?: string | null;
+        termsAccepted?: boolean;
         shareFieldsJson: string;
         shareSections?: BookingShareSection[];
         attachedFileIdsJson?: string;
@@ -1265,8 +1454,9 @@ export async function submitBookingDraftOnline(
     getToken: () => Promise<string | null>,
     patientId: string,
     draftId: string,
+    contactEmail?: string | null,
 ): Promise<string | null> {
-    return apiSubmitDraft(getToken, patientId, draftId);
+    return apiSubmitDraft(getToken, patientId, draftId, contactEmail);
 }
 
 export async function getClinicDetailOnline(
@@ -1284,7 +1474,7 @@ export async function getClinicDetailOnline(
         avatarUrl: p.avatarUrl ?? undefined,
         bio: '',
         credentials: p.professionalLicenseNo ? [p.professionalLicenseNo] : [],
-        rating: 5.0,
+        rating: 0,
     }));
     const mappedServices = (remote.services ?? []).map((s) => ({
         id: s.id,
@@ -1296,25 +1486,35 @@ export async function getClinicDetailOnline(
 
     cachedClinicProviders.set(remote.id, mappedProviders);
     cachedClinicServices.set(remote.id, mappedServices);
+    if (typeof remote.isClinicOnline === 'boolean') {
+        cachedClinicOnline.set(remote.id, remote.isClinicOnline);
+    }
+    if (typeof remote.supportsTeleconsult === 'boolean') {
+        cachedClinicTeleconsult.set(remote.id, remote.supportsTeleconsult);
+    }
 
     return {
         id: remote.id,
         name: remote.name,
         description: remote.description ?? '',
         address: remote.address ?? '',
+        latitude: remote.latitude ?? undefined,
+        longitude: remote.longitude ?? undefined,
         isPublic: remote.isPublic,
         supportsAppointments: remote.supportsAppointments,
         isGated: remote.isGated,
         isUnlocked: remote.isUnlocked ?? (remote.membershipStatus === 'Active' || !remote.isGated),
         isOnlineBookingPaused: remote.isOnlineBookingPaused,
+        isClinicOnline: remote.isClinicOnline,
+        supportsTeleconsult: remote.supportsTeleconsult,
         operatingHours: remote.operatingHours ?? undefined,
         isPhilHealthAccredited: remote.isPhilHealthAccredited,
         contactNumber: remote.contactNumber ?? undefined,
         contactEmail: remote.contactEmail ?? undefined,
         organizationIds: (remote.linkedOrganizations ?? []).map((o) => o.id),
         requiredShareFields: parseJsonArray<ShareableFieldKey>(remote.requiredShareFieldsJson, ['fullName', 'mobile']),
-        privacyPolicyUrl: remote.privacyPolicyUrl ?? DEFAULT_PRIVACY_POLICY_URL,
-        termsAndConditionsUrl: remote.termsAndConditionsUrl ?? DEFAULT_TERMS_URL,
+        privacyPolicyUrl: remote.privacyPolicyUrl ?? getDefaultPrivacyPolicyUrl(),
+        termsAndConditionsUrl: remote.termsAndConditionsUrl ?? getDefaultTermsUrl(),
         logoUrl: remote.logoUrl ?? undefined,
         coverImageUrl: remote.coverImageUrl ?? undefined,
         specialties: parseJsonArray<string>(remote.specialtiesJson, []),
@@ -1335,11 +1535,13 @@ export async function getClinicDetailOnline(
             featuredScore: org.featuredScore,
             activeMemberCount: org.activeMemberCount,
             addressHint: org.addressHint ?? undefined,
+            latitude: org.latitude ?? undefined,
+            longitude: org.longitude ?? undefined,
             requiredShareFields: parseJsonArray<ShareableFieldKey>(org.requiredShareFieldsJson, ['fullName', 'mobile']),
             roles: parseJsonArray(org.rolesJson, []),
             partneredClinicIds: [],
-            privacyPolicyUrl: DEFAULT_PRIVACY_POLICY_URL,
-            termsAndConditionsUrl: DEFAULT_TERMS_URL,
+            privacyPolicyUrl: getDefaultPrivacyPolicyUrl(),
+            termsAndConditionsUrl: getDefaultTermsUrl(),
         })),
         healthcareProviders: mappedProviders,
         services: mappedServices,
@@ -1383,13 +1585,17 @@ export async function unlockClinicAccess(
         throw new Error(unlockResult.message || 'Failed to unlock clinic.');
     }
 
+    const resolvedStatus =
+        unlockResult.membershipStatus?.toLowerCase() === 'active'
+            ? ('active' as const)
+            : ('pending' as const);
     const timestamp = now();
     const membershipId = unlockResult.membershipId || getMembershipId('clinic-membership', patientId, clinicId);
     const row = {
         id: membershipId,
         patientId,
         clinicId,
-        status: 'active' as const,
+        status: resolvedStatus,
         consentPrivacyPolicy: true,
         consentTermsAndConditions: true,
         consentDataSharing: true,
@@ -1411,8 +1617,8 @@ export async function unlockClinicAccess(
     }
 
     refreshed.isUnlocked = true;
-    refreshed.isJoined = true;
-    refreshed.membershipStatus = 'active';
+    refreshed.isJoined = resolvedStatus === 'active';
+    refreshed.membershipStatus = resolvedStatus;
 
     return refreshed;
 }

@@ -127,6 +127,27 @@
       "when": 1793673600000,
       "tag": "0018_home_dashboard_telemetry",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796342400000,
+      "tag": "0019_booking_draft_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796604000000,
+      "tag": "0020_inbox_lab_results_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796712000000,
+      "tag": "0021_inbox_referral_letters",
+      "breakpoints": true
     }
   ]
 }

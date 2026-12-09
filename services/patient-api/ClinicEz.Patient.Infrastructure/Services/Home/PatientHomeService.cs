@@ -308,18 +308,41 @@ public sealed class PatientHomeService(
 
         var activeWindowCutoff = utcNow.AddHours(-2);
 
-        var upcoming = allAppointments
-            .Where(a =>
-                (a.Status == AppointmentStatus.Pending ||
-                 a.Status == AppointmentStatus.Confirmed ||
-                 a.Status == AppointmentStatus.ActionRequired) &&
-                a.ScheduledAt >= activeWindowCutoff)
-            .OrderBy(a => a.ScheduledAt)
+        var allWithSnapshots = allAppointments
+            .Select(a =>
+            {
+                var snap = AppointmentProviderResolver.TryDeserializeSnapshot(a.RawJson);
+                var isUnassigned = snap?.IsTimeSlotUnassigned == true;
+                DateTime? unassignedDayEndUtc = null;
+                if (isUnassigned)
+                {
+                    var startUtc = BookingScheduleValidation.NormalizeToUtc(a.ScheduledAt);
+                    var localDate = DateOnly.FromDateTime(
+                        TimeZoneInfo.ConvertTimeFromUtc(startUtc, BookingScheduleValidation.ResolveManilaTimeZone()));
+                    unassignedDayEndUtc = BookingScheduleValidation
+                        .ToManilaDateTimeOffset(localDate.AddDays(1), TimeOnly.MinValue)
+                        .UtcDateTime;
+                }
+
+                return (Appt: a, Snap: snap, IsUnassigned: isUnassigned, UnassignedDayEndUtc: unassignedDayEndUtc);
+            })
             .ToList();
 
-        var pastAppointmentCount = allAppointments.Count(a =>
-            a.Status == AppointmentStatus.Completed ||
-            (a.ScheduledAt < activeWindowCutoff && a.Status != AppointmentStatus.Cancelled));
+        var upcomingEntries = allWithSnapshots
+            .Where(x =>
+                (x.Appt.Status == AppointmentStatus.Pending ||
+                 x.Appt.Status == AppointmentStatus.Confirmed ||
+                 x.Appt.Status == AppointmentStatus.ActionRequired) &&
+                (x.IsUnassigned ? x.UnassignedDayEndUtc > utcNow : x.Appt.ScheduledAt >= activeWindowCutoff))
+            .OrderBy(x => x.Appt.ScheduledAt)
+            .ToList();
+
+        var upcoming = upcomingEntries.Select(x => x.Appt).ToList();
+
+        var pastAppointmentCount = allWithSnapshots.Count(x =>
+            x.Appt.Status == AppointmentStatus.Completed ||
+            ((x.IsUnassigned ? x.UnassignedDayEndUtc <= utcNow : x.Appt.ScheduledAt < activeWindowCutoff) &&
+             x.Appt.Status != AppointmentStatus.Cancelled));
 
         var consultationCount = await db.Consultations
             .AsNoTracking()
@@ -328,9 +351,7 @@ public sealed class PatientHomeService(
         var pastVisitsCount = Math.Max(pastAppointmentCount, consultationCount);
 
         var clinicIds = upcoming.Select(a => a.ClinicId).Where(id => id != Guid.Empty).Distinct().ToList();
-        var snapshots = upcoming
-            .Select(a => AppointmentProviderResolver.TryDeserializeSnapshot(a.RawJson))
-            .ToList();
+        var snapshots = upcomingEntries.Select(x => x.Snap).ToList();
 
         var clinicsById = clinicIds.Count > 0
             ? await db.Clinics.AsNoTracking().Where(c => clinicIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct)
@@ -356,11 +377,12 @@ public sealed class PatientHomeService(
                 .ToDictionaryAsync(d => d.Id, ct)
             : new Dictionary<Guid, BookingDraft>();
 
-        var cards = upcoming.Select((a, idx) =>
+        var cards = upcomingEntries.Select(entry =>
         {
+            var a = entry.Appt;
+            var clinicDto = entry.Snap;
             clinicsById.TryGetValue(a.ClinicId, out var clinic);
             providersByClinicId.TryGetValue(a.ClinicId, out var clinicProviders);
-            var clinicDto = snapshots[idx];
 
             BookingDraft? linkedDraft = null;
             if (clinicDto?.DraftId is { } draftId &&
@@ -405,7 +427,8 @@ public sealed class PatientHomeService(
                 a.Status.ToString(),
                 a.ServiceType,
                 a.CheckedInAt,
-                a.CheckedInAt.HasValue);
+                a.CheckedInAt.HasValue,
+                entry.IsUnassigned);
         }).ToList();
 
         var carouselState = cards.Count > 0

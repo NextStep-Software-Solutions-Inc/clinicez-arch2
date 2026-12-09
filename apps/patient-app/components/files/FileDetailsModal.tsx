@@ -4,12 +4,13 @@ import {
   View,
   StyleSheet,
   Pressable,
-  TextInput,
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
+import IconButton from '@ui/IconButton';
+import Input from '@ui/Input';
 import { AppIcon } from '@ui/Icon';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
@@ -34,7 +35,7 @@ export default function FileDetailsModal({
   uploadedAtFormatted,
   onRename,
 }: FileDetailsModalProps) {
-  const { colors, radii, spacing, shadows, sizes, fontSizes } = useAppTheme();
+  const { colors, radii, spacing, shadows, sizes } = useAppTheme();
   const [isEditing, setIsEditing] = useState(false);
   const [editedName, setEditedName] = useState(fileName);
   const [isSaving, setIsSaving] = useState(false);
@@ -103,15 +104,12 @@ export default function FileDetailsModal({
                 </View>
                 <ThemedText variant="h3">File Details</ThemedText>
               </View>
-              <Pressable
-                onPress={onClose}
-                hitSlop={12}
-                accessibilityRole="button"
+              <IconButton
+                icon="close"
+                tone="plain"
                 accessibilityLabel="Close file details"
-                style={({ pressed }) => [styles.closeBtn, pressed && styles.btnPressed]}
-              >
-                <AppIcon name="close" size={sizes.iconMd} color="textMuted" />
-              </Pressable>
+                onPress={onClose}
+              />
             </View>
 
             {/* Metadata Rows */}
@@ -123,24 +121,14 @@ export default function FileDetailsModal({
                 </ThemedText>
                 {isEditing ? (
                   <View style={{ gap: spacing.xs, marginTop: spacing.xxs }}>
-                    <TextInput
+                    <Input
                       value={editedName}
                       onChangeText={setEditedName}
                       autoFocus
                       selectTextOnFocus
                       returnKeyType="done"
                       onSubmitEditing={handleSaveRename}
-                      style={[
-                        styles.input,
-                        {
-                          backgroundColor: colors.background,
-                          borderColor: colors.primary,
-                          borderRadius: radii.md,
-                          color: colors.text,
-                          padding: spacing.sm,
-                          fontSize: fontSizes.md,
-                        },
-                      ]}
+                      containerStyle={{ marginBottom: 0 }}
                     />
                     <View style={styles.editActionsRow}>
                       <Button

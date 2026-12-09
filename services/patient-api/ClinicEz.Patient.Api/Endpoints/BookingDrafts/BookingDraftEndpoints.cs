@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClinicEz.Shared.Common;
 using MediatR;
 using ClinicEz.Patient.Api.Abstractions;
@@ -19,7 +20,10 @@ public sealed record CreateBookingDraftRequest(
     string AttachedFileIdsJson,
     IReadOnlyList<string>? ShareSections = null,
     Guid? ProviderId = null,
-    string? ProviderName = null);
+    string? ProviderName = null,
+    string? AppointmentType = null,
+    string? ChiefComplaint = null,
+    bool? TermsAccepted = null);
 
 public sealed class CreateBookingDraftEndpoint : IEndpoint
 {
@@ -46,7 +50,10 @@ public sealed class CreateBookingDraftEndpoint : IEndpoint
                     request.ShareSections,
                     remoteIp,
                     request.ProviderId,
-                    request.ProviderName), ct);
+                    request.ProviderName,
+                    request.AppointmentType,
+                    request.ChiefComplaint,
+                    request.TermsAccepted), ct);
 
                 return Results.Created(
                     $"/api/v1/patients/{patientId}/booking-drafts/{id}",
@@ -64,6 +71,8 @@ public sealed class CreateBookingDraftEndpoint : IEndpoint
     }
 }
 
+public sealed record SubmitBookingDraftRequest(string? ContactEmail = null);
+
 public sealed class SubmitBookingDraftEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
@@ -71,8 +80,24 @@ public sealed class SubmitBookingDraftEndpoint : IEndpoint
         app.MapPost("/patients/{patientId:guid}/booking-drafts/{draftId:guid}/submit", async (
                 Guid patientId, Guid draftId, HttpContext httpContext, ISender sender, CancellationToken ct) =>
             {
+                string? contactEmail = null;
+                if (httpContext.Request.ContentLength is > 0 && httpContext.Request.HasJsonContentType())
+                {
+                    try
+                    {
+                        var body = await httpContext.Request.ReadFromJsonAsync<SubmitBookingDraftRequest>(ct);
+                        contactEmail = body?.ContactEmail;
+                    }
+                    catch (JsonException)
+                    {
+                        contactEmail = null;
+                    }
+                }
+
                 var verifiedEmail = ClaimEmailExtractor.ExtractVerifiedEmails(httpContext.User).FirstOrDefault();
-                var bookingRef = await sender.Send(new SubmitBookingDraftCommand(patientId, draftId, verifiedEmail), ct);
+                var bookingRef = await sender.Send(
+                    new SubmitBookingDraftCommand(patientId, draftId, verifiedEmail, FallbackEmail: contactEmail),
+                    ct);
                 return Results.Accepted(
                     (string?)null,
                     ApiResponse<string?>.Success(bookingRef, "Booking submitted to clinic."));

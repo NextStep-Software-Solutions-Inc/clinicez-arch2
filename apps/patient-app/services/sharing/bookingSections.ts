@@ -3,12 +3,23 @@ import { SHARING_SCOPES, scopeLabel } from './scopes';
 
 /**
  * Record sections a patient can send along with a booking request. Same PascalCase scope names as
- * the sharing enum, minus `Demographics`: personal details travel in the draft's `shareFieldsJson`.
+ * the sharing enum, minus personal identity sub-scopes (`Demographics`, `GovernmentIds`,
+ * `Addresses`, `EmergencyContacts`), which travel in the draft's `shareFieldsJson`.
  */
-export type BookingShareSection = Exclude<SharingScope, 'Demographics'>;
+const BOOKING_EXCLUDED_PERSONAL_SCOPES: ReadonlySet<string> = new Set([
+    'Demographics',
+    'GovernmentIds',
+    'Addresses',
+    'EmergencyContacts',
+]);
+
+export type BookingShareSection = Exclude<
+    SharingScope,
+    'Demographics' | 'GovernmentIds' | 'Addresses' | 'EmergencyContacts'
+>;
 
 export function isBookingShareSection(value: string): value is BookingShareSection {
-    return value !== 'Demographics' && (SHARING_SCOPE_KEYS as readonly string[]).includes(value);
+    return !BOOKING_EXCLUDED_PERSONAL_SCOPES.has(value) && (SHARING_SCOPE_KEYS as readonly string[]).includes(value);
 }
 
 export const BOOKING_SHARE_SECTIONS: readonly BookingShareSection[] = SHARING_SCOPE_KEYS.filter(

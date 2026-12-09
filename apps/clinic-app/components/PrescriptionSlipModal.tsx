@@ -4,9 +4,17 @@ import { theme } from '@constants/theme';
 import { Modal, Button, Badge, Icon, ThemedText, SegmentedControl, type SegmentedOption } from '@ui';
 import MarkdownText from './ui/MarkdownText';
 import { stripMarkdownSingleLine } from '../utils/markdown';
-import { Alert } from '@utils/feedback';
+import { Alert, notify } from '@utils/feedback';
 import { useClinic } from '../context/ClinicContext';
 import { useStaff } from '../context/StaffContext';
+import { useOptionalClinicNotificationsContext } from '../context/ClinicNotificationsContext';
+import { useIsolatedActionState } from '../hooks/useIsolatedActionState';
+import {
+  announceEmailQueued,
+  hasPatientEmailOnFile,
+  NO_PATIENT_EMAIL_NOTICE,
+  NO_PATIENT_EMAIL_TOOLTIP,
+} from '../utils/documentEmailFeedback';
 import {
   PrescriptionSlipData,
   clinicService,
@@ -23,6 +31,7 @@ interface PrescriptionSlipModalProps {
   slip: PrescriptionSlipData | null;
   onOpenExternalDispense?: () => void;
   attendingDoctor?: StaffMember | null;
+  patientEmail?: string | null;
 }
 
 const PRINT_OPTIONS: SegmentedOption<'esign' | 'wet'>[] = [
@@ -36,9 +45,12 @@ export default function PrescriptionSlipModal({
   slip,
   onOpenExternalDispense,
   attendingDoctor,
+  patientEmail,
 }: PrescriptionSlipModalProps) {
   const { letterhead, facilityName, accreditationNumber } = useClinic();
   const { current, currentName, staff } = useStaff();
+  const notifications = useOptionalClinicNotificationsContext();
+  const { isBusy, runAction } = useIsolatedActionState();
 
   const resolvedDoctor = useMemo(() => {
     if (attendingDoctor) return attendingDoctor;
@@ -99,6 +111,23 @@ export default function PrescriptionSlipModal({
   const prescriberName = slip.doctorName || currentName;
 
   const isDraftSlip = slip.dispenseStatus === 'Draft' || (!slip.consultationId && slip.prescriptionNumber === 'Draft');
+  const resolvedPatientEmail = patientEmail ?? slip.patientEmail ?? null;
+  const hasEmail = hasPatientEmailOnFile(resolvedPatientEmail);
+  const emailActionKey = `email-rx-${slip.consultationId || slip.prescriptionNumber}`;
+
+  const handleSendEmail = () => {
+    if (isDraftSlip || !slip.consultationId || !hasEmail) return;
+    void runAction(emailActionKey, async () => {
+      const [res, err] = await clinicService.emailPrescriptionSlip(slip.consultationId, {
+        wet: hasDangerousDrug || printMode === 'wet',
+      });
+      if (err || !res) {
+        notify.error(err?.message || 'Failed to queue prescription email.');
+        return;
+      }
+      announceEmailQueued(res, notifications?.scheduleFastCheck);
+    });
+  };
 
   const handlePrint = async () => {
     if (isDraftSlip) {
@@ -134,12 +163,24 @@ export default function PrescriptionSlipModal({
           {isDraftSlip ? (
             <Badge label="Sign consultation encounter to unlock official PDF" variant="warning" />
           ) : (
-            <Button
-              title={printMode === 'wet' ? 'Download / print PDF (Wet)' : 'Download / print PDF'}
-              icon="print"
-              variant="outline"
-              onPress={handlePrint}
-            />
+            <>
+              <Button
+                title="Send Copy via Email"
+                icon="mail"
+                variant="ghost"
+                testID="email-rx-slip-btn"
+                loading={isBusy(emailActionKey)}
+                disabled={!hasEmail || isBusy(emailActionKey) || !slip.consultationId}
+                tooltip={!hasEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                onPress={handleSendEmail}
+              />
+              <Button
+                title={printMode === 'wet' ? 'Download / print PDF (Wet)' : 'Download / print PDF'}
+                icon="print"
+                variant="outline"
+                onPress={handlePrint}
+              />
+            </>
           )}
           <Button title="Close" onPress={onClose} />
         </View>
@@ -155,6 +196,13 @@ export default function PrescriptionSlipModal({
           </View>
           <ThemedText variant="caption" color={theme.colors.warningText}>
             This electronic prescription is still a draft and is not valid for dispensing until the physician signs the consultation encounter.
+          </ThemedText>
+        </View>
+      ) : !hasEmail ? (
+        <View style={styles.noEmailBanner} testID="rx-slip-no-email-notice">
+          <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+          <ThemedText variant="caption" color={theme.colors.warningText} style={styles.flex}>
+            {NO_PATIENT_EMAIL_NOTICE}
           </ThemedText>
         </View>
       ) : null}
@@ -752,5 +800,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.xs,
+  },
+  noEmailBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.warningBg,
+    borderColor: theme.colors.warningBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
   },
 });

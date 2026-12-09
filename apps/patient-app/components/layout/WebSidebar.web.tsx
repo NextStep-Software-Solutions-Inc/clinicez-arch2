@@ -6,12 +6,20 @@ import { eq } from 'drizzle-orm';
 import ThemedText from '@ui/ThemedText';
 import { AppIcon } from '@ui/Icon';
 import ClinicEzMark from '@ui/ClinicEzMark';
+import { TourTarget } from '@clinicez/guided-tour';
+import { useOptionalPatientTour } from '../tour';
 import { useNotificationContext } from 'contexts/NotificationContext';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
 import { extractInitials } from '../../services/home/homeDashboardService';
+import {
+  resolveProfileAvatar,
+  resolveProfileDisplayName,
+  resolveProfileEmail,
+  syncPatientProfileToClerk,
+} from '../../services/profile/clerkProfileSync';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import {
@@ -41,6 +49,7 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
   const { user } = useUser();
   const { internalPatientId, getToken } = useAuth();
   const { unreadCount } = useNotificationContext();
+  const patientTour = useOptionalPatientTour();
   const active = resolveActiveSection(state);
 
   const [localAvatarUri, setLocalAvatarUri] = useState<string | null>(null);
@@ -78,7 +87,13 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
       void reloadPatient();
     });
     return () => sub.remove();
-  }, [reloadPatient, user?.firstName, user?.lastName, user?.fullName]);
+  }, [reloadPatient]);
+
+  useEffect(() => {
+    if (patientRecord && user) {
+      void syncPatientProfileToClerk(user, patientRecord);
+    }
+  }, [patientRecord, user]);
 
   useEffect(() => {
     try {
@@ -89,7 +104,7 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
     }
   }, [user?.imageUrl]);
 
-  const rawAvatarUrl = user?.imageUrl ?? localAvatarUri ?? patientRecord?.avatarUrl ?? null;
+  const rawAvatarUrl = resolveProfileAvatar(patientRecord?.avatarUrl, localAvatarUri, user?.imageUrl);
   const avatarUrl = useResolvedAvatarUri(rawAvatarUrl, getToken);
 
   useEffect(() => {
@@ -100,14 +115,16 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
     .filter(Boolean)
     .join(' ')
     .trim() || null;
-  const email = user?.primaryEmailAddress?.emailAddress ?? patientRecord?.email ?? undefined;
-  const displayName =
-    localDbName ||
-    user?.fullName ||
-    user?.firstName ||
-    email?.split('@')[0] ||
-    'Patient';
+  const email =
+    resolveProfileEmail(patientRecord?.email, user?.primaryEmailAddress?.emailAddress) || undefined;
+  const displayName = localDbName || resolveProfileDisplayName(patientRecord, user, email?.split('@')[0]);
   const initials = useMemo(() => extractInitials(displayName), [displayName]);
+
+  const primaryNavItems = useMemo(
+    () => WEB_PRIMARY_NAV.filter((item) => item.key !== 'ProfileScreen'),
+    [],
+  );
+  const isProfileActive = active === 'ProfileScreen';
 
   const renderItem = (item: WebNavItem) => {
     const isActive = active === item.key;
@@ -200,9 +217,47 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
       </View>
 
       <ScrollView style={styles.nav} contentContainerStyle={{ gap: spacing.xs, paddingTop: spacing.xl }}>
-        {WEB_PRIMARY_NAV.map(renderItem)}
+        <TourTarget id="patient.nav.webSidebar" style={{ gap: spacing.xs }}>
+          {primaryNavItems.map(renderItem)}
+        </TourTarget>
         <View style={[styles.divider, { backgroundColor: colors.sidebarBorder, marginVertical: spacing.md }]} />
         {WEB_SECONDARY_NAV.map(renderItem)}
+        {patientTour ? (
+          <Pressable
+            onPress={() => patientTour.startHomeTour()}
+            accessibilityRole="button"
+            accessibilityLabel="Quick Tour"
+            // @ts-expect-error react-native-web: native tooltip when the label is hidden
+            title={collapsed ? 'Quick Tour' : undefined}
+            style={(s) => {
+              const hovered = (s as { hovered?: boolean }).hovered;
+              return [
+                styles.item,
+                {
+                  borderRadius: radii.md,
+                  paddingHorizontal: collapsed ? 0 : spacing.md,
+                  justifyContent: collapsed ? 'center' : 'flex-start',
+                  minHeight: sizes.controlLg,
+                  backgroundColor: hovered ? colors.sidebarHover : 'transparent',
+                },
+              ];
+            }}
+          >
+            <View>
+              <AppIcon name="helpCircle" size={sizes.iconLg - 4} color="textSecondary" />
+            </View>
+            {!collapsed && (
+              <ThemedText
+                variant="body"
+                color="textSecondary"
+                style={{ flex: 1, marginLeft: spacing.md }}
+                numberOfLines={1}
+              >
+                Quick Tour
+              </ThemedText>
+            )}
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <View style={[styles.footer, { borderTopColor: colors.sidebarBorder, paddingTop: spacing.md }]}>
@@ -210,15 +265,27 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
           onPress={() => navigateToSection(navigation, 'ProfileScreen')}
           accessibilityRole="button"
           accessibilityLabel="Open profile"
+          accessibilityState={{ selected: isProfileActive }}
           // @ts-expect-error react-native-web: native tooltip when the label is hidden
           title={collapsed ? displayName : undefined}
-          style={({ pressed }) => [
-            styles.user,
-            {
-              justifyContent: collapsed ? 'center' : 'flex-start',
-              opacity: pressed ? 0.82 : 1,
-            },
-          ]}
+          style={(s) => {
+            const hovered = (s as { hovered?: boolean }).hovered;
+            return [
+              styles.user,
+              {
+                borderRadius: radii.md,
+                paddingHorizontal: collapsed ? 0 : spacing.sm,
+                paddingVertical: spacing.xs,
+                justifyContent: collapsed ? 'center' : 'flex-start',
+                backgroundColor: isProfileActive
+                  ? colors.sidebarActive
+                  : hovered
+                    ? colors.sidebarHover
+                    : 'transparent',
+                opacity: s.pressed ? 0.82 : 1,
+              },
+            ];
+          }}
         >
           <View
             style={{
@@ -251,7 +318,11 @@ export default function WebSidebar({ state, navigation, collapsed }: WebSidebarP
           </View>
           {!collapsed && (
             <View style={{ flex: 1, marginLeft: spacing.md, minWidth: 0 }}>
-              <ThemedText variant="bodyBold" numberOfLines={1}>
+              <ThemedText
+                variant="bodyBold"
+                color={isProfileActive ? 'primaryText' : undefined}
+                numberOfLines={1}
+              >
                 {displayName}
               </ThemedText>
               {email ? (

@@ -21,6 +21,7 @@ public interface IDirectoryCatalogSearchService
         bool availableTodayOnly = false,
         bool openNowOnly = false,
         int takePerCategory = 20,
+        int skip = 0,
         CancellationToken ct = default);
 
     Task<PractitionerProfileDto?> GetPractitionerProfileAsync(

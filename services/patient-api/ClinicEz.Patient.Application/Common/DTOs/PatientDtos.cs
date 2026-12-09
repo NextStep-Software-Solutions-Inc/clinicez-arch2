@@ -31,7 +31,10 @@ public sealed record PatientGovernmentIdDto(
     string? SponsorMiddleName = null,
     string? SponsorSuffix = null,
     DateOnly? SponsorDob = null,
-    string? SponsorRelationship = null);
+    string? SponsorRelationship = null,
+    string? DisabilityType = null,
+    string? HmoProvider = null,
+    string? HmoPlanType = null);
 
 public sealed record PatientAddressDto(
     Guid Id, Guid ClientId,
@@ -213,9 +216,22 @@ public sealed record PatientFullRecordDto(
     PatientMaleReproductiveDto? MaleReproductive,
     PatientDentalVisionDto? DentalVision,
     PatientMentalHealthProfileDto? MentalHealthProfile,
-    PatientNcdQuestionnaireDto? NcdQuestionnaire = null);
+    PatientNcdQuestionnaireDto? NcdQuestionnaire = null,
+    IReadOnlyList<VitalSignsEntryDto>? VitalSigns = null);
 
 // ── Caller-scoped Intake Autofill (Me) ───────────────────────────────────
+
+public sealed record PatientClinicMembershipSummaryDto(
+    Guid ClinicId,
+    string? ClinicSlug,
+    string? ClinicName,
+    string Status,
+    bool IsSelf,
+    Guid PatientId,
+    string PatientFirstName,
+    string PatientLastName,
+    DateOnly? PatientDateOfBirth,
+    string? ClinicEzId);
 
 public sealed record PatientMeDto(
     Guid Id,
@@ -235,5 +251,6 @@ public sealed record PatientMeDto(
     string? PhilHealthPin,
     IReadOnlyList<PatientGovernmentIdDto> GovernmentIds,
     IReadOnlyList<PatientAllergyDto> Allergies,
-    bool IsLegacyAccountReclaimed = false
+    bool IsLegacyAccountReclaimed = false,
+    IReadOnlyList<PatientClinicMembershipSummaryDto>? ClinicMemberships = null
 );

@@ -193,6 +193,57 @@ export function canDispenseElsewhere(stage: PrescriptionStage): boolean {
 export function showPrescriptionClaimQr(stage: PrescriptionStage, claimToken: string | null): boolean {
   return claimToken !== null && canDispenseElsewhere(stage) && stage !== 'Rejected';
 }
+
+export interface PrescriptionDownstreamVisibility {
+  showPharmacy: boolean;
+  showQuotedAmount: boolean;
+  showReceiptNumber: boolean;
+  showDispensedAt: boolean;
+}
+
+/**
+ * Hides empty downstream pharmacy/dispensing fields while a prescription is still in `Issued` stage,
+ * instead of showing a wall of `—` placeholders before a pharmacy claims or dispenses it.
+ */
+export function shouldShowPrescriptionPharmacyFields(
+  stage: PrescriptionStage,
+  fields: {
+    pharmacy?: string | null;
+    amount?: string | null;
+    receiptNumber?: string | null;
+    dispensedAt?: Date | string | null;
+  },
+): PrescriptionDownstreamVisibility {
+  const isPostIssue = stage !== 'Issued';
+  return {
+    showPharmacy: Boolean(fields.pharmacy?.trim()) || isPostIssue,
+    showQuotedAmount: Boolean(fields.amount?.trim()),
+    showReceiptNumber: Boolean(fields.receiptNumber?.trim()),
+    showDispensedAt: Boolean(fields.dispensedAt),
+  };
+}
+
+export interface LabDownstreamVisibility {
+  showLaboratory: boolean;
+  showQuotedAmount: boolean;
+}
+
+/**
+ * Hides empty downstream laboratory/quote fields while a lab request is still in `Issued` stage.
+ */
+export function shouldShowLabDownstreamFields(
+  stage: LabRequestStage,
+  fields: {
+    laboratoryName?: string | null;
+    amount?: string | null;
+  },
+): LabDownstreamVisibility {
+  const isPostIssue = stage !== 'Issued';
+  return {
+    showLaboratory: Boolean(fields.laboratoryName?.trim()) || isPostIssue,
+    showQuotedAmount: Boolean(fields.amount?.trim()),
+  };
+}
 // ── Lab result files & observations ───────────────────────────────────────────
 
 export type ResultFileKind = 'image' | 'pdf' | 'other';
@@ -226,6 +277,11 @@ const DOCUMENT_ROUTES: Record<string, DocumentRoute> = {
   medicalCertificate: {
     screen: 'MedicalCertificateDetailScreen',
     label: 'View certificate',
+    icon: 'document',
+  },
+  referralLetter: {
+    screen: 'ReferralLetterDetailScreen',
+    label: 'View referral',
     icon: 'document',
   },
 };

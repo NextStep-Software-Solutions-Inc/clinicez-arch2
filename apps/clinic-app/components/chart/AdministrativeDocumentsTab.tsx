@@ -1,11 +1,22 @@
 import React, { useState, useMemo } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { theme } from '../../constants/theme';
-import { ThemedText, Badge, Icon, EmptyState, Button } from '../ui';
+import {
+  ThemedText,
+  Badge,
+  Icon,
+  EmptyState,
+  Button,
+  Modal,
+  SegmentedControl,
+  type SegmentedOption,
+} from '../ui';
 import Tabs, { type TabOption } from '../ui/Tabs';
 import { SkeletonList } from '../ui/Skeleton';
 import MarkdownText from '../ui/MarkdownText';
 import { useClinic } from '../../context/ClinicContext';
+import { useOptionalClinicNotificationsContext } from '../../context/ClinicNotificationsContext';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
 import {
   clinicService,
   formatClinicDate,
@@ -15,6 +26,12 @@ import {
 } from '../../services/clinicService';
 import { openDocument } from '../../services/documentOpener';
 import { notify } from '../../utils/feedback';
+import {
+  announceEmailQueued,
+  hasPatientEmailOnFile,
+  NO_PATIENT_EMAIL_NOTICE,
+  NO_PATIENT_EMAIL_TOOLTIP,
+} from '../../utils/documentEmailFeedback';
 import IssueMedicalCertificateModal from '../patient/IssueMedicalCertificateModal';
 import IssueReferralLetterModal from '../patient/IssueReferralLetterModal';
 
@@ -31,6 +48,15 @@ export interface AdministrativeDocumentsTabProps {
 }
 
 export type DocumentFilterType = 'ALL' | 'CERTIFICATES' | 'REFERRALS';
+
+const ADMIN_PRINT_OPTIONS: SegmentedOption<'esign' | 'wet'>[] = [
+  { value: 'esign', label: 'E-Signed PDF' },
+  { value: 'wet', label: 'Wet Signature (Pen)' },
+];
+
+type AdminPreviewTarget =
+  | { kind: 'medcert'; doc: MedicalCertificateRecord }
+  | { kind: 'referral'; doc: ReferralLetterRecord };
 
 const FITNESS_STATUS_LABELS: Record<string, string> = {
   FitToWork: 'Fit to work',
@@ -67,10 +93,16 @@ export default function AdministrativeDocumentsTab({
   onReferralLetterIssued,
 }: AdministrativeDocumentsTabProps) {
   const { dateFormat, timeZoneId } = useClinic();
+  const notifications = useOptionalClinicNotificationsContext();
+  const { isBusy, runAction } = useIsolatedActionState();
   const [filterType, setFilterType] = useState<DocumentFilterType>('ALL');
-  const [actioningDocId, setActioningDocId] = useState<string | null>(null);
   const [issueModalVisible, setIssueModalVisible] = useState(false);
   const [referralModalVisible, setReferralModalVisible] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<AdminPreviewTarget | null>(null);
+  const [previewPrintMode, setPreviewPrintMode] = useState<'esign' | 'wet'>('esign');
+
+  const patientEmail = patient?.email ?? null;
+  const hasEmail = hasPatientEmailOnFile(patientEmail);
 
   const handleMedicalCertificateSuccess = (cert: MedicalCertificateRecord) => {
     onMedicalCertificateIssued?.(cert);
@@ -96,29 +128,61 @@ export default function AdministrativeDocumentsTab({
     return referralLetters;
   }, [filterType, referralLetters]);
 
-  const handleOpenPdf = async (url: string, docId: string) => {
-    try {
-      setActioningDocId(docId);
-      const opened = await openDocument(url);
-      if (!opened) {
-        notify.error('Could not open document PDF. Please check connection or popup blocker.');
+  const handleOpenPdf = (url: string, busyKey: string) => {
+    void runAction(busyKey, async () => {
+      try {
+        const opened = await openDocument(url);
+        if (!opened) {
+          notify.error('Could not open document PDF. Please check connection or popup blocker.');
+        }
+      } catch (err: any) {
+        notify.error(err?.message || 'Could not open document PDF. Please check connection and try again.');
       }
-    } catch (err: any) {
-      notify.error(err?.message || 'Could not open document PDF. Please check connection and try again.');
-    } finally {
-      setActioningDocId(null);
-    }
+    });
   };
 
-  const handleReprintMedCert = (cert: MedicalCertificateRecord) => {
-    const url = clinicService.getMedicalCertificatePdfUrl(cert.id);
-    handleOpenPdf(url, cert.id);
+  const handleOpenMedCertPreview = (cert: MedicalCertificateRecord) => {
+    if (cert.isSigned === false) return;
+    setPreviewPrintMode('esign');
+    setPreviewTarget({ kind: 'medcert', doc: cert });
   };
 
-  const handleReprintReferral = (letter: ReferralLetterRecord) => {
-    const url = clinicService.getReferralLetterPdfUrl(letter.id);
-    handleOpenPdf(url, letter.id);
+  const handleOpenReferralPreview = (letter: ReferralLetterRecord) => {
+    if (letter.isSigned === false) return;
+    setPreviewPrintMode('esign');
+    setPreviewTarget({ kind: 'referral', doc: letter });
   };
+
+  const handleEmailMedCert = (cert: MedicalCertificateRecord, options?: { wet?: boolean }, keyPrefix = 'card') => {
+    if (cert.isSigned === false || !hasEmail) return;
+    void runAction(`${keyPrefix}-email-medcert-${cert.id}`, async () => {
+      const [res, err] = await clinicService.emailMedicalCertificate(cert.id, options);
+      if (err || !res) {
+        notify.error(err?.message || 'Failed to queue medical certificate email.');
+        return;
+      }
+      announceEmailQueued(res, notifications?.scheduleFastCheck);
+    });
+  };
+
+  const handleEmailReferral = (letter: ReferralLetterRecord, options?: { wet?: boolean }, keyPrefix = 'card') => {
+    if (letter.isSigned === false || !hasEmail) return;
+    void runAction(`${keyPrefix}-email-referral-${letter.id}`, async () => {
+      const [res, err] = await clinicService.emailReferralLetter(letter.id, options);
+      if (err || !res) {
+        notify.error(err?.message || 'Failed to queue referral letter email.');
+        return;
+      }
+      announceEmailQueued(res, notifications?.scheduleFastCheck);
+    });
+  };
+
+  const hasAnySignedDoc = useMemo(
+    () =>
+      medicalCertificates.some((c) => c.isSigned !== false) ||
+      referralLetters.some((r) => r.isSigned !== false),
+    [medicalCertificates, referralLetters],
+  );
 
   const filterOptions = useMemo<TabOption<DocumentFilterType>[]>(
     () => [
@@ -194,7 +258,8 @@ export default function AdministrativeDocumentsTab({
           </View>
 
           {filteredCerts.map((cert) => {
-            const isActioning = actioningDocId === cert.id;
+            const isSignedCert = cert.isSigned !== false;
+            const emailKey = `card-email-medcert-${cert.id}`;
 
             return (
               <View key={cert.id} style={styles.card}>
@@ -204,7 +269,7 @@ export default function AdministrativeDocumentsTab({
                       <ThemedText variant="bodyBold" color={theme.colors.text}>
                         {cert.certificateNumber}
                       </ThemedText>
-                      {cert.isSigned === false ? (
+                      {!isSignedCert ? (
                         <>
                           <Badge label="Draft" variant="warning" size="sm" icon="clock" />
                           <Badge label="Pending encounter sign-off" variant="neutral" size="sm" />
@@ -212,22 +277,36 @@ export default function AdministrativeDocumentsTab({
                       ) : null}
                     </View>
                     <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      {cert.isSigned === false ? 'Drafted on ' : 'Issued on '}
+                      {!isSignedCert ? 'Drafted on ' : 'Issued on '}
                       {formatClinicDate(cert.issueDate, { dateFormat, timeZoneId, fallback: cert.issueDate })} • Attending: {formatDoctorName(cert.doctorName)}
                       {cert.prcLicenseNumber ? ` (PRC #${cert.prcLicenseNumber})` : ''}
                     </ThemedText>
                   </View>
 
-                  <Button
-                    title={cert.isSigned === false ? 'Sign encounter to print' : 'Reprint / View PDF'}
-                    variant={cert.isSigned === false ? 'outline' : 'primary'}
-                    size="sm"
-                    icon={cert.isSigned === false ? 'clock' : 'print'}
-                    testID="reprint-med-cert-btn"
-                    loading={isActioning}
-                    disabled={isActioning || cert.isSigned === false}
-                    onPress={() => handleReprintMedCert(cert)}
-                  />
+                  <View style={styles.cardActions}>
+                    {isSignedCert ? (
+                      <Button
+                        title="Send Copy via Email"
+                        variant="ghost"
+                        size="sm"
+                        icon="mail"
+                        testID="email-med-cert-btn"
+                        loading={isBusy(emailKey)}
+                        disabled={!hasEmail || isBusy(emailKey)}
+                        tooltip={!hasEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                        onPress={() => handleEmailMedCert(cert)}
+                      />
+                    ) : null}
+                    <Button
+                      title={!isSignedCert ? 'Sign encounter to print' : 'Reprint / View PDF'}
+                      variant={!isSignedCert ? 'outline' : 'primary'}
+                      size="sm"
+                      icon={!isSignedCert ? 'clock' : 'print'}
+                      testID="reprint-med-cert-btn"
+                      disabled={!isSignedCert}
+                      onPress={() => handleOpenMedCertPreview(cert)}
+                    />
+                  </View>
                 </View>
 
                 {/* Details Grid */}
@@ -292,7 +371,8 @@ export default function AdministrativeDocumentsTab({
           </View>
 
           {filteredReferrals.map((letter) => {
-            const isActioning = actioningDocId === letter.id;
+            const isSignedReferral = letter.isSigned !== false;
+            const emailKey = `card-email-referral-${letter.id}`;
 
             return (
               <View key={letter.id} style={styles.card}>
@@ -302,7 +382,7 @@ export default function AdministrativeDocumentsTab({
                       <ThemedText variant="bodyBold" color={theme.colors.text}>
                         {letter.referralNumber}
                       </ThemedText>
-                      {letter.isSigned === false ? (
+                      {!isSignedReferral ? (
                         <>
                           <Badge label="Draft" variant="warning" size="sm" icon="clock" />
                           <Badge label="Pending encounter sign-off" variant="neutral" size="sm" />
@@ -315,21 +395,35 @@ export default function AdministrativeDocumentsTab({
                       />
                     </View>
                     <ThemedText variant="small" color={theme.colors.textSecondary}>
-                      {letter.isSigned === false ? 'Drafted on ' : 'Referred on '}
+                      {!isSignedReferral ? 'Drafted on ' : 'Referred on '}
                       {formatClinicDate(letter.referralDate, { dateFormat, timeZoneId, fallback: letter.referralDate })} • Referring: {formatDoctorName(letter.referringDoctorName)}
                     </ThemedText>
                   </View>
 
-                  <Button
-                    title={letter.isSigned === false ? 'Sign encounter to print' : 'Reprint / View PDF'}
-                    variant={letter.isSigned === false ? 'outline' : 'primary'}
-                    size="sm"
-                    icon={letter.isSigned === false ? 'clock' : 'print'}
-                    testID="reprint-referral-btn"
-                    loading={isActioning}
-                    disabled={isActioning || letter.isSigned === false}
-                    onPress={() => handleReprintReferral(letter)}
-                  />
+                  <View style={styles.cardActions}>
+                    {isSignedReferral ? (
+                      <Button
+                        title="Send Copy via Email"
+                        variant="ghost"
+                        size="sm"
+                        icon="mail"
+                        testID="email-referral-btn"
+                        loading={isBusy(emailKey)}
+                        disabled={!hasEmail || isBusy(emailKey)}
+                        tooltip={!hasEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                        onPress={() => handleEmailReferral(letter)}
+                      />
+                    ) : null}
+                    <Button
+                      title={!isSignedReferral ? 'Sign encounter to print' : 'Reprint / View PDF'}
+                      variant={!isSignedReferral ? 'outline' : 'primary'}
+                      size="sm"
+                      icon={!isSignedReferral ? 'clock' : 'print'}
+                      testID="reprint-referral-btn"
+                      disabled={!isSignedReferral}
+                      onPress={() => handleOpenReferralPreview(letter)}
+                    />
+                  </View>
                 </View>
 
                 {/* Details Grid */}
@@ -450,7 +544,192 @@ export default function AdministrativeDocumentsTab({
         {renderFilterChips()}
       </View>
 
+      {hasAnySignedDoc && !hasEmail ? (
+        <View style={styles.noEmailBanner} testID="admin-docs-no-email-notice">
+          <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+          <ThemedText variant="caption" color={theme.colors.warningText} style={styles.detailValue}>
+            {NO_PATIENT_EMAIL_NOTICE}
+          </ThemedText>
+        </View>
+      ) : null}
+
       {renderSections()}
+
+      {/* Pre-Download Administrative Document Preview Dialog */}
+      <Modal
+        visible={Boolean(previewTarget)}
+        onClose={() => setPreviewTarget(null)}
+        title={
+          previewTarget?.kind === 'medcert'
+            ? `Medical Certificate ${previewTarget.doc.certificateNumber}`
+            : previewTarget?.kind === 'referral'
+              ? `Referral Letter ${previewTarget.doc.referralNumber}`
+              : 'Administrative Document'
+        }
+        subtitle={
+          previewTarget?.kind === 'medcert'
+            ? `Issued ${formatClinicDate(previewTarget.doc.issueDate, { dateFormat, timeZoneId, fallback: previewTarget.doc.issueDate })} • ${formatDoctorName(previewTarget.doc.doctorName)}`
+            : previewTarget?.kind === 'referral'
+              ? `Referred ${formatClinicDate(previewTarget.doc.referralDate, { dateFormat, timeZoneId, fallback: previewTarget.doc.referralDate })} • ${formatDoctorName(previewTarget.doc.referringDoctorName)}`
+              : undefined
+        }
+        maxWidth={580}
+        footer={
+          previewTarget ? (
+            <View style={styles.previewFooter}>
+              <Button
+                title="Send Copy via Email"
+                variant="ghost"
+                icon="mail"
+                size="md"
+                testID="preview-email-admin-doc-btn"
+                loading={isBusy(
+                  previewTarget.kind === 'medcert'
+                    ? `preview-email-medcert-${previewTarget.doc.id}`
+                    : `preview-email-referral-${previewTarget.doc.id}`,
+                )}
+                disabled={
+                  !hasEmail ||
+                  isBusy(
+                    previewTarget.kind === 'medcert'
+                      ? `preview-email-medcert-${previewTarget.doc.id}`
+                      : `preview-email-referral-${previewTarget.doc.id}`,
+                  )
+                }
+                tooltip={!hasEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                onPress={() => {
+                  const opts = { wet: previewPrintMode === 'wet' };
+                  if (previewTarget.kind === 'medcert') {
+                    handleEmailMedCert(previewTarget.doc, opts, 'preview');
+                  } else {
+                    handleEmailReferral(previewTarget.doc, opts, 'preview');
+                  }
+                }}
+              />
+              <Button
+                title={previewPrintMode === 'wet' ? 'Download / Print PDF (Wet)' : 'Download / Print PDF'}
+                variant="primary"
+                icon="print"
+                size="md"
+                testID="preview-download-admin-doc-btn"
+                loading={isBusy(`preview-download-${previewTarget.doc.id}`)}
+                disabled={isBusy(`preview-download-${previewTarget.doc.id}`)}
+                onPress={() => {
+                  const url =
+                    previewTarget.kind === 'medcert'
+                      ? clinicService.getMedicalCertificatePdfUrl(previewTarget.doc.id, {
+                          wet: previewPrintMode === 'wet',
+                        })
+                      : clinicService.getReferralLetterPdfUrl(previewTarget.doc.id, {
+                          wet: previewPrintMode === 'wet',
+                        });
+                  handleOpenPdf(url, `preview-download-${previewTarget.doc.id}`);
+                }}
+              />
+              <Button title="Close" variant="outline" size="md" onPress={() => setPreviewTarget(null)} />
+            </View>
+          ) : undefined
+        }
+      >
+        {previewTarget ? (
+          <View style={styles.previewStack}>
+            <View style={styles.previewModeCard}>
+              <View style={styles.previewModeHeader}>
+                <ThemedText variant="smallBold" color={theme.colors.textSecondary}>
+                  Signature & Print Mode
+                </ThemedText>
+                <Badge
+                  label={previewPrintMode === 'wet' ? 'Wet Signature (Pen)' : 'E-Signed PDF'}
+                  variant={previewPrintMode === 'wet' ? 'neutral' : 'success'}
+                  size="sm"
+                />
+              </View>
+              <SegmentedControl
+                options={ADMIN_PRINT_OPTIONS}
+                value={previewPrintMode}
+                onChange={setPreviewPrintMode}
+              />
+            </View>
+
+            {!hasEmail ? (
+              <View style={styles.noEmailBanner} testID="preview-admin-doc-no-email-notice">
+                <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                <ThemedText variant="caption" color={theme.colors.warningText} style={styles.detailValue}>
+                  {NO_PATIENT_EMAIL_NOTICE}
+                </ThemedText>
+              </View>
+            ) : (
+              <View style={styles.emailTargetRow}>
+                <Icon name="mail" size={theme.sizes.iconSm} color={theme.colors.primary} />
+                <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailValue}>
+                  Patient email on file:{' '}
+                  <ThemedText variant="captionBold" color={theme.colors.text}>
+                    {patientEmail}
+                  </ThemedText>
+                </ThemedText>
+              </View>
+            )}
+
+            <View style={styles.detailsBox}>
+              {previewTarget.kind === 'medcert' ? (
+                <>
+                  <View style={styles.detailRow}>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      Fitness Status:
+                    </ThemedText>
+                    <Badge label={formatFitnessStatus(previewTarget.doc.fitnessStatus)} variant="info" size="sm" />
+                  </View>
+                  <View style={styles.detailRow}>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      Diagnosis:
+                    </ThemedText>
+                    <MarkdownText compact style={styles.detailValue}>
+                      {previewTarget.doc.diagnosis}
+                    </MarkdownText>
+                  </View>
+                  {previewTarget.doc.recommendedRestDays ? (
+                    <View style={styles.detailRow}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                        Rest Period:
+                      </ThemedText>
+                      <ThemedText variant="small" color={theme.colors.text} style={styles.detailValue}>
+                        {previewTarget.doc.recommendedRestDays} rest day(s) recommended
+                      </ThemedText>
+                    </View>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <View style={styles.detailRow}>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      Destination:
+                    </ThemedText>
+                    <ThemedText variant="body" color={theme.colors.text} style={styles.detailValue}>
+                      {previewTarget.doc.referredToFacility} ({previewTarget.doc.referredDepartment})
+                    </ThemedText>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      Provisional Dx:
+                    </ThemedText>
+                    <MarkdownText compact style={styles.detailValue}>
+                      {previewTarget.doc.provisionalDiagnosis}
+                    </MarkdownText>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <ThemedText variant="caption" color={theme.colors.textSecondary} style={styles.detailLabel}>
+                      Reason:
+                    </ThemedText>
+                    <MarkdownText size="small" compact color={theme.colors.textSecondary} style={styles.detailValue}>
+                      {previewTarget.doc.reasonForReferral}
+                    </MarkdownText>
+                  </View>
+                </>
+              )}
+            </View>
+          </View>
+        ) : null}
+      </Modal>
 
       <IssueMedicalCertificateModal
         visible={issueModalVisible}
@@ -573,5 +852,56 @@ const styles = StyleSheet.create({
   },
   detailValue: {
     flex: 1,
+  },
+  cardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.xs,
+  },
+  noEmailBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.warningBg,
+    borderColor: theme.colors.warningBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.md,
+    padding: theme.spacing.sm,
+  },
+  emailTargetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    backgroundColor: theme.colors.primarySubtle,
+    borderColor: theme.colors.primaryBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.sm,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+  },
+  previewFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  previewStack: {
+    gap: theme.spacing.md,
+  },
+  previewModeCard: {
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radii.md,
+    borderWidth: theme.sizes.borderWidth,
+    borderColor: theme.colors.border,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  previewModeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.xs,
   },
 });

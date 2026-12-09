@@ -244,4 +244,68 @@ public sealed class StaffVerifiedChartLinkageTests
         updatedWalkIn.CloudPatientId.Should().Be(cloudPatientId);
         updatedWalkIn.ClinicEzId.Should().Be("CE-WALK-4422");
     }
+
+    [Fact]
+    public async Task ApprovePatientLinkRequest_WithoutTargetChart_CreatesNewVerifiedChartAndPublishesApproval()
+    {
+        var clinicId = Guid.NewGuid();
+        var cloudPatientId = Guid.NewGuid();
+        var linkReqId = Guid.NewGuid();
+
+        var clinicCtx = Substitute.For<IClinicContext>();
+        clinicCtx.ClinicId.Returns(clinicId);
+        clinicCtx.TenantId.Returns("summit-health");
+        clinicCtx.StaffId.Returns(Guid.NewGuid());
+        clinicCtx.StaffName.Returns("Reception Admin");
+
+        await using var db = CreateDb(clinicCtx);
+
+        db.PatientLinkRequests.Add(new PatientLinkRequest
+        {
+            Id = linkReqId,
+            TenantId = "summit-health",
+            ClinicId = clinicId,
+            CloudPatientId = cloudPatientId,
+            ClinicEzId = "CE-NEW-1001",
+            FirstName = "Clara",
+            LastName = "Bautista",
+            DateOfBirth = new DateOnly(1992, 5, 10),
+            VerifiedEmail = "clara@example.com",
+            ContactNumber = "09171112233",
+            Status = PatientLinkRequestStatus.PendingReview
+        });
+        await db.SaveChangesAsync();
+
+        var codeGen = Substitute.For<IPatientCodeGenerator>();
+        codeGen.GenerateNextCodeAsync("summit-health", clinicId, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns("PAT-2026-00077");
+
+        var publisher = Substitute.For<IPatientLinkResolutionPublisher>();
+        var uow = Substitute.For<IUnitOfWork>();
+        uow.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(ci => db.SaveChangesAsync(ci.Arg<CancellationToken>()));
+
+        var handler = new ApprovePatientLinkRequestCommandHandler(
+            Repo<PatientLinkRequest>(db),
+            Repo<Patient>(db),
+            clinicCtx,
+            publisher,
+            uow,
+            codeGen);
+
+        var approved = await handler.Handle(new ApprovePatientLinkRequestCommand(linkReqId, null), CancellationToken.None);
+
+        approved.Status.Should().Be("Approved");
+        approved.MatchedPatientId.Should().NotBeNull();
+
+        var createdChart = await db.Patients.SingleAsync(p => p.Id == approved.MatchedPatientId!.Value);
+        createdChart.PatientCode.Should().Be("PAT-2026-00077");
+        createdChart.CloudPatientId.Should().Be(cloudPatientId);
+        createdChart.ClinicEzId.Should().Be("CE-NEW-1001");
+        createdChart.FirstName.Should().Be("Clara");
+        createdChart.LastName.Should().Be("Bautista");
+        createdChart.VerificationStatus.Should().Be(PatientVerificationStatus.Verified);
+
+        await publisher.Received(1).PublishResolvedAsync(
+            linkReqId, cloudPatientId, "CE-NEW-1001", createdChart.Id, "Approved", null, "Reception Admin", Arg.Any<CancellationToken>());
+    }
 }

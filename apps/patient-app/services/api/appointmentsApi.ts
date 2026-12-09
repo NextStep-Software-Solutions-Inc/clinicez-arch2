@@ -35,6 +35,11 @@ export const remoteAppointmentSchema = z.object({
     callId: z.string().nullish(),
     paymentPolicy: z.string().nullish(),
     paymentStatus: z.string().nullish(),
+    draftId: z.string().nullish(),
+    isTimeSlotUnassigned: z.boolean().nullish(),
+    clinicAddress: z.string().nullish(),
+    clinicLogoUrl: z.string().nullish(),
+    checkedInAt: z.string().nullish(),
 });
 export type RemoteAppointment = z.infer<typeof remoteAppointmentSchema>;
 
@@ -67,6 +72,23 @@ export interface LiveAvailableSlot {
 export interface LiveAvailableSlotsResponse {
     date: string;
     slots: LiveAvailableSlot[];
+    isClinicOnline?: boolean;
+    isOnlineBookingEnabled?: boolean;
+    isGated?: boolean;
+    isUnlocked?: boolean;
+    membershipStatus?: string | null;
+    unavailableReason?: string | null;
+    supportsTeleconsult?: boolean;
+    defaultSlotDurationMinutes?: number;
+    maxActiveBookingsPerPatient?: number;
+    maxAdvanceBookingDays?: number;
+    doctorIsOnDuty?: boolean;
+    nonAvailabilityReason?: string | null;
+    activeGlobalBookings?: number | null;
+    maxGlobalBookings?: number | null;
+    activeClinicBookings?: number | null;
+    canBookAtClinic?: boolean;
+    limitReason?: string | null;
 }
 
 export async function fetchAvailableSlotsLive(
@@ -75,6 +97,7 @@ export async function fetchAvailableSlotsLive(
     providerId: string,
     date: string,
     forPatientId?: string,
+    signal?: AbortSignal,
 ): Promise<LiveAvailableSlotsResponse> {
     const token = await getToken().catch(() => null);
     const withPatientContext = Boolean(token && forPatientId);
@@ -86,6 +109,7 @@ export async function fetchAvailableSlotsLive(
         return await api.get<LiveAvailableSlotsResponse>(
             () => Promise.resolve(token),
             `/clinics/${clinicId}/providers/${providerId}/slots?${params}`,
+            { signal },
         );
     } catch (err) {
         // Public clinic slot endpoint allows anonymous queries when stale/unlinked patient context is rejected
@@ -94,6 +118,7 @@ export async function fetchAvailableSlotsLive(
             return api.get<LiveAvailableSlotsResponse>(
                 () => Promise.resolve(null),
                 `/clinics/${clinicId}/providers/${providerId}/slots?${publicParams}`,
+                { signal },
             );
         }
         throw err;
@@ -106,11 +131,12 @@ export async function rescheduleAppointmentLive(
     appointmentId: string,
     scheduledAt: string,
     reason: string,
+    isTimeSlotUnassigned = false,
 ): Promise<RemoteAppointment> {
     const data = await api.post<unknown>(
         getToken,
         `/patients/${patientId}/appointments/${appointmentId}/reschedule`,
-        { scheduledAt, reason },
+        { scheduledAt, reason, isTimeSlotUnassigned },
     );
     return remoteAppointmentSchema.parse(data);
 }

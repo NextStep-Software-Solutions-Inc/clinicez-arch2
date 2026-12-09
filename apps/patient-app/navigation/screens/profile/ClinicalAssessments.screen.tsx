@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { desc, eq } from 'drizzle-orm';
 import Badge from '@ui/Badge';
 import EmptyState from '@ui/EmptyState';
 import { FilterChipBar, type FilterChipItem } from '@ui/FilterChipBar';
-import { AppIcon } from '@ui/Icon';
 import ThemedText from '@ui/ThemedText';
 import PatientAssessmentMiniTrend from 'components/clinical/PatientAssessmentMiniTrend';
-import Screen from 'components/layout/Screen';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
 import { RecordSkeletonList } from 'components/records/RecordSkeletonList';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { db } from '@db/index';
 import { clinicalAssessments } from '@db/schema/clinicalAssessments';
@@ -121,7 +121,7 @@ function getCardBadgeTone(
 export default function ClinicalAssessmentsScreen() {
   const patientId = usePatientId();
   const { getClinicName } = useClinicNameMap();
-  const { colors, radii, spacing, sizes } = useAppTheme();
+  const { colors, radii, spacing } = useAppTheme();
   const { isDesktop } = useBreakpoint();
 
   const [rawRows, setRawRows] = useState<PatientClinicalAssessmentInput[]>([]);
@@ -194,11 +194,29 @@ export default function ClinicalAssessmentsScreen() {
     (categoryFilter === 'all' || categoryFilter === 'mental_health');
 
   return (
-    <Screen width="content" scroll={false} padded={false}>
-      {isLoading ? (
-        <RecordSkeletonList count={3} />
-      ) : error ? (
-        <View style={{ padding: spacing.lg }}>
+    <DetailScreenScaffold
+      headerTitle="Clinical Assessments"
+      maxWidth={isDesktop ? 1040 : 820}
+      refreshing={isLoading}
+      onRefresh={() => void load()}
+    >
+      <View style={{ gap: spacing.xl }}>
+        {/* Open-Canvas Editorial Hero */}
+        <View style={{ gap: spacing.xs }}>
+          <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+            SCREENINGS & OUTCOMES
+          </ThemedText>
+          <ThemedText variant="h1" color="text" style={editorialType.hero}>
+            Clinical Assessments
+          </ThemedText>
+          <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+            Standardized wellbeing questionnaires, preventive screenings, and specialty evaluations recorded across your care visits.
+          </ThemedText>
+        </View>
+
+        {isLoading ? (
+          <RecordSkeletonList count={3} />
+        ) : error ? (
           <EmptyState
             icon="alert"
             title="Could Not Load Assessments"
@@ -206,185 +224,180 @@ export default function ClinicalAssessmentsScreen() {
             actionLabel="Try Again"
             onActionPress={() => void load()}
           />
-        </View>
-      ) : (
-        <FlatList
-          key={isDesktop ? 'grid-2' : 'list-1'}
-          numColumns={isDesktop ? 2 : 1}
-          data={filteredCards}
-          keyExtractor={(item) => item.id}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[
-            styles.content,
-            { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md },
-          ]}
-          columnWrapperStyle={isDesktop ? { gap: spacing.md } : undefined}
-          ListHeaderComponent={
-            cards.length > 0 ? (
-              <View style={{ gap: spacing.md }}>
-                <FilterChipBar<AssessmentFilterKey>
-                  items={filterChips}
-                  selectedKey={categoryFilter}
-                  onSelect={setCategoryFilter}
-                />
-                {showMiniTrend ? (
-                  <PatientAssessmentMiniTrend seriesList={trendSeries} />
-                ) : null}
-              </View>
-            ) : null
-          }
-          ListEmptyComponent={
-            <EmptyState
-              icon="clipboardCheck"
-              title="No Clinical Assessments Yet"
-              message="Completed health screenings, wellness questionnaires, and preventive checks from your clinic visits will appear here."
+        ) : cards.length === 0 ? (
+          <EmptyState
+            icon="clipboardCheck"
+            title="No Clinical Assessments Yet"
+            message="Completed health screenings, wellness questionnaires, and preventive checks from your clinic visits will appear here."
+          />
+        ) : (
+          <View style={{ gap: spacing.lg }}>
+            <FilterChipBar<AssessmentFilterKey>
+              items={filterChips}
+              selectedKey={categoryFilter}
+              onSelect={setCategoryFilter}
             />
-          }
-          renderItem={({ item }) => {
-            const clinicLabel = getClinicName(item.clinicId);
-            return (
-              <View
-                style={[
-                  styles.card,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                    borderRadius: radii.xl,
-                    padding: spacing.md,
-                    gap: spacing.sm,
-                    flex: 1,
-                  },
-                ]}
-              >
-                <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <ThemedText variant="h3" color="text">
-                      {item.typeLabel}
-                    </ThemedText>
-                    <ThemedText variant="caption" color="textMuted">
-                      {formatAssessmentDate(item.date)}
-                      {clinicLabel ? ` · ${clinicLabel}` : ''}
-                    </ThemedText>
-                  </View>
-                  {item.severityLabel ? (
-                    <Badge
-                      label={item.severityLabel}
-                      tone={getCardBadgeTone(item)}
-                      size="sm"
-                    />
-                  ) : null}
-                </View>
 
-                <View
-                  style={[
-                    styles.headlineBox,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderLight,
-                      borderRadius: radii.md,
-                      padding: spacing.sm,
-                    },
-                  ]}
-                >
-                  <ThemedText variant="bodyBold" color="text">
-                    {item.headline}
-                  </ThemedText>
-                  {item.assessedBy ? (
-                    <ThemedText variant="caption" color="textSecondary">
-                      Assessed by {item.assessedBy}
-                    </ThemedText>
-                  ) : null}
-                </View>
+            {showMiniTrend ? (
+              <PatientAssessmentMiniTrend seriesList={trendSeries} />
+            ) : null}
 
-                {item.keyFields.length > 0 ? (
-                  <View style={{ gap: spacing.xs }}>
-                    {item.keyFields.map((field, idx) => (
+            {filteredCards.length === 0 ? (
+              <EmptyState
+                icon="clipboardCheck"
+                title="No Matching Assessments"
+                message="No clinical assessments match this category filter yet."
+                actionLabel="Show All"
+                onActionPress={() => setCategoryFilter('all')}
+              />
+            ) : (
+              <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+                {filteredCards.map((item) => {
+                  const clinicLabel = getClinicName(item.clinicId);
+                  return (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.card,
+                        {
+                          width: isDesktop ? '48.8%' : '100%',
+                          backgroundColor: colors.surfaceSubtle,
+                          borderRadius: radii.xl,
+                          padding: spacing.lg,
+                          gap: spacing.md,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.rowBetween, { gap: spacing.sm }]}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+                            {item.typeLabel}
+                          </ThemedText>
+                          <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                            {formatAssessmentDate(item.date)}
+                            {clinicLabel ? ` · ${clinicLabel}` : ''}
+                          </ThemedText>
+                        </View>
+                        {item.severityLabel ? (
+                          <Badge
+                            label={item.severityLabel}
+                            tone={getCardBadgeTone(item)}
+                            size="sm"
+                          />
+                        ) : null}
+                      </View>
+
                       <View
-                        key={`${field.label}-${idx}`}
                         style={[
-                          styles.fieldRow,
+                          styles.headlineBox,
                           {
-                            borderBottomColor: colors.borderLight,
-                            paddingVertical: spacing.xs,
-                            gap: spacing.sm,
+                            backgroundColor: colors.card,
+                            borderRadius: radii.lg,
+                            padding: spacing.md,
                           },
                         ]}
                       >
-                        <ThemedText variant="captionBold" color="textMuted" style={{ flex: 1 }}>
-                          {field.label}
+                        <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+                          {item.headline}
                         </ThemedText>
-                        <ThemedText
-                          variant="small"
-                          color="text"
-                          style={{ flex: 1.3, textAlign: 'right' }}
-                        >
-                          {field.value}
-                        </ThemedText>
+                        {item.assessedBy ? (
+                          <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+                            Assessed by {item.assessedBy}
+                          </ThemedText>
+                        ) : null}
                       </View>
-                    ))}
-                  </View>
-                ) : null}
 
-                {item.recommendations.length > 0 ? (
-                  <View
-                    style={[
-                      styles.recBox,
-                      {
-                        backgroundColor: colors.infoBg,
-                        borderColor: colors.infoBorder,
-                        borderRadius: radii.md,
-                        padding: spacing.sm,
-                        gap: spacing.xs,
-                      },
-                    ]}
-                  >
-                    <View style={[styles.rowCenter, { gap: spacing.xs }]}>
-                      <AppIcon name="info" size={sizes.iconSm - 2} color={colors.infoText} />
-                      <ThemedText variant="captionBold" style={{ color: colors.infoText }}>
-                        Next Steps
-                      </ThemedText>
+                      {item.keyFields.length > 0 ? (
+                        <View>
+                          {item.keyFields.map((field, idx) => (
+                            <View
+                              key={`${field.label}-${idx}`}
+                              style={[
+                                styles.fieldRow,
+                                {
+                                  borderBottomColor: colors.borderLight,
+                                  borderBottomWidth: idx < item.keyFields.length - 1 ? StyleSheet.hairlineWidth : 0,
+                                  paddingVertical: spacing.xs,
+                                  gap: spacing.sm,
+                                },
+                              ]}
+                            >
+                              <ThemedText
+                                variant="caption"
+                                color="textMuted"
+                                style={[editorialType.metricLabel, { flex: 1 }]}
+                              >
+                                {field.label}
+                              </ThemedText>
+                              <ThemedText
+                                variant="small"
+                                color="text"
+                                style={[editorialType.subtitle, { flex: 1.3, textAlign: 'right' }]}
+                              >
+                                {field.value}
+                              </ThemedText>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {item.recommendations.length > 0 ? (
+                        <View
+                          style={[
+                            styles.recBox,
+                            {
+                              backgroundColor: colors.infoBg,
+                              borderRadius: radii.lg,
+                              padding: spacing.md,
+                              gap: spacing.xs,
+                            },
+                          ]}
+                        >
+                          <ThemedText variant="caption" style={[editorialType.eyebrow, { color: colors.infoText }]}>
+                            NEXT STEPS
+                          </ThemedText>
+                          {item.recommendations.map((rec, i) => (
+                            <ThemedText
+                              key={i}
+                              variant="small"
+                              color="textSecondary"
+                              style={editorialType.subtitle}
+                            >
+                              {rec}
+                            </ThemedText>
+                          ))}
+                        </View>
+                      ) : null}
                     </View>
-                    {item.recommendations.map((rec, i) => (
-                      <ThemedText key={i} variant="caption" color="textSecondary">
-                        {rec}
-                      </ThemedText>
-                    ))}
-                  </View>
-                ) : null}
+                  );
+                })}
               </View>
-            );
-          }}
-        />
-      )}
-    </Screen>
+            )}
+          </View>
+        )}
+      </View>
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {},
-  card: {
-    borderWidth: 1,
+  cardsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
+  card: {},
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
   },
-  rowCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   headlineBox: {
-    borderWidth: 1,
-    gap: 2,
+    gap: 4,
   },
   fieldRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  recBox: {
-    borderWidth: 1,
-  },
+  recBox: {},
 });

@@ -6,9 +6,10 @@ import {
   type PartialState,
 } from '@react-navigation/core';
 import type { LinkingOptions } from '@react-navigation/native';
+import { getConfiguredAppSchemes } from '../services/config/appConfig';
 
 const STORAGE_KEY = 'clinicez_pending_redirect_path';
-const CUSTOM_SCHEME_PREFIX = 'clinicez-patient://';
+const RELATIVE_URL_BASE = 'https://placeholder.invalid';
 
 let memoryPendingPath: string | null = null;
 
@@ -54,12 +55,15 @@ export function normalizeIncomingPath(
 
   let candidatePath: string;
   const lower = trimmed.toLowerCase();
+  const matchedSchemePrefix = getConfiguredAppSchemes()
+    .map((scheme) => `${scheme}://`)
+    .find((prefix) => lower.startsWith(prefix));
 
   if (trimmed.startsWith('/')) {
     if (trimmed.startsWith('//')) return null;
     candidatePath = trimmed;
-  } else if (lower.startsWith(CUSTOM_SCHEME_PREFIX)) {
-    const remainder = trimmed.slice(CUSTOM_SCHEME_PREFIX.length).replace(/^\/+/, '');
+  } else if (matchedSchemePrefix) {
+    const remainder = trimmed.slice(matchedSchemePrefix.length).replace(/^\/+/, '');
     if (!remainder) return null;
     candidatePath = `/${remainder}`;
   } else if (lower.startsWith('http://') || lower.startsWith('https://')) {
@@ -76,8 +80,8 @@ export function normalizeIncomingPath(
   }
 
   try {
-    const parsed = new URL(candidatePath, 'https://clinicez.invalid');
-    if (parsed.origin !== 'https://clinicez.invalid') return null;
+    const parsed = new URL(candidatePath, RELATIVE_URL_BASE);
+    if (parsed.origin !== RELATIVE_URL_BASE) return null;
     return `${parsed.pathname}${parsed.search}`;
   } catch {
     return null;

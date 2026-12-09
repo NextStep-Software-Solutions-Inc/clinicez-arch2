@@ -1,3 +1,5 @@
+import { publicRoutes } from '@shared/safe';
+
 /**
  * Route detection utility for the unauthenticated public waiting area TV display kiosk.
  * Matches both path-based (/queue-display) and hash-based (#/queue-display) routes.
@@ -80,11 +82,10 @@ export function buildCloudTvDisplayUrl(
   if (!cleanPortalBase || !tenantSlug || !facilitySlug) {
     return '';
   }
-  const base = `${cleanPortalBase}/queue-display/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(facilitySlug)}`;
-  if (includePin && settings?.tvDisplayPin && settings.tvDisplayPin.trim()) {
-    return `${base}?pin=${encodeURIComponent(settings.tvDisplayPin.trim())}`;
-  }
-  return base;
+  return publicRoutes.queueDisplay(tenantSlug, facilitySlug, {
+    origin: cleanPortalBase,
+    pin: includePin ? settings?.tvDisplayPin : null,
+  });
 }
 
 export interface ResolveLocalLanTvUrlOptions {
@@ -130,7 +131,7 @@ export function resolveLocalLanTvUrl(options?: ResolveLocalLanTvUrlOptions): str
 
   const resolvedWindowOrigin = normalizeHttpOrigin(windowOrigin);
   if (resolvedWindowOrigin) {
-    return `${resolvedWindowOrigin}/#/queue-display`;
+    return publicRoutes.localQueueDisplay({ origin: resolvedWindowOrigin });
   }
 
   const clinicWebUrl =
@@ -142,13 +143,13 @@ export function resolveLocalLanTvUrl(options?: ResolveLocalLanTvUrlOptions): str
 
   const resolvedClinicWebOrigin = normalizeHttpOrigin(clinicWebUrl);
   if (resolvedClinicWebOrigin) {
-    return `${resolvedClinicWebOrigin}/#/queue-display`;
+    return publicRoutes.localQueueDisplay({ origin: resolvedClinicWebOrigin });
   }
 
   const resolvedPortalOrigin = normalizeHttpOrigin(options?.portalBaseUrl);
   if (resolvedPortalOrigin) {
-    return `${resolvedPortalOrigin}/#/queue-display`;
+    return publicRoutes.localQueueDisplay({ origin: resolvedPortalOrigin });
   }
 
-  return '/#/queue-display';
+  return publicRoutes.localQueueDisplay();
 }

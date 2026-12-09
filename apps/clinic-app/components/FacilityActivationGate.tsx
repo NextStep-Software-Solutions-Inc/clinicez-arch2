@@ -15,7 +15,7 @@ import Icon from '@ui/Icon';
 import Modal from '@ui/Modal';
 import { ClinicEzMark, CoBrandedLogo } from './ui/ClinicEzLogo';
 import { clinicService, FacilityLicenseStatus } from '../services/clinicService';
-import { getOfflineGraceHours, getServiceSubdomain, getSetting, isWorkspaceRequired } from '../services/runtimeConfig';
+import { getOfflineGraceHours, getPortalBaseUrl, getServiceSubdomain, isWorkspaceRequired } from '../services/runtimeConfig';
 import { getDeviceItem, setDeviceItem } from '../utils/deviceStorage';
 import { CLINIC_LOGO_STORAGE_KEY } from '../context/ClinicContext';
 import {
@@ -29,7 +29,6 @@ import {
   getStoredTenantSlug,
   getStoredFacilitySlug,
   parseServiceHost,
-  buildServiceHostRegex,
 } from '@shared/safe';
 
 /** Builds `<protocol>//<host>[:port]` keeping the current scheme and port (web only). */
@@ -153,7 +152,8 @@ export function FacilityActivationGate({ children }: FacilityActivationGateProps
           // On localhost/custom host where query param is used, upgrade URL from ?tenant=... to ?facilitySlug=...
           if (typeof window !== 'undefined' && window.history?.replaceState && window.location) {
             const host = window.location.hostname.toLowerCase();
-            const rootParts = parseServiceHost(host, getServiceSubdomain());
+            const serviceSubdomain = getServiceSubdomain();
+            const rootParts = serviceSubdomain ? parseServiceHost(host, serviceSubdomain) : null;
             const isLocalOrRoot = !rootParts || !rootParts.facility || isRootHostname(host);
             if (isLocalOrRoot) {
               const newUrl = new URL(window.location.href);
@@ -167,8 +167,8 @@ export function FacilityActivationGate({ children }: FacilityActivationGateProps
                 newUrl.searchParams.set('facilitySlug', operationalFacilitySlug);
                 window.history.replaceState({}, '', newUrl.toString());
               }
-            } else if (rootParts && rootParts.facility && rootParts.facility !== operationalFacilitySlug) {
-              window.location.href = buildHostUrl(`${operationalFacilitySlug}.${getServiceSubdomain()}.${rootParts.baseDomain}`);
+            } else if (serviceSubdomain && rootParts && rootParts.facility && rootParts.facility !== operationalFacilitySlug) {
+              window.location.href = buildHostUrl(`${operationalFacilitySlug}.${serviceSubdomain}.${rootParts.baseDomain}`);
               return;
             }
           }
@@ -248,9 +248,10 @@ export function FacilityActivationGate({ children }: FacilityActivationGateProps
       // On web, update to the true resolved facility slug
       if (typeof window !== 'undefined' && window.location) {
         const host = window.location.hostname.toLowerCase();
-        const rootParts = parseServiceHost(host, getServiceSubdomain());
-        if (rootParts && !rootParts.facility) {
-          window.location.href = buildHostUrl(`${operationalFacilitySlug}.${getServiceSubdomain()}.${rootParts.baseDomain}`);
+        const serviceSubdomain = getServiceSubdomain();
+        const rootParts = serviceSubdomain ? parseServiceHost(host, serviceSubdomain) : null;
+        if (serviceSubdomain && rootParts && !rootParts.facility) {
+          window.location.href = buildHostUrl(`${operationalFacilitySlug}.${serviceSubdomain}.${rootParts.baseDomain}`);
           return;
         }
         if (window.history?.pushState) {
@@ -281,9 +282,10 @@ export function FacilityActivationGate({ children }: FacilityActivationGateProps
     // If on a tenant subdomain on web, return to root domain
     if (typeof window !== 'undefined' && window.location) {
       const host = window.location.hostname.toLowerCase();
-      const tenantParts = parseServiceHost(host, getServiceSubdomain());
-      if (tenantParts && tenantParts.facility) {
-        window.location.href = buildHostUrl(`${getServiceSubdomain()}.${tenantParts.baseDomain}`);
+      const serviceSubdomain = getServiceSubdomain();
+      const tenantParts = serviceSubdomain ? parseServiceHost(host, serviceSubdomain) : null;
+      if (serviceSubdomain && tenantParts && tenantParts.facility) {
+        window.location.href = buildHostUrl(`${serviceSubdomain}.${tenantParts.baseDomain}`);
         return;
       }
       if (window.history?.pushState) {
@@ -412,23 +414,7 @@ export function FacilityActivationGate({ children }: FacilityActivationGateProps
 
   // 3. Workspace Not Found (404) Screen
   if (isNotFound) {
-    const resolvePortalUrl = () => {
-      const portalUrl = getSetting('EXPO_PUBLIC_PORTAL_URL');
-      if (portalUrl) {
-        return portalUrl;
-      }
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.hostname) {
-        const host = window.location.hostname;
-        const match = host.toLowerCase().match(buildServiceHostRegex());
-        if (match) {
-          // Navigate to the root base domain (the part after the service subdomain) without any hardcoded prefix
-          return buildHostUrl(match[3]);
-        }
-        return window.location.origin;
-      }
-      return '/';
-    };
-    const portalUrl = resolvePortalUrl();
+    const portalUrl = getPortalBaseUrl();
 
     return (
       <FacilityLicenseContext.Provider value={contextValue}>
@@ -453,7 +439,7 @@ export function FacilityActivationGate({ children }: FacilityActivationGateProps
             <View style={styles.actions}>
               <Button title="Choose another workspace" size="lg" onPress={handleSwitchWorkspace} />
 
-              {Platform.OS === 'web' && typeof window !== 'undefined' && (
+              {Platform.OS === 'web' && typeof window !== 'undefined' && portalUrl && (
                 <Button
                   title="Open Clinic EZ Portal"
                   variant="secondary"

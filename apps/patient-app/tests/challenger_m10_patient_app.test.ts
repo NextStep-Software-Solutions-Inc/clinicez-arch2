@@ -74,6 +74,8 @@ mock.module('lucide-react-native', () => ({
   MessageSquare: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'MessageSquare' }),
   PhoneOff: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'PhoneOff' }),
   RotateCw: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'RotateCw' }),
+  RectangleVertical: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'RectangleVertical' }),
+  RectangleHorizontal: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'RectangleHorizontal' }),
   Copy: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'Copy' }),
   Maximize2: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'Maximize2' }),
   Lock: (props: any) => React.createElement('svg', { ...props, 'data-icon': 'Lock' }),
@@ -363,12 +365,14 @@ describe('Milestone 10 Challenger: Adversarial Verification for Patient App (Req
       expect(uuidRegex.test(targetGuid3)).toBe(false);
     });
 
-    test('1.8: Payment policy gating invariants in TeleconsultWaitingRoomScreen', () => {
+    test('1.8: Non-gated polling and session navigation invariants in TeleconsultWaitingRoomScreen', () => {
       const waitingRoomCode = readApp('navigation/screens/teleconsult/TeleconsultWaitingRoom.screen.tsx');
 
-      // Invariant: Prepaid & Unpaid & !isYakapExempt blocks admission
-      expect(waitingRoomCode).toContain("const isBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid' && !isYakapExempt;");
-      expect(waitingRoomCode).toContain('if (isBlocked) return;');
+      // Invariant: Zero payment gating or YAKAP exemptions in patient waiting room
+      expect(waitingRoomCode).not.toContain('isYakapExempt');
+      expect(waitingRoomCode).not.toContain('isPrepaidBlocked');
+      expect(waitingRoomCode).not.toContain("paymentPolicy === 'Exempt'");
+      expect(waitingRoomCode).not.toContain('if (isBlocked) return;');
 
       // Invariant: Demo mode uses 2.5s timer
       expect(waitingRoomCode).toContain('if (isDemo) {');

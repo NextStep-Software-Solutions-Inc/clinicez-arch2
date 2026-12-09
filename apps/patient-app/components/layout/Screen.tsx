@@ -15,12 +15,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import type { ColorToken } from '../../constants/theme';
 import { useSafeHeaderHeight } from '../../hooks/useSafeHeaderHeight';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 
 export interface ScreenProps extends Omit<ScrollViewProps, 'contentContainerStyle'> {
   /** Render a ScrollView (default) or a plain flex View. */
   scroll?: boolean;
-  /** Max content width: `form` (720) for single-column forms, `content` (1200), or `full`. */
-  width?: 'form' | 'content' | 'full';
+  /** Max content width: `form` (720), `detail` (820), `content` (1120), or `full`. */
+  width?: 'form' | 'detail' | 'content' | 'full';
   background?: ColorToken;
   /** Apply the standard page padding (default true). */
   padded?: boolean;
@@ -66,33 +67,50 @@ export default function Screen({
   style,
   ...rest
 }: ScreenProps) {
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors, spacing } = useAppTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useSafeHeaderHeight();
+  const layout = useScreenLayout();
 
+  const contentMaxWidth =
+    width === 'form'
+      ? SCREEN_MAX_WIDTH.form
+      : width === 'detail'
+        ? SCREEN_MAX_WIDTH.detail
+        : width === 'content'
+          ? SCREEN_MAX_WIDTH.content
+          : undefined;
+  const padH = padded ? layout.horizontalPadding : 0;
+  const padTop = (padded ? layout.pageTopPadding : 0) + (safeAreaTop ? insets.top : 0);
   const maxWidth =
-    width === 'form' ? sizes.formMaxWidth : width === 'content' ? sizes.contentMaxWidth : undefined;
-  const pad = padded ? spacing.lg : 0;
+    contentMaxWidth !== undefined
+      ? padded
+        ? layout.getPaddedColumnMaxWidth(contentMaxWidth)
+        : contentMaxWidth
+      : undefined;
   const calculatedOffset = keyboardOffset ?? (Platform.OS === 'ios' ? headerHeight : 0);
-  const topPad = pad + (safeAreaTop ? insets.top : 0);
 
   const column: ViewStyle = {
     width: '100%',
     maxWidth,
     alignSelf: 'center',
-    padding: pad,
-    paddingTop: topPad,
-    paddingBottom: pad + bottomInset + (scroll && !footer ? insets.bottom : 0),
+    paddingHorizontal: padH,
+    paddingTop: padTop,
+    paddingBottom: (padded ? layout.pageBottomPadding : insets.bottom) + bottomInset,
   };
 
   if (footer) {
     const scrollContent = (
       <ScrollView
+        nestedScrollEnabled
         {...rest}
         style={[styles.flex, { backgroundColor: colors[background] }, style]}
         contentContainerStyle={[
           column,
-          { paddingBottom: pad + bottomInset + spacing.xl },
+          {
+            paddingBottom:
+              (padded ? layout.stickyFooterScrollBottomPadding : 0) + bottomInset + spacing.md,
+          },
           contentContainerStyle,
         ]}
         keyboardShouldPersistTaps="handled"
@@ -138,7 +156,16 @@ export default function Screen({
   if (!scroll) {
     const viewContent = (
       <View style={[styles.flex, { backgroundColor: colors[background] }, style as StyleProp<ViewStyle>]}>
-        <View style={[styles.flex, column, contentContainerStyle]}>{children}</View>
+        <View
+          style={[
+            styles.flex,
+            column,
+            { paddingBottom: (padded ? layout.pageTopPadding : 0) + bottomInset },
+            contentContainerStyle,
+          ]}
+        >
+          {children}
+        </View>
       </View>
     );
 
@@ -159,11 +186,12 @@ export default function Screen({
 
   return (
     <ScrollView
+      nestedScrollEnabled
       {...rest}
       style={[styles.flex, { backgroundColor: colors[background] }, style]}
       contentContainerStyle={[
         column,
-        { paddingBottom: pad + bottomInset + insets.bottom + spacing.lg },
+        { paddingBottom: (padded ? layout.pageBottomPadding : insets.bottom) + bottomInset },
         contentContainerStyle,
       ]}
       keyboardShouldPersistTaps="handled"

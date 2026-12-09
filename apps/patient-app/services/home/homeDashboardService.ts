@@ -450,7 +450,7 @@ export function computeRecentVitals(rows: VitalTelemetrySample[]): HomeRecentVit
   };
 }
 
-export function inferScheduledTimeLabel(frequency: string | null | undefined, index: number): string {
+export function inferScheduledTimeLabel(frequency: string | null | undefined, _index = 0): string {
   const f = (frequency ?? '').toLowerCase();
   if (f.includes('bedtime') || f.includes('night') || f.includes('evening') || f.includes('dinner')) {
     return '7:00 PM';
@@ -461,8 +461,7 @@ export function inferScheduledTimeLabel(frequency: string | null | undefined, in
   if (f.includes('morning') || f.includes('breakfast')) {
     return '8:00 AM';
   }
-  const slots = ['8:00 AM', '1:00 PM', '7:00 PM', '9:00 PM'];
-  return slots[index % slots.length];
+  return '';
 }
 
 export function computeTodayMedicationSchedule(
@@ -1020,7 +1019,7 @@ export async function logMedicationDose(
   const now = new Date();
   const nowIso = payload.takenAt ?? now.toISOString();
   const todayStr = format(now, 'yyyy-MM-dd');
-  const scheduledLabel = payload.scheduledTimeLabel ?? '8:00 AM';
+  const scheduledLabel = payload.scheduledTimeLabel ?? '';
 
   try {
     const remoteItem = await postMedicationIntakeLog(getToken, patientId, medicationId, {

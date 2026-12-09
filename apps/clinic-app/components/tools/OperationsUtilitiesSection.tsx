@@ -32,7 +32,6 @@ import { clinicService, type ClinicOperationsSummary } from '../../services/clin
 import { getPortalBaseUrl } from '../../services/runtimeConfig';
 import {
   formatPrintedJoinCodeExpiration,
-  formatReceptionCodeUrl,
   formatReceptionQrUrl,
   isJoinCodeActive,
   parsePersistedJoinCodeExpiration,
@@ -236,18 +235,20 @@ export default function OperationsUtilitiesSection({
 
   // ── 3. Reception QR Check-In Placard State ────────────────────────────────
   const isJoinEnabled = effectiveConfig?.isJoinEnabled ?? true;
+  const isMembersOnly = Boolean(effectiveConfig?.isMembersOnly);
   const persistedJoinCode = (effectiveConfig?.joinCode ?? '').trim().toUpperCase();
   const hasPasscode = persistedJoinCode.length > 0;
+  const requiresPasscode = isMembersOnly || hasPasscode;
   const persistedExpiresAt = useMemo<Date | null>(() => {
     if (!hasPasscode) return null;
     return parsePersistedJoinCodeExpiration(effectiveConfig?.joinCodeExpiresAt);
   }, [hasPasscode, effectiveConfig?.joinCodeExpiresAt]);
 
   const joinLinkActive = useMemo(
-    () => isJoinCodeActive(isJoinEnabled, persistedExpiresAt),
-    [isJoinEnabled, persistedExpiresAt]
+    () => (requiresPasscode ? isJoinCodeActive(isJoinEnabled, persistedExpiresAt) : isJoinEnabled),
+    [isJoinEnabled, requiresPasscode, persistedExpiresAt]
   );
-  const isJoinCodeExpired = isJoinEnabled && !joinLinkActive;
+  const isJoinCodeExpired = isJoinEnabled && requiresPasscode && !joinLinkActive;
   const canShareOrPrintPlacard = isJoinEnabled && joinLinkActive;
   const effectiveTimeZoneId =
     timeZoneId || (settings as { timeZoneId?: string | null } | null)?.timeZoneId || undefined;
@@ -311,16 +312,12 @@ export default function OperationsUtilitiesSection({
   );
 
   const destinationJoinUrl = useMemo<string>(() => {
-    if (persistedJoinCode) {
-      return formatReceptionCodeUrl(portalBase, persistedJoinCode);
-    }
     const { tenantSlug, facilitySlug } = resolvePublicJoinSlugs(tenantCtx, effectiveConfig, {
       tenantSlug: resolvedTenantSlug,
       facilitySlug: resolvedFacilitySlug,
     });
     return formatReceptionQrUrl(portalBase, tenantSlug, facilitySlug);
   }, [
-    persistedJoinCode,
     portalBase,
     tenantCtx,
     effectiveConfig,
@@ -341,15 +338,10 @@ export default function OperationsUtilitiesSection({
     if (!canShareOrPrintPlacard) return;
     void runAction('placard:print', async () => {
       try {
-        const expiresAtFormatted = formatPrintedJoinCodeExpiration(
-          persistedExpiresAt,
-          effectiveTimeZoneId
-        );
         const placardData = {
           facilityName: resolvedFacilityName,
           qrUrl: destinationJoinUrl,
-          joinCode: persistedJoinCode || undefined,
-          expiresAtFormatted,
+          requiresPasscode,
           letterhead: effectiveLetterhead,
           brandColorHex: effectiveBrandColorHex,
         };
@@ -358,8 +350,8 @@ export default function OperationsUtilitiesSection({
         try {
           pdfUrl = clinicService.getReceptionPlacardPdfUrl({
             qrUrl: destinationJoinUrl,
-            joinCode: persistedJoinCode || undefined,
-            expiresAt: expiresAtFormatted,
+            isMembersOnly,
+            requiresPasscode,
           });
         } catch {
           pdfUrl = undefined;
@@ -381,9 +373,8 @@ export default function OperationsUtilitiesSection({
     runAction,
     resolvedFacilityName,
     destinationJoinUrl,
-    persistedJoinCode,
-    persistedExpiresAt,
-    effectiveTimeZoneId,
+    isMembersOnly,
+    requiresPasscode,
     effectiveLetterhead,
     effectiveBrandColorHex,
   ]);
@@ -699,6 +690,8 @@ export default function OperationsUtilitiesSection({
                   {persistedJoinCode}
                 </ThemedText>
               </View>
+            ) : isMembersOnly ? (
+              <Badge label="Members Only · Passcode Needed" variant="primary" size="sm" />
             ) : (
               <Badge label="Open Check-In (No Passcode)" variant="neutral" size="sm" />
             )}
@@ -738,7 +731,7 @@ export default function OperationsUtilitiesSection({
                   color={theme.colors.warningText}
                   style={styles.flexFill}
                 >
-                  Walk-in self-check-in is currently paused in Clinic Settings. Printing QR posters and copying join links are disabled until an administrator re-enables it under Settings → General.
+                  Walk-in self-check-in is currently paused in Clinic Settings. Printing QR posters and copying join links are disabled until an administrator re-enables it under Settings → Rooms, Queue & TV.
                 </ThemedText>
               </View>
             ) : isJoinCodeExpired ? (
@@ -749,7 +742,7 @@ export default function OperationsUtilitiesSection({
                   color={theme.colors.warningText}
                   style={styles.flexFill}
                 >
-                  Walk-in check-in passcode has expired. Printing QR posters and copying join links are disabled until an administrator rotates or extends the passcode under Settings → General.
+                  Walk-in check-in passcode has expired. Printing QR posters and copying join links are disabled until an administrator rotates or extends the passcode under Settings → Rooms, Queue & TV.
                 </ThemedText>
               </View>
             ) : null}

@@ -28,9 +28,11 @@ import {
 } from '@ui';
 import type { BadgeVariant } from '@ui';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget } from '@clinicez/guided-tour';
 import { theme } from '@constants/theme';
 import { motionDurations, motionEasings, webTransition } from '../../constants/motion';
 import { useBreakpoint } from '../../utils/useBreakpoint';
+import { normalizeTeleconsultPaymentPolicy } from '../../utils/teleconsultPolicy';
 import { useClinic } from '../../context/ClinicContext';
 import { useClinicComms } from '../../context/ClinicCommsContext';
 import PatientSearchResultRow, {
@@ -64,6 +66,7 @@ import {
   AgendaView,
   AppointmentInspectionModal,
   AppointmentRescheduleModal,
+  AppointmentAssignConfirmModal,
   getManilaTodayStr,
   getManilaTimeParts,
   getAppointmentLocalDateTime,
@@ -428,6 +431,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
   const [rescheduleAppointment, setRescheduleAppointment] = useState<ExtendedAppointmentItem | null>(
     () => (route?.params as any)?.rescheduleAppointment || null
   );
+  const [assignConfirmAppointment, setAssignConfirmAppointment] = useState<AppointmentItem | null>(null);
 
   const currentDateObj = useMemo(() => {
     const { year, month, day } = parseDateOnly(currentDate);
@@ -471,11 +475,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
     Partial<Record<'InPerson' | 'Teleconsult', { x: number; width: number }>>
   >({});
   const defaultTeleconsultPaymentPolicy: TeleconsultPaymentPolicy =
-    settings?.teleconsultPaymentPolicy === 'Postpaid' ||
-    settings?.teleconsultPaymentPolicy === 'Exempt' ||
-    settings?.teleconsultPaymentPolicy === 'Prepaid'
-      ? settings.teleconsultPaymentPolicy
-      : 'Prepaid';
+    normalizeTeleconsultPaymentPolicy(settings?.teleconsultPaymentPolicy);
 
   const [formPaymentPolicy, setFormPaymentPolicy] = useState<TeleconsultPaymentPolicy>(
     () => defaultTeleconsultPaymentPolicy
@@ -839,8 +839,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
               isTeleconsult: true,
               paymentPolicy:
                 (newApt.paymentPolicy as TeleconsultPaymentPolicy | undefined) ?? formPaymentPolicy,
-              paymentStatus:
-                newApt.paymentStatus ?? (formPaymentPolicy === 'Exempt' ? 'Exempt' : 'Pending'),
+              paymentStatus: newApt.paymentStatus ?? 'Pending',
             }
           : newApt;
 
@@ -886,6 +885,32 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
       prev && prev.id === item.id ? { ...prev, ...nextItem } : prev
     );
     notify.success(`Appointment for ${item.patientName} was marked as No-Show.`);
+    return true;
+  };
+
+  const executeConfirmAppointment = async (item: AppointmentItem): Promise<boolean> => {
+    if (!item.doctorId || item.isTimeSlotUnassigned) {
+      setInspectedAppointment(null);
+      setAssignConfirmAppointment(item);
+      return false;
+    }
+    const [updated, err] = await clinicService.confirmAppointment(item.id);
+    if (err) {
+      notify.error(err.message || 'The appointment could not be confirmed.');
+      return false;
+    }
+    const nextItem: AppointmentItem = {
+      ...item,
+      ...(updated ?? {}),
+      status: (updated?.status ?? 'Confirmed') as AppointmentStatus,
+    };
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === item.id ? { ...a, ...nextItem } : a))
+    );
+    setInspectedAppointment((prev) =>
+      prev && prev.id === item.id ? { ...prev, ...nextItem } : prev
+    );
+    notify.success(`Appointment for ${item.patientName} is now confirmed.`);
     return true;
   };
 
@@ -1093,23 +1118,25 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
         contentContainerStyle={[styles.content, isCompact && styles.contentCompact]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
-        <CalendarHeader
-          viewMode={viewMode}
-          currentDate={currentDateObj}
-          onViewModeChange={setViewMode}
-          onPrev={handlePrev}
-          onNext={handleNext}
-          onToday={handleToday}
-          onSelectDate={handleSelectDate}
-          activeDoctorId={calendarDoctorId === 'ALL' ? undefined : calendarDoctorId}
-          onDoctorChange={(docId) => setCalendarDoctorId(docId || 'ALL')}
-          doctors={activeDoctors.map((d) => ({
-            id: d.id,
-            name: formatStaffName(d),
-            avatarUrl: d.avatarUrl,
-          }))}
-          onOpenRosters={() => setRosterModalVisible(true)}
-        />
+        <TourTarget id="clinic.appointments.workspace">
+          <CalendarHeader
+            viewMode={viewMode}
+            currentDate={currentDateObj}
+            onViewModeChange={setViewMode}
+            onPrev={handlePrev}
+            onNext={handleNext}
+            onToday={handleToday}
+            onSelectDate={handleSelectDate}
+            activeDoctorId={calendarDoctorId === 'ALL' ? undefined : calendarDoctorId}
+            onDoctorChange={(docId) => setCalendarDoctorId(docId || 'ALL')}
+            doctors={activeDoctors.map((d) => ({
+              id: d.id,
+              name: formatStaffName(d),
+              avatarUrl: d.avatarUrl,
+            }))}
+            onOpenRosters={() => setRosterModalVisible(true)}
+          />
+        </TourTarget>
 
         {renderCalendarView()}
       </ScrollView>
@@ -1362,7 +1389,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
                   Payment policy
                 </ThemedText>
                 <View style={styles.chipRow} testID="book-teleconsult-policy-picker">
-                  {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((pol) => {
+                  {(['Prepaid', 'Postpaid'] as const).map((pol) => {
                     const isSelected = formPaymentPolicy === pol;
                     return (
                       <Chip
@@ -1592,6 +1619,7 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
           setInspectedAppointment(null);
           handleOpenCheckInModal(appt);
         }}
+        onConfirm={executeConfirmAppointment}
         onReschedule={(appt) => {
           setInspectedAppointment(null);
           setRescheduleAppointment(appt);
@@ -1624,6 +1652,25 @@ export default function AppointmentsScreen({ route }: Partial<AppointmentsScreen
             prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a))
           );
           setRescheduleAppointment(null);
+          fetchAppointments();
+        }}
+      />
+
+      {/* Assign Doctor & Time Slot Confirmation Modal */}
+      <AppointmentAssignConfirmModal
+        visible={!!assignConfirmAppointment}
+        appointment={assignConfirmAppointment}
+        doctors={activeDoctors.map((d) => ({
+          id: d.id,
+          name: formatStaffName(d),
+          avatarUrl: d.avatarUrl,
+        }))}
+        onClose={() => setAssignConfirmAppointment(null)}
+        onSuccess={(updated) => {
+          setAppointments((prev) =>
+            prev.map((a) => (a.id === updated.id ? { ...a, ...updated } : a))
+          );
+          setAssignConfirmAppointment(null);
           fetchAppointments();
         }}
       />

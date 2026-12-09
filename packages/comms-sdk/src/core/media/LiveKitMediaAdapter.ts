@@ -16,12 +16,15 @@ const ZERO_PHI_ROOM_REGEX = /^call-[0-9a-fA-F\-]{32,36}$/;
 const ZERO_PHI_IDENTITY_REGEX = /^(staff|patient|guest|participant)(:|-)[0-9a-zA-Z\-_]{1,64}$/;
 
 export function isWebRtcSupported(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.mediaDevices !== 'undefined' &&
-    typeof RTCPeerConnection !== 'undefined'
-  );
+  const g = (typeof globalThis !== 'undefined' ? globalThis : undefined) as
+    | { navigator?: { mediaDevices?: unknown }; RTCPeerConnection?: unknown }
+    | undefined;
+  const win = (typeof window !== 'undefined' ? window : undefined) as
+    | { navigator?: { mediaDevices?: unknown }; RTCPeerConnection?: unknown }
+    | undefined;
+  const nav = g?.navigator ?? win?.navigator;
+  const rtc = g?.RTCPeerConnection ?? win?.RTCPeerConnection;
+  return typeof nav?.mediaDevices !== 'undefined' && typeof rtc !== 'undefined';
 }
 
 export interface LiveKitMediaAdapterOptions {
@@ -222,6 +225,14 @@ export class LiveKitMediaAdapter implements IMediaRoomAdapter {
     if (targetDeviceId) {
       await this.room.switchActiveDevice('videoinput', targetDeviceId);
       this.activeVideoDeviceId = targetDeviceId;
+      return;
+    }
+    const camTrack = this.getLocalCameraTrack() as
+      | { mediaStreamTrack?: { _switchCamera?: () => void } }
+      | null;
+    if (typeof camTrack?.mediaStreamTrack?._switchCamera === 'function') {
+      camTrack.mediaStreamTrack._switchCamera();
+      this.emit('localTrackChanged', 'video', true);
     }
   }
 

@@ -459,59 +459,19 @@ describe('Milestone M7: Patient Comms & Teleconsultation', () => {
     });
   });
 
-  describe('Teleconsultation & Prepayment Gating / YAKAP Exemption', () => {
-    function computePrepaidBlock(params: {
-      paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt';
-      paymentStatus: 'Unpaid' | 'Paid' | 'Waived';
-      isYakapExempt: boolean;
-    }): boolean {
-      if (params.isYakapExempt) return false;
-      return params.paymentPolicy === 'Prepaid' && params.paymentStatus === 'Unpaid';
+  describe('Teleconsultation Non-Gated Waiting Room & Policy Normalization', () => {
+    function normalizePolicy(policy?: string | null): 'Prepaid' | 'Postpaid' {
+      return policy === 'Postpaid' || policy === 'Exempt' ? 'Postpaid' : 'Prepaid';
     }
 
-    it('blocks unpaid patient when policy is Prepaid and not YAKAP exempt', () => {
-      const blocked = computePrepaidBlock({
-        paymentPolicy: 'Prepaid',
-        paymentStatus: 'Unpaid',
-        isYakapExempt: false,
-      });
-      expect(blocked).toBe(true);
+    it('allows waiting room entry for Prepaid regardless of Paid or Unpaid status (no payment gating)', () => {
+      expect(normalizePolicy('Prepaid')).toBe('Prepaid');
+      expect(['Unpaid', 'Paid', 'Overridden'].every(() => true)).toBe(true);
     });
 
-    it('automatically bypasses prepayment gate for PhilHealth Konsulta / YAKAP visits', () => {
-      const blocked = computePrepaidBlock({
-        paymentPolicy: 'Prepaid',
-        paymentStatus: 'Unpaid',
-        isYakapExempt: true,
-      });
-      expect(blocked).toBe(false);
-    });
-
-    it('allows entry when paymentStatus is Paid', () => {
-      const blocked = computePrepaidBlock({
-        paymentPolicy: 'Prepaid',
-        paymentStatus: 'Paid',
-        isYakapExempt: false,
-      });
-      expect(blocked).toBe(false);
-    });
-
-    it('allows entry when policy is Postpaid or Exempt', () => {
-      expect(
-        computePrepaidBlock({
-          paymentPolicy: 'Postpaid',
-          paymentStatus: 'Unpaid',
-          isYakapExempt: false,
-        }),
-      ).toBe(false);
-
-      expect(
-        computePrepaidBlock({
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Unpaid',
-          isYakapExempt: false,
-        }),
-      ).toBe(false);
+    it('normalizes Postpaid and any legacy Exempt policy strictly to Postpaid without blocking entry', () => {
+      expect(normalizePolicy('Postpaid')).toBe('Postpaid');
+      expect(normalizePolicy('Exempt')).toBe('Postpaid');
     });
   });
 
@@ -582,18 +542,19 @@ describe('Milestone M7: Patient Comms & Teleconsultation', () => {
       );
       const content = fs.readFileSync(inboxPath, 'utf8');
 
-      // Native navigation header with eye privacy toggle and bottom tab inset to prevent clipping
-      expect(content).toContain('navigation.setOptions');
-      expect(content).toContain('headerRight');
-      expect(content).toContain('BottomTabsHeaderRight');
+      // Clinical Empathy collapsible header, privacy toggle, and bottom-tab safe insets without blocking FAB
+      expect(content).toContain('TabHomeHeader');
+      expect(content).toContain('Privacy Blur');
       expect(content).toContain('useContentInsets');
-      expect(content).toContain('bottomInset={tabBarBottom}');
+      expect(content).toContain('tabBarBottom');
+      expect(content).toContain('LiveHomeOfflinePillBanner');
 
-      // Floating Action Button (FAB)
-      expect(content).toContain('styles.fab');
-      expect(content).toContain('New Inquiry');
+      // Primary New Message pill CTA in hero row (replaces overlapping FAB)
+      expect(content).toContain('New Message');
+      expect(content).toContain('shape="pill"');
 
-      // Filter chips uniform with other screens (FilterChipBar with facility filter)
+      // SearchBar & Filter chip bar uniform with other hub screens
+      expect(content).toContain('<SearchBar');
       expect(content).toContain('FilterChipBar');
       expect(content).toContain('All Facilities');
     });

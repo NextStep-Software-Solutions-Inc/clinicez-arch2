@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from '../ui/Icon';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 
 export interface HomeOfflinePillBannerProps {
   isOnline: boolean;
@@ -79,4 +80,14 @@ const styles = StyleSheet.create({
 });
 
 export const HomeOfflinePillBanner = memo(HomeOfflinePillBannerComponent);
+
+export const LiveHomeOfflinePillBanner = memo(function LiveHomeOfflinePillBannerComponent({
+  bottomOffset = 10,
+}: {
+  bottomOffset?: number;
+}) {
+  const { isOnline } = useNetworkOnline();
+  return <HomeOfflinePillBanner isOnline={isOnline} bottomOffset={bottomOffset} />;
+});
+
 export default HomeOfflinePillBanner;

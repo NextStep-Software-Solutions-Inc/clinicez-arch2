@@ -57,6 +57,16 @@ public sealed class CancelAppointmentCommandHandler : IRequestHandler<CancelAppo
             throw new KeyNotFoundException($"Appointment with ID {request.Id} was not found.");
         }
 
+        if (appointment.Status is AppointmentStatus.Completed or AppointmentStatus.NoShow)
+        {
+            throw new ClinicEz.Shared.Exceptions.ConflictException($"Cannot cancel an appointment with status '{appointment.Status}'.");
+        }
+
+        if (appointment.Status == AppointmentStatus.Cancelled)
+        {
+            return AppointmentDto.From(appointment);
+        }
+
         appointment.Status = AppointmentStatus.Cancelled;
         if (!string.IsNullOrWhiteSpace(request.CancellationReason))
         {

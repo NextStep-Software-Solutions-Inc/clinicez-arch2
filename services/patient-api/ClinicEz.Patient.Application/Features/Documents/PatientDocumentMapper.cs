@@ -93,6 +93,26 @@ public sealed class PatientDocumentMapper
         certificate.IssuedAt,
         certificate.UpdatedAt ?? certificate.CreatedAt);
 
+    public static ReferralLetterDto ToDto(ReferralLetter referral) => new(
+        referral.Id,
+        referral.ReferralNumber,
+        referral.IssuerName,
+        referral.ReferringDoctorName,
+        referral.ReferringDoctorPrcLicense,
+        referral.ReferredToDoctor,
+        referral.ReferredToFacility,
+        referral.ReferredDepartment,
+        referral.Urgency,
+        referral.ReasonForReferral,
+        referral.ProvisionalDiagnosis,
+        referral.ClinicalSummary,
+        referral.CurrentMedications,
+        referral.AttachedDiagnostics,
+        referral.VerificationUrl,
+        referral.ReferralDate,
+        referral.IssuedAt,
+        referral.UpdatedAt ?? referral.CreatedAt);
+
     public static NotificationDto ToDto(Notification n) =>
         new(n.Id, n.Type.ToString(), n.Title, n.Body, n.IsRead, n.ReadAt, n.Payload, n.CreatedAt);
 

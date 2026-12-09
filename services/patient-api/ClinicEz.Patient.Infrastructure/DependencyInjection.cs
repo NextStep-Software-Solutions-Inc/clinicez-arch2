@@ -8,6 +8,7 @@ using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interoperability;
 using ClinicEz.Shared.Persistence;
 using ClinicEz.Patient.Application.Features.Appointments.Interop;
+using ClinicEz.Patient.Application.Features.BookingDrafts;
 using ClinicEz.Patient.Application.Features.Documents.Interop;
 using ClinicEz.Patient.Application.Features.Sharing;
 using ClinicEz.Patient.Application.Features.Sharing.Interop;
@@ -28,6 +29,7 @@ using ClinicEz.Patient.Infrastructure.Persistence;
 using ClinicEz.Patient.Infrastructure.Persistence.Repositories;
 using ClinicEz.Patient.Infrastructure.Services;
 using ClinicEz.Patient.Infrastructure.Services.Auth;
+using ClinicEz.Patient.Infrastructure.Services.Documents;
 using ClinicEz.Patient.Infrastructure.Services.Encryption;
 using ClinicEz.Patient.Infrastructure.Services.Jobs;
 using ClinicEz.Patient.Infrastructure.Services.Jobs.Processors;
@@ -55,6 +57,7 @@ public static class DependencyInjection
         // ── Options ──────────────────────────────────────────────────────────
         services.Configure<R2Options>(configuration.GetSection("R2"));
         services.Configure<ClerkOptions>(configuration.GetSection("Clerk"));
+        services.Configure<BookingLimitOptions>(configuration.GetSection(BookingLimitOptions.SectionName));
         services.AddOptions<EncryptionOptions>()
             .Bind(configuration.GetSection("Encryption"))
             .ValidateOnStart();
@@ -111,13 +114,28 @@ public static class DependencyInjection
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<IBackgroundJobEnqueuer, HangfireJobEnqueuer>();
+        services.AddHttpClient("ExpoPush", client =>
+        {
+            client.BaseAddress = new Uri("https://exp.host/");
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        });
         services.AddSingleton<IPushNotificationService, FirebasePushNotificationService>();
+        services.AddSingleton<IPatientDocumentPdfGenerator, PatientDocumentPdfGenerator>();
         services.AddClaimTokenService();
         services.AddPersistentDataProtection<ApplicationDbContext>(configuration, env, "ClinicEz.Patient");
         services.AddScoped<ClinicEz.Patient.Application.Common.Interfaces.IImageConversionService, ClinicEz.Patient.Infrastructure.Services.ImageConversionService>();
         services.AddSingleton<IPsgcLocationService, PsgcLocationService>();
+        services.AddHttpClient("PatientGeolocation", client =>
+        {
+            client.BaseAddress = new Uri("https://nominatim.openstreetmap.org/");
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ClinicEz-PatientApi/1.0 (+https://clinicez.ph)");
+            client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        });
         services.AddScoped<IPatientHomeService, PatientHomeService>();
         services.AddScoped<IDirectoryCatalogSearchService, DirectoryCatalogSearchService>();
+        services.AddScoped<ILiveClinicBookingGateway, LiveClinicBookingGateway>();
         services.AddPluggableSearch<DirectoryCatalogSearchService>();
 
         // ── Sync entity processors ────────────────────────────────────────────
@@ -157,8 +175,9 @@ public static class DependencyInjection
         services.AddScoped<ISyncPayloadProcessor, SyncPayloadProcessor>();
         services.AddScoped<ISyncPayloadJob, SyncPayloadJobProcessor>();
 
-        // ── Delivery Retention Sweeper ─────────────────────────────────────────
-        services.AddHostedService<ClinicEz.Patient.Infrastructure.BackgroundServices.DeliveryRetentionSweeper>();
+        // ── Recurring Communications Sweepers (Hangfire) ──────────────────────
+        services.AddScoped<ClinicEz.Patient.Infrastructure.BackgroundServices.DeliveryRetentionSweeper>();
+        services.AddScoped<ClinicEz.Patient.Infrastructure.BackgroundServices.StagedAttachmentCleanupSweeper>();
 
         // ── Clerk JWT Bearer Authentication ───────────────────────────────────
         services.AddClerkAuthentication(configuration);
@@ -179,6 +198,46 @@ public static class DependencyInjection
         return services;
     }
 
+    public const string DeliveryRetentionJobId = "patient-comms-delivery-retention-sweep";
+    public const string StagedAttachmentCleanupJobId = "patient-comms-staged-attachment-cleanup";
+
+    /// <summary>
+    /// Registers Hangfire recurring cron jobs for patient communications sweepers.
+    /// Leverages Hangfire distributed locks, PostgreSQL persistence, and exponential automatic retry.
+    /// </summary>
+    public static IServiceProvider RegisterPatientRecurringJobs(
+        this IServiceProvider services,
+        IConfiguration configuration)
+    {
+        var recurringJobs = services.GetRequiredService<IRecurringJobManager>();
+
+        var configuredDeliveryCron = configuration["Communications:DeliveryRetentionCron"];
+        var deliveryCron = string.IsNullOrWhiteSpace(configuredDeliveryCron)
+            ? Cron.Minutely()
+            : configuredDeliveryCron.Trim();
+
+        var configuredAttachmentCron = configuration["Communications:StagedAttachmentCleanupCron"];
+        var attachmentCleanupCron = string.IsNullOrWhiteSpace(configuredAttachmentCron)
+            ? Cron.Hourly()
+            : configuredAttachmentCron.Trim();
+
+        var utcOptions = new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc };
+
+        recurringJobs.AddOrUpdate<ClinicEz.Patient.Infrastructure.BackgroundServices.DeliveryRetentionSweeper>(
+            DeliveryRetentionJobId,
+            job => job.RunAsync(CancellationToken.None),
+            deliveryCron,
+            utcOptions);
+
+        recurringJobs.AddOrUpdate<ClinicEz.Patient.Infrastructure.BackgroundServices.StagedAttachmentCleanupSweeper>(
+            StagedAttachmentCleanupJobId,
+            job => job.RunAsync(CancellationToken.None),
+            attachmentCleanupCron,
+            utcOptions);
+
+        return services;
+    }
+
     /// <summary>
     /// Wires the patient plane into the interop hub (mailbox <c>patient</c>): the outbox/inbox live on the
     /// service's own DbContext, and every message type patient-api receives is routed to its handler.
@@ -192,6 +251,7 @@ public static class DependencyInjection
             .Handle<PractitionerVerificationRevokedPayload, PractitionerVerificationRevokedInteropHandler>(InteropTypes.PractitionerVerificationRevoked)
             .Handle<ClinicRecordVerifiedEvent, ClinicRecordVerifiedInteropHandler>(InteropTypes.ClinicRecordVerified)
             .Handle<ClinicLinkResolvedPayload, ClinicLinkResolvedInteropHandler>(InteropTypes.ClinicLinkResolved)
+            .Handle<ClinicPatientCloudUnlinkedPayload, ClinicPatientCloudUnlinkedInteropHandler>(InteropTypes.ClinicPatientCloudUnlinked)
             .Handle<ClinicAppointmentUpdatedEvent, ClinicAppointmentUpdatedInteropHandler>(InteropTypes.ClinicAppointmentUpdated)
             .Handle<PatientShareRedeemPayload, PatientShareRedeemInteropHandler>(InteropTypes.PatientShareRedeem)
             .Handle<PatientDocumentIssuedPayload, PatientDocumentIssuedInteropHandler>(InteropTypes.PatientDocumentIssued)
@@ -208,6 +268,8 @@ public static class DependencyInjection
             .Handle<CommsCallStateChangedPayload, CommsCallStateChangedInteropHandler>(InteropTypes.CommsCallStateChanged)
             .HandleReply(InteropTypes.CommsCallTokenRefreshResponded)
             .Handle<CommsAttachmentChunkPayload, CommsAttachmentChunkInteropHandler>(InteropTypes.CommsAttachmentChunk)
+            .HandleReply(InteropTypes.ClinicBookingCapabilitiesResponded)
+            .HandleReply(InteropTypes.ClinicBookingValidationResponded)
             .Respond<PatientIdentityDirectoryRequestedPayload, PatientIdentityDirectoryRespondedPayload, PatientIdentityDirectoryResponder>(
                 InteropTypes.PatientIdentityDirectoryRequested, InteropTypes.PatientIdentityDirectoryResponded)
             .Respond<PatientIdentityReconcileRequestedPayload, PatientIdentityReconcileRespondedPayload, PatientIdentityReconcileResponder>(
@@ -240,6 +302,19 @@ public static class DependencyInjection
                     ValidateIssuerSigningKey = true,
                     ValidateAudience = shouldValidateAudience,
                     ValidAudience = shouldValidateAudience ? clerkAudience : null,
+                };
+                options.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        var accessToken = context.Request.Query["access_token"];
+                        var path = context.HttpContext.Request.Path;
+                        if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/sync"))
+                        {
+                            context.Token = accessToken;
+                        }
+                        return Task.CompletedTask;
+                    }
                 };
             });
 

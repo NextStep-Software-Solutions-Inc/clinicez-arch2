@@ -2,9 +2,9 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Polyline, Rect } from 'react-native-svg';
 import Badge from '@ui/Badge';
-import Button from '@ui/Button';
 import { AppIcon } from '@ui/Icon';
 import ThemedText from '@ui/ThemedText';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useClinicalEmpathyTheme } from 'constants/clinicalEmpathy';
 import { useBreakpoint } from 'hooks/useBreakpoint';
@@ -125,7 +125,7 @@ export default function PatientVitalsOverview({
   onSelectMetric,
   onLogVitals,
 }: PatientVitalsOverviewProps) {
-  const { colors, radii, spacing, sizes } = useAppTheme();
+  const { colors, radii, spacing } = useAppTheme();
   const ce = useClinicalEmpathyTheme();
   const { isDesktop } = useBreakpoint();
 
@@ -188,98 +188,97 @@ export default function PatientVitalsOverview({
   );
 
   return (
-    <View style={{ gap: spacing.lg }}>
-      {/* Plain-Language Health Insights Banner */}
+    <View style={{ gap: spacing['2xl'] }}>
+      {/* Plain-Language Health Takeaways */}
       {insights.length > 0 ? (
-        <View style={{ gap: spacing.sm }}>
-          <ThemedText variant="h3" color="text">
+        <View style={{ gap: spacing.md }}>
+          <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
             Health Takeaways
           </ThemedText>
-          {insights.slice(0, 3).map((insight) => {
-            const tone = mapUrgencyToBadgeTone(insight.severity);
-            const statusText = mapUrgencyToStatusLabel(insight.severity);
-            const isRoutine = insight.severity === 'routine';
-            const isWarning = insight.severity === 'warning';
-            const isUrgent = insight.severity === 'urgent' || insight.severity === 'emergency';
+          <View style={[isDesktop ? styles.insightsGridDesktop : undefined, { gap: spacing.md }]}>
+            {insights.slice(0, 3).map((insight) => {
+              const tone = mapUrgencyToBadgeTone(insight.severity);
+              const statusText = mapUrgencyToStatusLabel(insight.severity);
+              const isRoutine = insight.severity === 'routine';
+              const isWarning = insight.severity === 'warning';
+              const isUrgent = insight.severity === 'urgent' || insight.severity === 'emergency';
 
-            const bg = isRoutine
-              ? colors.successBg
-              : isWarning
-                ? colors.warningBg
-                : isUrgent
-                  ? colors.urgentBg
-                  : colors.infoBg;
-            const border = isRoutine
-              ? colors.successBorder
-              : isWarning
-                ? colors.warningBorder
-                : isUrgent
-                  ? colors.urgentBorder
-                  : colors.infoBorder;
-            const fg = isRoutine
-              ? colors.successText
-              : isWarning
-                ? colors.warningText
-                : isUrgent
-                  ? colors.urgentText
-                  : colors.infoText;
+              const bg = isRoutine
+                ? colors.successBg
+                : isWarning
+                  ? colors.warningBg
+                  : isUrgent
+                    ? colors.urgentBg
+                    : colors.infoBg;
+              const fg = isRoutine
+                ? colors.successText
+                : isWarning
+                  ? colors.warningText
+                  : isUrgent
+                    ? colors.urgentText
+                    : colors.infoText;
 
-            return (
-              <Pressable
-                key={insight.id}
-                onPress={insight.metric ? () => onSelectMetric(insight.metric!) : undefined}
-                disabled={!insight.metric}
-                accessibilityRole={insight.metric ? 'button' : 'text'}
-                style={({ pressed }) => [
-                  styles.insightCard,
-                  {
-                    backgroundColor: bg,
-                    borderColor: border,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    gap: spacing.xs,
-                    opacity: pressed && insight.metric ? 0.86 : 1,
-                  },
-                ]}
-              >
-                <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                  <View style={[styles.rowCenter, { gap: spacing.xs, flex: 1 }]}>
-                    <AppIcon
-                      name={isRoutine ? 'checkCircle' : isUrgent ? 'alert' : 'info'}
-                      size={sizes.iconSm}
-                      color={fg}
-                    />
-                    <ThemedText variant="bodyBold" style={{ color: fg, flex: 1 }}>
+              return (
+                <Pressable
+                  key={insight.id}
+                  onPress={insight.metric ? () => onSelectMetric(insight.metric!) : undefined}
+                  disabled={!insight.metric}
+                  accessibilityRole={insight.metric ? 'button' : 'text'}
+                  style={({ pressed }) => [
+                    styles.insightCard,
+                    {
+                      backgroundColor: bg,
+                      borderRadius: radii.xl,
+                      padding: spacing.lg,
+                      gap: spacing.xs,
+                      opacity: pressed && insight.metric ? 0.86 : 1,
+                      ...(isDesktop ? { flex: 1, minWidth: 260 } : {}),
+                    },
+                  ]}
+                >
+                  <View style={[styles.rowBetween, { gap: spacing.sm }]}>
+                    <ThemedText
+                      variant="body"
+                      style={[editorialType.rowTitle, { color: fg, flex: 1 }]}
+                    >
                       {insight.title}
                     </ThemedText>
+                    <Badge label={statusText} tone={tone} size="sm" />
                   </View>
-                  <Badge label={statusText} tone={tone} size="sm" />
-                </View>
-                <ThemedText variant="small" color="textSecondary" style={styles.lineHeightBody}>
-                  {insight.description}
-                </ThemedText>
-                {insight.metric ? (
-                  <View style={[styles.rowCenter, { gap: spacing.xs, marginTop: spacing.xxs }]}>
-                    <ThemedText variant="captionBold" color="primaryText">
-                      View {PATIENT_METRIC_META[insight.metric]?.shortLabel ?? 'Metric'} Trend
-                    </ThemedText>
-                    <AppIcon name="forward" size={14} color={colors.primaryText} />
-                  </View>
-                ) : null}
-              </Pressable>
-            );
-          })}
+                  <ThemedText
+                    variant="small"
+                    color="textSecondary"
+                    style={editorialType.subtitle}
+                  >
+                    {insight.description}
+                  </ThemedText>
+                  {insight.metric ? (
+                    <View style={[styles.rowCenter, { gap: spacing.xs, marginTop: spacing.xs }]}>
+                      <ThemedText
+                        variant="caption"
+                        color="primaryText"
+                        style={editorialType.actionLabel}
+                      >
+                        View {PATIENT_METRIC_META[insight.metric]?.shortLabel ?? 'Metric'} Trend
+                      </ThemedText>
+                      <AppIcon name="forward" size={14} color={colors.primaryText} />
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       ) : null}
 
-      {/* KPI Sparkline Bento Grid */}
-      <View style={{ gap: spacing.sm }}>
+      {/* KPI Sparkline Tonal Bento Grid */}
+      <View style={{ gap: spacing.md }}>
         <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-          <ThemedText variant="h3" color="text">
+          <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
             Your Vital Snapshots
           </ThemedText>
-          <ThemedText variant="caption" color="textMuted">
-            Tap any card for trends
+          <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+            Tap any metric for trends
           </ThemedText>
         </View>
 
@@ -309,43 +308,34 @@ export default function PatientVitalsOverview({
                 accessibilityLabel={`${meta.label} snapshot`}
                 style={({ pressed }) => [
                   styles.bentoCard,
-                  ce.elevation.card,
                   {
                     width: isDesktop ? '48.8%' : '100%',
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
+                    backgroundColor: colors.surfaceSubtle,
                     borderRadius: radii.xl,
-                    padding: spacing.md,
-                    gap: spacing.sm,
+                    padding: spacing.lg,
+                    gap: spacing.md,
                     opacity: pressed ? 0.88 : 1,
                   },
                 ]}
               >
                 <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                  <View style={[styles.rowCenter, { gap: spacing.xs, flex: 1 }]}>
-                    <View
-                      style={[
-                        styles.iconCircle,
-                        {
-                          backgroundColor: hasData ? colors.primaryLight : colors.surfaceSubtle,
-                          borderRadius: radii.md,
-                        },
-                      ]}
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <ThemedText
+                      variant="body"
+                      color="text"
+                      style={editorialType.rowTitle}
+                      numberOfLines={1}
                     >
-                      <AppIcon
-                        name={meta.icon}
-                        size={sizes.iconSm}
-                        color={hasData ? colors.primaryText : colors.textMuted}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <ThemedText variant="bodyBold" color="text" numberOfLines={1}>
-                        {meta.label}
-                      </ThemedText>
-                      <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-                        {latestReading ? formatShortDate(latestReading.recordedAt) : meta.targetHint}
-                      </ThemedText>
-                    </View>
+                      {meta.label}
+                    </ThemedText>
+                    <ThemedText
+                      variant="caption"
+                      color="textMuted"
+                      style={editorialType.metricLabel}
+                      numberOfLines={1}
+                    >
+                      {latestReading ? formatShortDate(latestReading.recordedAt) : meta.targetHint}
+                    </ThemedText>
                   </View>
 
                   {evaluation ? (
@@ -359,11 +349,15 @@ export default function PatientVitalsOverview({
 
                 <View style={[styles.rowBetween, { alignItems: 'flex-end', gap: spacing.sm }]}>
                   <View style={[styles.rowBaseline, { gap: spacing.xs }]}>
-                    <ThemedText variant="h1" color="text">
+                    <ThemedText variant="h1" color="text" style={editorialType.metricValue}>
                       {displayVal}
                     </ThemedText>
                     {hasData && meta.unit && meta.key !== 'sleepDurationMinutes' ? (
-                      <ThemedText variant="small" color="textSecondary">
+                      <ThemedText
+                        variant="small"
+                        color="textSecondary"
+                        style={editorialType.subtitle}
+                      >
                         {meta.unit}
                       </ThemedText>
                     ) : null}
@@ -379,8 +373,18 @@ export default function PatientVitalsOverview({
                   />
                 </View>
 
-                <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                  <ThemedText variant="caption" color="textSecondary">
+                <View
+                  style={[
+                    styles.rowBetween,
+                    styles.cardFooterRow,
+                    { borderTopColor: colors.borderLight, paddingTop: spacing.sm, gap: spacing.sm },
+                  ]}
+                >
+                  <ThemedText
+                    variant="caption"
+                    color="textSecondary"
+                    style={editorialType.metricLabel}
+                  >
                     {hasData
                       ? stats.inRangePercent !== null
                         ? `${stats.inRangePercent}% in target (${stats.count} ${stats.count === 1 ? 'entry' : 'entries'})`
@@ -388,7 +392,11 @@ export default function PatientVitalsOverview({
                       : 'Tap to log a reading'}
                   </ThemedText>
                   <View style={[styles.rowCenter, { gap: spacing.xxs }]}>
-                    <ThemedText variant="captionBold" color="primaryText">
+                    <ThemedText
+                      variant="caption"
+                      color="primaryText"
+                      style={editorialType.actionLabel}
+                    >
                       {hasData ? 'Trends' : 'Log'}
                     </ThemedText>
                     <AppIcon name="forward" size={13} color={colors.primaryText} />
@@ -406,27 +414,27 @@ export default function PatientVitalsOverview({
           style={[
             styles.specialCard,
             {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
+              backgroundColor: colors.surfaceSubtle,
               borderRadius: radii.xl,
-              padding: spacing.md,
+              padding: spacing.lg,
               gap: spacing.md,
             },
           ]}
         >
           <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-            <View style={[styles.rowCenter, { gap: spacing.xs }]}>
-              <AppIcon name="trendingUp" size={sizes.iconMd} color={colors.primaryText} />
-              <ThemedText variant="h3" color="text">
-                Growth & Vision Checks
-              </ThemedText>
-            </View>
+            <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
+              Growth & Vision Checks
+            </ThemedText>
             <Badge label="Clinic Checkup" tone="info" size="sm" />
           </View>
 
           {hasPediatricGrowth && latestGrowth ? (
             <View style={{ gap: spacing.xs }}>
-              <ThemedText variant="smallBold" color="textSecondary">
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                style={editorialType.subtitle}
+              >
                 Child Growth Measurements ({formatShortDate(latestGrowth.recordedAt)})
               </ThemedText>
               <View style={[styles.chipRow, { gap: spacing.sm }]}>
@@ -438,56 +446,63 @@ export default function PatientVitalsOverview({
                   />
                 ) : null}
                 {latestGrowth.zScoreWeightForAge !== undefined ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Weight Z: {latestGrowth.zScoreWeightForAge.toFixed(2)}
                   </ThemedText>
                 ) : null}
                 {latestGrowth.headCircumferenceCm !== undefined ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Head: {latestGrowth.headCircumferenceCm} cm
                   </ThemedText>
                 ) : null}
                 {latestGrowth.midUpperArmCircumferenceCm !== undefined ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Arm (MUAC): {latestGrowth.midUpperArmCircumferenceCm} cm
                   </ThemedText>
                 ) : null}
                 {latestGrowth.bodyLengthCm !== undefined ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Length: {latestGrowth.bodyLengthCm} cm
                   </ThemedText>
                 ) : null}
               </View>
               {latestGrowth.zScoreWeightForAge !== undefined ? (
-                <Button
-                  label="View Growth Curve"
-                  variant="secondary"
-                  size="sm"
-                  icon="trendingUp"
+                <Pressable
                   onPress={() => onSelectMetric('zScoreWeightForAge')}
-                />
+                  accessibilityRole="button"
+                  style={[styles.rowCenter, { gap: spacing.xs, paddingTop: spacing.xs }]}
+                >
+                  <ThemedText variant="caption" color="primaryText" style={editorialType.actionLabel}>
+                    View Growth Curve
+                  </ThemedText>
+                  <AppIcon name="forward" size={14} color={colors.primaryText} />
+                </Pressable>
               ) : null}
             </View>
           ) : null}
 
           {hasVisionAcuity && latestVision ? (
             <View style={{ gap: spacing.xs }}>
-              <ThemedText variant="smallBold" color="textSecondary">
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                style={editorialType.subtitle}
+              >
                 Latest Vision Screening ({formatShortDate(latestVision.recordedAt)})
               </ThemedText>
               <View style={[styles.chipRow, { gap: spacing.md }]}>
                 {latestVision.visualAcuityLeft ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Left Eye: {latestVision.visualAcuityLeft}
                   </ThemedText>
                 ) : null}
                 {latestVision.visualAcuityRight ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Right Eye: {latestVision.visualAcuityRight}
                   </ThemedText>
                 ) : null}
                 {latestVision.visionBothEyes ? (
-                  <ThemedText variant="small" color="text">
+                  <ThemedText variant="small" color="text" style={editorialType.subtitle}>
                     Both Eyes: {latestVision.visionBothEyes}
                   </ThemedText>
                 ) : null}
@@ -501,25 +516,20 @@ export default function PatientVitalsOverview({
 }
 
 const styles = StyleSheet.create({
-  insightCard: {
-    borderWidth: 1,
+  insightsGridDesktop: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
+  insightCard: {},
   bentoGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
   },
-  bentoCard: {
-    borderWidth: 1,
+  bentoCard: {},
+  cardFooterRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  iconCircle: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  specialCard: {
-    borderWidth: 1,
-  },
+  specialCard: {},
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -537,8 +547,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-  },
-  lineHeightBody: {
-    lineHeight: 19,
   },
 });

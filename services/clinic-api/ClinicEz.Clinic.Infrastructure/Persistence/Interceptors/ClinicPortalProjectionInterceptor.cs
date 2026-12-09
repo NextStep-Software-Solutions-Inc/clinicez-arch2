@@ -119,6 +119,7 @@ public sealed class ClinicPortalProjectionInterceptor : SaveChangesInterceptor
                 TenantId = settings.TenantId,
                 FacilityId = settings.ClinicId,
                 IsJoinEnabled = settings.IsJoinEnabled,
+                IsMembersOnly = settings.IsMembersOnly,
                 JoinCode = settings.JoinCode,
                 JoinCodeExpiresAtUtc = settings.JoinCodeExpiresAt,
                 FacilityAddress = settings.LetterheadAddress,

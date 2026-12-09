@@ -28,6 +28,13 @@ import {
   Icon,
 } from '@ui';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import {
+  ClinicOnboardingChecklistCard,
+  isTourSampleId,
+  SAMPLE_CLINIC_QUEUE_ITEMS,
+  SAMPLE_CLINIC_QUEUE_METRICS,
+} from '../../components/tour';
 import { theme } from '@constants/theme';
 import { PERMISSIONS } from '@constants/permissions';
 import { useAuth, usePermission } from '@context/AuthContext';
@@ -518,6 +525,8 @@ export default function DashboardScreen({
 
   const [metrics, setMetrics] = useState<QueueMetrics | null>(null);
   const [queue, setQueue] = useState<PatientQueueItem[] | null>(null);
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<ClinicAnalytics | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
@@ -1509,8 +1518,22 @@ export default function DashboardScreen({
     loadMetrics();
   };
 
+  const displayQueue = useMemo(() => {
+    if (isTourSample && (!queue || queue.length === 0)) {
+      return SAMPLE_CLINIC_QUEUE_ITEMS;
+    }
+    return queue;
+  }, [isTourSample, queue]);
+
+  const displayMetrics = useMemo(() => {
+    if (isTourSample && (!metrics || metrics.totalCheckedIn === 0)) {
+      return SAMPLE_CLINIC_QUEUE_METRICS;
+    }
+    return metrics;
+  }, [isTourSample, metrics]);
+
   const queueCounts = useMemo(() => {
-    const items = queue ?? [];
+    const items = displayQueue ?? [];
     const count = (status: QueueStatus) => items.filter((q) => q.status === status).length;
     return {
       ALL: items.length,
@@ -1522,10 +1545,10 @@ export default function DashboardScreen({
       NoShow: count('NoShow'),
       Completed: items.filter((q) => q.status === 'Completed' || q.status === 'DischargedNonDoctor').length,
     };
-  }, [queue]);
+  }, [displayQueue]);
 
   const filteredQueue = useMemo(() => {
-    const list = (queue ?? []).filter((item) => {
+    const list = (displayQueue ?? []).filter((item) => {
       if (queueFilter === 'ALL') return true;
       if (queueFilter === 'Completed') {
         return item.status === 'Completed' || item.status === 'DischargedNonDoctor';
@@ -1554,7 +1577,7 @@ export default function DashboardScreen({
       });
     }
     return list;
-  }, [queue, queueFilter]);
+  }, [displayQueue, queueFilter]);
 
   const reportTitle: Record<ReportType, string> = {
     DAILY_EOD: 'Daily end-of-day report',
@@ -1697,12 +1720,13 @@ export default function DashboardScreen({
   // Tab: live queue
   // ------------------------------------------------------------------
   const renderQueue = () => {
-    const showSkeleton = loading && !queue;
-    const maxFlow = Math.max(metrics?.totalCheckedIn ?? 0, 1);
-    const completionRate = metrics ? (metrics.completedToday / maxFlow) * 100 : 0;
+    const showSkeleton = loading && !displayQueue;
+    const maxFlow = Math.max(displayMetrics?.totalCheckedIn ?? 0, 1);
+    const completionRate = displayMetrics ? (displayMetrics.completedToday / maxFlow) * 100 : 0;
 
     return (
       <View style={styles.section}>
+        <ClinicOnboardingChecklistCard />
         <View style={statRowStyle}>
           {showSkeleton ? (
             <>
@@ -1711,37 +1735,37 @@ export default function DashboardScreen({
               <SkeletonStat style={styles.statItem} />
               <SkeletonStat style={styles.statItem} />
             </>
-          ) : metrics ? (
+          ) : displayMetrics ? (
             <>
-              <StatCard compact={isCompactPhone} style={statItemFourStyle} label="In queue" value={metrics.inQueue} icon="clock" />
+              <StatCard compact={isCompactPhone} style={statItemFourStyle} label="In queue" value={displayMetrics.inQueue} icon="clock" />
               <StatCard
                 compact={isCompactPhone}
                 style={statItemFourStyle}
                 label="Urgent"
-                value={metrics.urgentTriage}
+                value={displayMetrics.urgentTriage}
                 icon="alert"
-                valueColor={metrics.urgentTriage > 0 ? theme.colors.emergency : undefined}
+                valueColor={displayMetrics.urgentTriage > 0 ? theme.colors.emergency : undefined}
               />
               <StatCard
                 compact={isCompactPhone}
                 style={statItemFourStyle}
                 label="Completed today"
-                value={metrics.completedToday}
+                value={displayMetrics.completedToday}
                 icon="checkCircle"
-                valueColor={metrics.completedToday > 0 ? theme.colors.success : undefined}
+                valueColor={displayMetrics.completedToday > 0 ? theme.colors.success : undefined}
               />
-              <StatCard compact={isCompactPhone} style={statItemFourStyle} label="Checked in today" value={metrics.totalCheckedIn} icon="patients" />
+              <StatCard compact={isCompactPhone} style={statItemFourStyle} label="Checked in today" value={displayMetrics.totalCheckedIn} icon="patients" />
             </>
           ) : null}
         </View>
 
-        {metrics ? (
+        {displayMetrics ? (
           <Card style={isCompactPhone ? styles.compactProgressCard : undefined}>
             <CardContent style={styles.progressBlock}>
               <View style={styles.rowBetween}>
                 <ThemedText variant={isCompactPhone ? 'smallBold' : 'bodyBold'}>Visits completed</ThemedText>
                 <ThemedText variant={isCompactPhone ? 'caption' : 'small'} color={theme.colors.textSecondary}>
-                  {metrics.completedToday} of {metrics.totalCheckedIn} checked in
+                  {displayMetrics.completedToday} of {displayMetrics.totalCheckedIn} checked in
                 </ThemedText>
               </View>
               <ProgressBar
@@ -1763,7 +1787,7 @@ export default function DashboardScreen({
         ) : null}
 
         <View style={styles.queueActionsRow}>
-          <View style={styles.queueFilterWrap}>
+          <TourTarget id="clinic.queue.filters" style={styles.queueFilterWrap}>
             <Tabs<QueueFilter>
               variant="segmented"
               size="sm"
@@ -1781,12 +1805,13 @@ export default function DashboardScreen({
                 { value: 'Completed', label: 'Completed', count: queueCounts.Completed },
               ]}
             />
-          </View>
+          </TourTarget>
         </View>
 
+        <TourTarget id="clinic.queue.list" style={styles.section}>
         {showSkeleton ? (
           <LoadingBlock rows={4} />
-        ) : queueError && !queue ? (
+        ) : queueError && !displayQueue ? (
           <ErrorState title="Unable to load the queue" message={queueError} onRetry={retry} />
         ) : filteredQueue.length === 0 ? (
           <Card>
@@ -1852,7 +1877,8 @@ export default function DashboardScreen({
             const canLaunchScreening = !isTerminal && item.visitType === 'PreventiveHealthAssessment';
 
             return (
-              <Card key={item.id}>
+              <View key={item.id} pointerEvents={isTourSampleId(item.id) ? 'none' : 'auto'}>
+                <Card>
                 <CardContent style={styles.queueItem}>
                   <View style={styles.queueHeader}>
                     <View style={styles.queueIdentityRow}>
@@ -2152,9 +2178,11 @@ export default function DashboardScreen({
                   ) : null}
                 </CardContent>
               </Card>
+              </View>
             );
           })
         )}
+        </TourTarget>
       </View>
     );
   };
@@ -4934,17 +4962,19 @@ export default function DashboardScreen({
         scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
-        <Tabs<DashboardTab>
-          variant="underline"
-          accessibilityLabel="Dashboard sections"
-          value={activeTab}
-          onChange={setActiveTab}
-          options={[
-            { value: 'QUEUE', label: 'Live queue', icon: 'clock' },
-            { value: 'ANALYTICS', label: 'Analytics', icon: 'chart' },
-            { value: 'REPORTS', label: 'Reports', icon: 'file' },
-          ]}
-        />
+        <TourTarget id="clinic.dashboard.tabs">
+          <Tabs<DashboardTab>
+            variant="underline"
+            accessibilityLabel="Dashboard sections"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { value: 'QUEUE', label: 'Live queue', icon: 'clock' },
+              { value: 'ANALYTICS', label: 'Analytics', icon: 'chart' },
+              { value: 'REPORTS', label: 'Reports', icon: 'file' },
+            ]}
+          />
+        </TourTarget>
 
         {activeTab === 'QUEUE' ? renderQueue() : null}
         {activeTab === 'ANALYTICS' ? renderAnalytics() : null}

@@ -8,9 +8,14 @@ import type { PatientHealthPassDto } from '../../services/api/homeApi';
 export interface HealthPassCardProps {
   healthPass: PatientHealthPassDto;
   onViewCardPress: () => void;
+  onBloodTypePress?: () => void;
 }
 
-function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCardProps) {
+function HealthPassCardComponent({
+  healthPass,
+  onViewCardPress,
+  onBloodTypePress,
+}: HealthPassCardProps) {
   const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
 
   return (
@@ -20,15 +25,15 @@ function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCard
       end={{ x: 1, y: 1 }}
       style={[
         styles.card,
-        elevation.interactive,
+        elevation.card,
         {
           borderRadius: radii.xl,
-          padding: spacing.lg,
-          gap: spacing.md,
+          padding: spacing.base,
+          gap: spacing.sm,
         },
       ]}
     >
-      <View style={[styles.topRow, { gap: spacing.md }]}>
+      <View style={[styles.topRow, { gap: spacing.sm }]}>
         <View
           style={[
             styles.waveBadge,
@@ -38,14 +43,11 @@ function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCard
             },
           ]}
         >
-          <AppIcon name="nfc" size={18} color={colors.onPrimary} />
+          <AppIcon name="qrCode" size={18} color={colors.onPrimary} />
         </View>
         <View style={styles.brandStack}>
           <Text style={[typography.overline, { color: colors.healthPassMuted }]}>
-            CLINIC EZ
-          </Text>
-          <Text style={[typography.overline, { color: colors.onPrimary }]}>
-            HEALTH PASS
+            CLINIC EZ HEALTH PASS
           </Text>
         </View>
       </View>
@@ -75,8 +77,16 @@ function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCard
             </Text>
           </View>
 
-          <View
-            style={[
+          <Pressable
+            onPress={onBloodTypePress}
+            disabled={!onBloodTypePress}
+            accessibilityRole={onBloodTypePress ? 'button' : 'text'}
+            accessibilityLabel={
+              healthPass.bloodGroupDisplay
+                ? `Blood Type: ${healthPass.bloodGroupDisplay}`
+                : 'Add blood type in health profile'
+            }
+            style={({ pressed }) => [
               styles.bloodPill,
               {
                 backgroundColor: colors.glassPillBg,
@@ -85,17 +95,18 @@ function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCard
                 paddingHorizontal: spacing.md,
                 paddingVertical: spacing.xs,
                 gap: spacing.xs,
+                opacity: onBloodTypePress && pressed ? 0.78 : 1,
               },
             ]}
           >
             <AppIcon name="droplet" size={12} color={colors.mintAvatarBg} />
             <Text style={[typography.labelSm, { color: colors.healthPassMuted }]}>
-              Blood Group:{' '}
+              Blood Type:{' '}
               <Text style={[typography.labelSm, { color: colors.mintAvatarBg }]}>
-                {healthPass.bloodGroupDisplay ?? 'Unset'}
+                {healthPass.bloodGroupDisplay ?? 'Not added'}
               </Text>
             </Text>
-          </View>
+          </Pressable>
         </View>
       </View>
 
@@ -109,19 +120,19 @@ function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCard
         ]}
       >
         <View style={[styles.terminalHint, { gap: spacing.xs }]}>
-          <AppIcon name="qrCode" size={15} color={colors.healthPassMuted} />
+          <AppIcon name="shieldCheck" size={14} color={colors.healthPassMuted} />
           <Text
             numberOfLines={2}
             style={[typography.bodySm, styles.hintText, { color: colors.healthPassMuted }]}
           >
-            Present QR code for quick record transfer
+            Scan to share your records and skip clinic intake forms
           </Text>
         </View>
 
         <Pressable
           onPress={onViewCardPress}
           accessibilityRole="button"
-          accessibilityLabel="View Health Pass Card"
+          accessibilityLabel="Share Health Pass QR"
           style={({ pressed }) => [
             styles.viewCardBtn,
             {
@@ -134,7 +145,7 @@ function HealthPassCardComponent({ healthPass, onViewCardPress }: HealthPassCard
             },
           ]}
         >
-          <Text style={[typography.labelMd, { color: colors.primary }]}>View Card</Text>
+          <Text style={[typography.labelMd, { color: colors.primary }]}>Share QR</Text>
           <AppIcon name="forward" size={14} color={colors.primary} />
         </Pressable>
       </View>

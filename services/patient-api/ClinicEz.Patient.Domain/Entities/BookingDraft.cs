@@ -17,8 +17,12 @@ public sealed class BookingDraft : BaseEntity, ISyncable
 
     public DateOnly? PreferredDate { get; set; }
     public string? PreferredTime { get; set; }
+    public string AppointmentType { get; set; } = "InPerson";
     public string? Reason { get; set; }
+    public string? ChiefComplaint { get; set; }
     public string? Notes { get; set; }
+    public bool TermsAccepted { get; set; } = false;
+    public DateTime? TermsAcceptedAtUtc { get; set; }
     /// <summary>JSON array of ShareableFieldKey values the patient consents to share.</summary>
     public string ShareFieldsJson { get; set; } = "[]";
 

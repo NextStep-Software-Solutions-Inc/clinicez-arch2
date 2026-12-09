@@ -126,62 +126,52 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
     }
 
     [Fact]
-    public async Task SwitchToExempt_SetsPolicyAndStatus_EmitsPaymentCleared_AndLogsWormAudit()
+    public async Task SwitchToPostpaid_LogsWormAudit_AndGeneratesCallIdIfNull()
     {
         // Arrange
         var (handler, db, publisher) = CreateHandler();
-        var callId = Guid.NewGuid();
-        var (appointment, _) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Prepaid, status: TeleconsultPaymentStatus.Pending, callId: callId);
-
-        // Act
-        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
-
-        // Assert
-        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
-        result.CanAdmit.Should().BeTrue();
-
-        var updatedAppointment = await db.Appointments.FindAsync(appointment.Id);
-        updatedAppointment!.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        updatedAppointment.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
-
-        publisher.Received(1).Enqueue(
-            InteropTypes.CommsCallPaymentCleared,
-            Arg.Any<Party>(),
-            Arg.Any<Party>(),
-            callId,
-            Arg.Is<CommsCallPaymentClearedPayload>(p =>
-                p.CallId == callId &&
-                p.PaymentMethod == "PolicyExempt" &&
-                !p.IsEmergencyOverride));
-
-        var audit = await db.AuditEntries.SingleAsync(a => a.Action == "teleconsult.payment_policy.updated" && a.TargetEntityId == appointment.Id.ToString());
-        audit.Category.Should().Be(ClinicAuditCategories.Appointments);
-        audit.Description.Should().Contain("updated from Prepaid to Exempt");
-    }
-
-    [Fact]
-    public async Task SwitchToExempt_WhenCallIdIsNull_GeneratesCallId_AndEmitsPaymentCleared()
-    {
-        // Arrange
-        var (handler, db, publisher) = CreateHandler();
-        var (appointment, _) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Prepaid, callId: null);
+        var (appointment, _) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Prepaid, status: TeleconsultPaymentStatus.Pending, callId: null);
         appointment.CallId = null;
         await db.SaveChangesAsync();
 
         // Act
-        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
         result.CallId.Should().NotBeNull();
-        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        result.CanAdmit.Should().BeTrue();
 
-        publisher.Received(1).Enqueue(
+        var updatedAppointment = await db.Appointments.FindAsync(appointment.Id);
+        updatedAppointment!.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        updatedAppointment.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+
+        publisher.DidNotReceive().Enqueue(
             InteropTypes.CommsCallPaymentCleared,
             Arg.Any<Party>(),
             Arg.Any<Party>(),
-            result.CallId!.Value,
+            Arg.Any<Guid>(),
             Arg.Any<CommsCallPaymentClearedPayload>());
+
+        var audit = await db.AuditEntries.SingleAsync(a => a.Action == "teleconsult.payment_policy.updated" && a.TargetEntityId == appointment.Id.ToString());
+        audit.Category.Should().Be(ClinicAuditCategories.Appointments);
+        audit.Description.Should().Contain("updated from Prepaid to Postpaid");
+    }
+
+    [Fact]
+    public async Task UnsupportedPaymentPolicy_ThrowsBadRequestException()
+    {
+        // Arrange
+        var (handler, db, _) = CreateHandler();
+        var (appointment, _) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Prepaid);
+
+        // Act
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, (TeleconsultPaymentPolicy)2), CancellationToken.None);
+
+        // Assert
+        await act.Should().ThrowAsync<BadRequestException>()
+            .WithMessage("*Unsupported payment policy*");
     }
 
     [Fact]
@@ -231,7 +221,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
     {
         // Arrange
         var (handler, db, _) = CreateHandler();
-        var (appointment, _) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Exempt, status: TeleconsultPaymentStatus.Exempt, invoiceId: null);
+        var (appointment, _) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Postpaid, status: TeleconsultPaymentStatus.Pending, invoiceId: null);
 
         // Act
         var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Prepaid), CancellationToken.None);
@@ -239,7 +229,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         // Assert
         result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Prepaid);
         result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
-        result.CanAdmit.Should().BeFalse();
+        result.CanAdmit.Should().BeTrue();
 
         var updated = await db.Appointments.FindAsync(appointment.Id);
         updated!.InvoiceId.Should().NotBeNull();
@@ -257,7 +247,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         // Arrange
         var (handler, db, _) = CreateHandler();
         var existingInvoiceId = Guid.NewGuid();
-        var (appointment, patient) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Exempt, invoiceId: existingInvoiceId);
+        var (appointment, patient) = await SeedAppointmentAsync(db, policy: TeleconsultPaymentPolicy.Postpaid, invoiceId: existingInvoiceId);
 
         var existingInvoice = new Invoice
         {
@@ -341,7 +331,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var (appointment, _) = await SeedAppointmentAsync(db);
 
         // Act
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<ForbiddenException>()
@@ -364,10 +354,10 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var (appointment, _) = await SeedAppointmentAsync(db);
 
         // Act
-        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
-        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
     }
 
     [Fact]
@@ -386,10 +376,10 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var (appointment, _) = await SeedAppointmentAsync(db);
 
         // Act
-        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var result = await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
-        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
     }
 
     [Fact]
@@ -400,7 +390,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var nonExistentId = Guid.NewGuid();
 
         // Act
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(nonExistentId, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(nonExistentId, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<NotFoundException>()
@@ -415,7 +405,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var (appointment, _) = await SeedAppointmentAsync(db, isDeleted: true);
 
         // Act
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<NotFoundException>();
@@ -432,7 +422,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
             serviceType: "General Consultation");
 
         // Act
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<BadRequestException>()
@@ -449,7 +439,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var (appointment, _) = await SeedAppointmentAsync(db, clinicIdOverride: otherClinicId, tenantIdOverride: otherTenantId);
 
         // Act
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         // Assert
         await act.Should().ThrowAsync<NotFoundException>();
@@ -463,7 +453,7 @@ public sealed class UpdateTeleconsultPaymentPolicyTests
         var (appointment, _) = await SeedAppointmentAsync(db);
 
         // Execute command to generate WORM audit entry
-        await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        await handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointment.Id, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         var audit = await db.AuditEntries.SingleAsync(a => a.Action == "teleconsult.payment_policy.updated" && a.TargetEntityId == appointment.Id.ToString());
 

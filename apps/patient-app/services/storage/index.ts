@@ -1,6 +1,6 @@
-import type { IBlobStorage } from './blobStorage';
+import type { IBlobStorage } from './blobStorageShared';
 
-export * from './blobStorage';
+export * from './blobStorageShared';
 
 function resolveBlobStorage(): IBlobStorage {
   // If running in Bun test environment, use webBlobStorage

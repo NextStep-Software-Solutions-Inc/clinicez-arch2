@@ -18,7 +18,6 @@ public enum TeleconsultPaymentStatus
 {
     Pending = 0,
     Paid = 1,
-    Exempt = 2,
     Overridden = 3
 }
 

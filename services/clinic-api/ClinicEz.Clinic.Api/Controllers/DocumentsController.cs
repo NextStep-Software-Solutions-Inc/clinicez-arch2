@@ -13,6 +13,7 @@ using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Documents.Configuration;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 
@@ -121,6 +122,36 @@ public sealed class DocumentsController : ControllerBase
         }
 
         return File(pdfBytes, "application/pdf", $"ReferralLetter-{referral.ReferralNumber}.pdf");
+    }
+
+    [HttpPost("medical-certificates/{id:guid}/email")]
+    [HasPermission(ClinicPermissions.DocumentsRead)]
+    public async Task<ActionResult<ApiResponse<EmailDocumentsResponseDto>>> EmailMedicalCertificateCopy(
+        [FromRoute] Guid id,
+        [FromBody] EmailDocumentCopyRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var result = await _sender.Send(
+            new EmailDocumentCopyCommand(EmailDocumentKind.MedicalCertificate, id, request?.Wet, request?.IdempotencyKey),
+            ct);
+        return StatusCode(
+            StatusCodes.Status202Accepted,
+            ApiResponse<EmailDocumentsResponseDto>.Success(result, $"Email queued for sending to {result.RecipientEmail}."));
+    }
+
+    [HttpPost("referrals/{id:guid}/email")]
+    [HasPermission(ClinicPermissions.DocumentsRead)]
+    public async Task<ActionResult<ApiResponse<EmailDocumentsResponseDto>>> EmailReferralLetterCopy(
+        [FromRoute] Guid id,
+        [FromBody] EmailDocumentCopyRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var result = await _sender.Send(
+            new EmailDocumentCopyCommand(EmailDocumentKind.ReferralLetter, id, request?.Wet, request?.IdempotencyKey),
+            ct);
+        return StatusCode(
+            StatusCodes.Status202Accepted,
+            ApiResponse<EmailDocumentsResponseDto>.Success(result, $"Email queued for sending to {result.RecipientEmail}."));
     }
 
 

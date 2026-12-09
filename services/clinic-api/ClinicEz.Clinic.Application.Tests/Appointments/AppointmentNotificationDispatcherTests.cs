@@ -343,7 +343,7 @@ public sealed class AppointmentNotificationDispatcherTests
     }
 
     [Fact]
-    public async Task DispatchStaffNotificationAsync_WhenDoctorIdIsNull_SkipsNotification()
+    public async Task DispatchStaffNotificationAsync_WhenPreSlotHasNoDoctor_SkipsNotification()
     {
         // Arrange
         var (context, _, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
@@ -369,12 +369,229 @@ public sealed class AppointmentNotificationDispatcherTests
             patientRepo, settingsRepo, staffNotificationRepo, publisher, logger);
 
         // Act
-        await dispatcher.DispatchStaffNotificationAsync(appointment, "booked", CancellationToken.None);
+        await dispatcher.DispatchStaffNotificationAsync(
+            appointment, AppointmentNotificationDispatcher.StaffEventPreSlot, CancellationToken.None);
         await context.SaveChangesAsync();
 
         // Assert
         var notifications = await staffNotificationRepo.ToListAsync(staffNotificationRepo.Query());
         notifications.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DispatchStaffNotificationAsync_BookedInMultiStaffClinicWithReceptionist_HoldsDoctorUntilConfirmed()
+    {
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(context, sieve);
+        var staffNotificationRepo = TestDbHelper.CreateRepository<StaffNotification>(context, sieve);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(context, sieve);
+        var publisher = Substitute.For<IInteropPublisher>();
+        var logger = NullLogger<AppointmentNotificationDispatcher>.Instance;
+
+        var doctorId = Guid.NewGuid();
+        await settingsRepo.AddAsync(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            ClinicName = "Multi-Staff Clinic",
+            EnableStaffAppointmentNotifications = true
+        });
+        await staffRepo.AddAsync(new StaffMember
+        {
+            Id = doctorId,
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Elena",
+            LastName = "Mendoza",
+            Role = StaffRole.Doctor,
+            IsActive = true
+        });
+        await staffRepo.AddAsync(new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Ana",
+            LastName = "Santos",
+            Role = StaffRole.Receptionist,
+            IsActive = true
+        });
+        await staffRepo.AddAsync(new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Jose",
+            LastName = "Reyes",
+            Role = StaffRole.Admin,
+            IsActive = true
+        });
+        await context.SaveChangesAsync();
+
+        var appointment = new Appointment
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            PatientId = Guid.NewGuid(),
+            PatientName = "Maria Clara",
+            DoctorId = doctorId,
+            DoctorName = "Dr. Elena Mendoza",
+            ScheduledAt = new DateTime(2026, 12, 8, 9, 0, 0, DateTimeKind.Utc),
+            Status = AppointmentStatus.Pending
+        };
+
+        var dispatcher = new AppointmentNotificationDispatcher(
+            patientRepo, settingsRepo, staffNotificationRepo, publisher, logger, staffMemberRepository: staffRepo);
+
+        // Stage 1: initial Pending booking goes to Receptionist + Admin only; Doctor is NOT notified yet.
+        await dispatcher.DispatchStaffNotificationAsync(appointment, "booked", CancellationToken.None);
+        await context.SaveChangesAsync();
+
+        var stage1 = await staffNotificationRepo.ToListAsync(staffNotificationRepo.Query());
+        stage1.Should().HaveCount(2);
+        stage1.Should().Contain(n => n.RecipientRole == "Receptionist" && n.RecipientStaffId == null && n.Title == "New Appointment Request: Maria Clara");
+        stage1.Should().Contain(n => n.RecipientRole == "Admin" && n.RecipientStaffId == null);
+        stage1.Should().NotContain(n => n.RecipientRole == "Doctor" || n.RecipientStaffId == doctorId);
+
+        // Stage 2: once confirmed by front desk, Doctor receives Appointment Confirmed notification (idempotent).
+        appointment.Status = AppointmentStatus.Confirmed;
+        await dispatcher.DispatchStaffNotificationAsync(appointment, AppointmentNotificationDispatcher.StaffEventConfirmed, CancellationToken.None);
+        await context.SaveChangesAsync();
+        await dispatcher.DispatchStaffNotificationAsync(appointment, AppointmentNotificationDispatcher.StaffEventConfirmed, CancellationToken.None);
+        await context.SaveChangesAsync();
+
+        var doctorNotifs = await staffNotificationRepo.ToListAsync(staffNotificationRepo.Query(n => n.RecipientStaffId == doctorId));
+        doctorNotifs.Should().ContainSingle();
+        doctorNotifs[0].RecipientRole.Should().Be("Doctor");
+        doctorNotifs[0].SourceType.Should().Be("AppointmentConfirmed");
+        doctorNotifs[0].Title.Should().Be("Appointment Confirmed: Maria Clara");
+    }
+
+    [Fact]
+    public async Task DispatchStaffNotificationAsync_BookedInClinicWithNurseOnly_RoutesToNurseAndHoldsDoctor()
+    {
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(context, sieve);
+        var staffNotificationRepo = TestDbHelper.CreateRepository<StaffNotification>(context, sieve);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(context, sieve);
+        var publisher = Substitute.For<IInteropPublisher>();
+        var logger = NullLogger<AppointmentNotificationDispatcher>.Instance;
+
+        var doctorId = Guid.NewGuid();
+        await settingsRepo.AddAsync(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            ClinicName = "Nurse Triage Clinic",
+            EnableStaffAppointmentNotifications = true
+        });
+        await staffRepo.AddAsync(new StaffMember
+        {
+            Id = doctorId,
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Rafael",
+            LastName = "Cruz",
+            Role = StaffRole.Doctor,
+            IsActive = true
+        });
+        await staffRepo.AddAsync(new StaffMember
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Bea",
+            LastName = "Alonso",
+            Role = StaffRole.Nurse,
+            IsActive = true
+        });
+        await context.SaveChangesAsync();
+
+        var appointment = new Appointment
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            PatientId = Guid.NewGuid(),
+            PatientName = "Juan Dela Cruz",
+            DoctorId = doctorId,
+            DoctorName = "Dr. Rafael Cruz",
+            ScheduledAt = new DateTime(2026, 12, 8, 9, 0, 0, DateTimeKind.Utc),
+            Status = AppointmentStatus.Pending
+        };
+
+        var dispatcher = new AppointmentNotificationDispatcher(
+            patientRepo, settingsRepo, staffNotificationRepo, publisher, logger, staffMemberRepository: staffRepo);
+
+        await dispatcher.DispatchStaffNotificationAsync(appointment, "booked", CancellationToken.None);
+        await context.SaveChangesAsync();
+
+        var all = await staffNotificationRepo.ToListAsync(staffNotificationRepo.Query());
+        all.Should().ContainSingle();
+        all[0].RecipientRole.Should().Be("Nurse");
+        all[0].RecipientStaffId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DispatchStaffNotificationAsync_SoloDoctorAndSoloAdminClinic_NotifiesDoctorDirectlyWithoutDuplicate()
+    {
+        var (context, _, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
+        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
+        var settingsRepo = TestDbHelper.CreateRepository<FacilitySettings>(context, sieve);
+        var staffNotificationRepo = TestDbHelper.CreateRepository<StaffNotification>(context, sieve);
+        var staffRepo = TestDbHelper.CreateRepository<StaffMember>(context, sieve);
+        var publisher = Substitute.For<IInteropPublisher>();
+        var logger = NullLogger<AppointmentNotificationDispatcher>.Instance;
+
+        var soloDoctorId = Guid.NewGuid();
+        await settingsRepo.AddAsync(new FacilitySettings
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            ClinicName = "Solo Practice",
+            EnableStaffAppointmentNotifications = true
+        });
+        await staffRepo.AddAsync(new StaffMember
+        {
+            Id = soloDoctorId,
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            FirstName = "Claire",
+            LastName = "Reyes",
+            Role = StaffRole.Admin,
+            IsActive = true
+        });
+        await context.SaveChangesAsync();
+
+        var appointment = new Appointment
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = _clinicId,
+            TenantId = _tenantId,
+            PatientId = Guid.NewGuid(),
+            PatientName = "Clara Santos",
+            DoctorId = soloDoctorId,
+            DoctorName = "Dr. Claire Reyes",
+            ScheduledAt = new DateTime(2026, 12, 8, 9, 0, 0, DateTimeKind.Utc),
+            Status = AppointmentStatus.Pending
+        };
+
+        var dispatcher = new AppointmentNotificationDispatcher(
+            patientRepo, settingsRepo, staffNotificationRepo, publisher, logger, staffMemberRepository: staffRepo);
+
+        await dispatcher.DispatchStaffNotificationAsync(appointment, "booked", CancellationToken.None);
+        await context.SaveChangesAsync();
+
+        var all = await staffNotificationRepo.ToListAsync(staffNotificationRepo.Query());
+        all.Should().ContainSingle();
+        all[0].RecipientStaffId.Should().Be(soloDoctorId);
+        all[0].Title.Should().Be("New Appointment: Clara Santos");
     }
 
     [Fact]

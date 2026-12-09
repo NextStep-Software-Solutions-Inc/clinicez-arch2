@@ -12,7 +12,9 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
     public PatientDocumentRepository(ApplicationDbContext context) => _context = context;
 
     public Task<LabRequestSlip?> GetLabSlipAsync(Guid patientId, Guid requisitionId, CancellationToken cancellationToken = default) =>
-        _context.LabRequestSlips.FirstOrDefaultAsync(s => s.PatientId == patientId && s.RequisitionId == requisitionId, cancellationToken);
+        _context.LabRequestSlips.FirstOrDefaultAsync(
+            s => s.PatientId == patientId && (s.RequisitionId == requisitionId || s.Id == requisitionId),
+            cancellationToken);
 
     public async Task AddLabSlipAsync(LabRequestSlip slip, CancellationToken cancellationToken = default) =>
         await _context.LabRequestSlips.AddAsync(slip, cancellationToken);
@@ -26,7 +28,9 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
     public Task<PrescriptionDocument?> GetPrescriptionAsync(Guid patientId, Guid prescriptionId, CancellationToken cancellationToken = default) =>
         _context.PrescriptionDocuments
             .Include(p => p.Lines)
-            .FirstOrDefaultAsync(p => p.PatientId == patientId && p.PrescriptionId == prescriptionId, cancellationToken);
+            .FirstOrDefaultAsync(
+                p => p.PatientId == patientId && (p.PrescriptionId == prescriptionId || p.Id == prescriptionId),
+                cancellationToken);
 
     public async Task AddPrescriptionAsync(PrescriptionDocument prescription, CancellationToken cancellationToken = default) =>
         await _context.PrescriptionDocuments.AddAsync(prescription, cancellationToken);
@@ -34,6 +38,14 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
     public void RemovePrescriptionLines(IEnumerable<Prescription> lines) => _context.Prescriptions.RemoveRange(lines);
 
     public void AddPrescriptionLines(IEnumerable<Prescription> lines) => _context.Prescriptions.AddRange(lines);
+
+    public async Task<IReadOnlyList<Prescription>> GetPrescriptionLinesByIdsAsync(Guid patientId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0) return Array.Empty<Prescription>();
+        return await _context.Prescriptions
+            .Where(p => p.PatientId == patientId && ids.Contains(p.Id))
+            .ToListAsync(cancellationToken);
+    }
 
     public async Task<IReadOnlyList<PrescriptionDocument>> GetPrescriptionsAsync(Guid patientId, CancellationToken cancellationToken = default) =>
         await _context.PrescriptionDocuments.AsNoTracking()
@@ -69,7 +81,9 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
             .ToListAsync(cancellationToken);
 
     public Task<MedicalCertificate?> GetCertificateAsync(Guid patientId, Guid certificateId, CancellationToken cancellationToken = default) =>
-        _context.MedicalCertificates.FirstOrDefaultAsync(c => c.PatientId == patientId && c.CertificateId == certificateId, cancellationToken);
+        _context.MedicalCertificates.FirstOrDefaultAsync(
+            c => c.PatientId == patientId && (c.CertificateId == certificateId || c.Id == certificateId),
+            cancellationToken);
 
     public async Task AddCertificateAsync(MedicalCertificate certificate, CancellationToken cancellationToken = default) =>
         await _context.MedicalCertificates.AddAsync(certificate, cancellationToken);
@@ -80,6 +94,20 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
             .OrderByDescending(c => c.IssuedAt)
             .ToListAsync(cancellationToken);
 
+    public Task<ReferralLetter?> GetReferralLetterAsync(Guid patientId, Guid referralId, CancellationToken cancellationToken = default) =>
+        _context.ReferralLetters.FirstOrDefaultAsync(
+            r => r.PatientId == patientId && (r.ReferralId == referralId || r.Id == referralId),
+            cancellationToken);
+
+    public async Task AddReferralLetterAsync(ReferralLetter referralLetter, CancellationToken cancellationToken = default) =>
+        await _context.ReferralLetters.AddAsync(referralLetter, cancellationToken);
+
+    public async Task<IReadOnlyList<ReferralLetter>> GetReferralLettersAsync(Guid patientId, CancellationToken cancellationToken = default) =>
+        await _context.ReferralLetters.AsNoTracking()
+            .Where(r => r.PatientId == patientId)
+            .OrderByDescending(r => r.IssuedAt)
+            .ToListAsync(cancellationToken);
+
     public async Task<PatientChangeSet> GetChangesAsync(Guid patientId, DateTime? since, int take, CancellationToken cancellationToken = default)
     {
         var floor = since ?? DateTime.MinValue;
@@ -88,6 +116,7 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
         var prescriptions = _context.PrescriptionDocuments.AsNoTracking().Where(p => p.PatientId == patientId);
         var reports = _context.LabResultReports.AsNoTracking().Where(r => r.PatientId == patientId);
         var certificates = _context.MedicalCertificates.AsNoTracking().Where(c => c.PatientId == patientId);
+        var referrals = _context.ReferralLetters.AsNoTracking().Where(r => r.PatientId == patientId);
         var grants = _context.PatientAccessGrants.AsNoTracking().Where(g => g.PatientId == patientId);
         var notifications = _context.Notifications.AsNoTracking().Where(n => n.PatientId == patientId);
 
@@ -99,6 +128,7 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
             await BoundaryAsync(prescriptions, floor, take, cancellationToken),
             await BoundaryAsync(reports, floor, take, cancellationToken),
             await BoundaryAsync(certificates, floor, take, cancellationToken),
+            await BoundaryAsync(referrals, floor, take, cancellationToken),
             await BoundaryAsync(grants, floor, take, cancellationToken),
             await BoundaryAsync(notifications, floor, take, cancellationToken)
         };
@@ -108,6 +138,7 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
         var prescriptionRows = await ChangedAsync(prescriptions.Include(p => p.Lines), floor, ceiling, cancellationToken);
         var reportRows = await ChangedAsync(reports.Include(r => r.Observations), floor, ceiling, cancellationToken);
         var certificateRows = await ChangedAsync(certificates, floor, ceiling, cancellationToken);
+        var referralRows = await ChangedAsync(referrals, floor, ceiling, cancellationToken);
         var grantRows = await ChangedAsync(grants, floor, ceiling, cancellationToken);
         var notificationRows = await ChangedAsync(notifications, floor, ceiling, cancellationToken);
 
@@ -115,12 +146,12 @@ public sealed class PatientDocumentRepository : IPatientDocumentRepository
             {
                 floor,
                 slipRows.MaxOrDefault(), prescriptionRows.MaxOrDefault(), reportRows.MaxOrDefault(),
-                certificateRows.MaxOrDefault(), grantRows.MaxOrDefault(), notificationRows.MaxOrDefault()
+                certificateRows.MaxOrDefault(), referralRows.MaxOrDefault(), grantRows.MaxOrDefault(), notificationRows.MaxOrDefault()
             }.Max();
 
         return new PatientChangeSet(
             slipRows, prescriptionRows, reportRows, certificateRows, grantRows, notificationRows,
-            cursor, HasMore: ceiling is not null);
+            cursor, HasMore: ceiling is not null, ReferralLetters: referralRows);
     }
 
     private static async Task<DateTime?> BoundaryAsync<T>(IQueryable<T> query, DateTime floor, int take, CancellationToken ct)

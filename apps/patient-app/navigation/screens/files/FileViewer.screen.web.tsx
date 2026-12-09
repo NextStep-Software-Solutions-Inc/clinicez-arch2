@@ -7,6 +7,7 @@ import Card from '@ui/Card';
 import Button from '@ui/Button';
 import { AppIcon } from '@ui/Icon';
 import { useAuth as useClerkAuth } from '@clerk/expo';
+import { useAuth } from '../../../contexts/AuthContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useDocumentTypes } from '../../../hooks/useDocumentTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,12 +33,15 @@ import type { FilesScreenProps } from './navigationTypes';
 import FileDetailsModal from '../../../components/files/FileDetailsModal';
 import { dialog } from '@utils/dialog';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { useScreenLayout } from '../../../hooks/useScreenLayout';
 
 export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileViewerScreen'>) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
+  const layout = useScreenLayout();
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
-  const { getToken, isLoaded } = useClerkAuth();
+  const { getToken, isLoaded, isSignedIn } = useClerkAuth();
+  const { isSessionExpired, startReauth } = useAuth();
   const getTokenRef = useRef(getToken);
   getTokenRef.current = getToken;
   const { fileId } = route.params;
@@ -136,7 +140,7 @@ export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileVie
         }
       }
     },
-    [fileId, isLoaded, patientId]
+    [fileId, isLoaded, isSignedIn, patientId]
   );
 
   const handleRetry = useCallback(() => {
@@ -273,13 +277,14 @@ export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileVie
 
   if (error) {
     return (
-      <View style={[styles.center, { backgroundColor: colors.background, padding: spacing.xl, gap: spacing.lg }]}>
+      <View style={[styles.center, { backgroundColor: colors.background, paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing.xl, gap: spacing.lg }]}>
         <AppIcon name="alert" size={sizes.avatarMd} color="emergency" />
         <ThemedText variant="h3">Unable to open preview</ThemedText>
         <ThemedText variant="body" color="textMuted" style={[styles.textCenter, { maxWidth: 500 }]}>
           {error}
         </ThemedText>
         <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.sm }}>
+          {isSessionExpired ? <Button label="Sign in" onPress={startReauth} /> : null}
           <Button label="Try again" variant="outline" loading={isRetrying} onPress={handleRetry} />
         </View>
       </View>
@@ -329,7 +334,7 @@ export default function FileViewerScreenWeb({ route }: FilesScreenProps<'FileVie
             })}
           </View>
         ) : (
-          <View style={[styles.center, { padding: spacing.xl }]}>
+          <View style={[styles.center, { paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing.xl }]}>
             <Card
               padding="lg"
               elevation="md"

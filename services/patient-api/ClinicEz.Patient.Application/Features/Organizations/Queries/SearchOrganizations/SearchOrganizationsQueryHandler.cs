@@ -37,7 +37,9 @@ public sealed class SearchOrganizationsQueryHandler
                     o.LogoUrl, o.CoverImageUrl, o.AddressHint,
                     o.FeaturedScore, o.ActiveMemberCount,
                     o.RequiredShareFieldsJson, o.RolesJson,
-                    membership?.Status.ToString()
+                    membership?.Status.ToString(),
+                    o.Latitude,
+                    o.Longitude
                 );
             }).ToList().AsReadOnly(),
             total, request.Skip, request.Take);

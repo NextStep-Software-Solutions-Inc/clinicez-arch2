@@ -66,9 +66,19 @@ public sealed class FacilityHeartbeatHandler(
             await provisioningPublisher.StageDirectoryUpdateAsync(tenant, facility, ct);
         }
 
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+        var wasOfflineOnPrem = facility.FacilityType == FacilityType.Clinic
+            && facility.DeploymentMode == Domain.Entities.FacilityDeploymentMode.OnPremise
+            && (!facility.LastSeenAt.HasValue || (nowUtc - facility.LastSeenAt.Value) > TimeSpan.FromMinutes(45));
+
         var version = payload.AppVersion.Trim();
-        facility.LastSeenAt = timeProvider.GetUtcNow().UtcDateTime;
+        facility.LastSeenAt = nowUtc;
         facility.AppVersion = version.Length == 0 ? null : version[..Math.Min(version.Length, MaxVersionLength)];
+
+        if (!hasDrift && wasOfflineOnPrem && tenant is not null)
+        {
+            await provisioningPublisher.StageDirectoryUpdateAsync(tenant, facility, ct);
+        }
 
         await dbContext.SaveChangesAsync(ct);
     }

@@ -12,4 +12,5 @@ public sealed record CreatePatientCommand(
     string? Sex,
     DateOnly? DateOfBirth,
     string? Nationality,
-    IReadOnlyList<string>? VerifiedEmails = null) : IRequest<Guid>;
+    IReadOnlyList<string>? VerifiedEmails = null,
+    string? Email = null) : IRequest<Guid>;

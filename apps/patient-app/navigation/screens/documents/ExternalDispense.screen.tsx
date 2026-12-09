@@ -1,21 +1,21 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
 import { eq } from 'drizzle-orm';
 import ThemedText from '@ui/ThemedText';
-import Card from '@ui/Card';
 import Badge from '@ui/Badge';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
 import Input from '@ui/Input';
-import { Skeleton } from '@ui/Skeleton';
+import { AppIcon } from '@ui/Icon';
+import { MotionCardEnter } from '@ui/Motion';
+import { SkeletonCard } from '@ui/Skeleton';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from 'components/discovery/DetailUiParts';
 import { dialog } from '@utils/dialog';
 import { db } from '@db/index';
 import { inboxPrescriptions, type InboxPrescription } from '@db/schema/inboxPrescriptions';
-import Screen from 'components/layout/Screen';
 import PickedFileRow from 'components/documents/PickedFileRow';
-import { useAppTheme } from 'contexts/ThemeContext';
-import { useAuth } from 'contexts/AuthContext';
 import { usePatientId } from 'hooks/usePatientId';
 import { useLocalQuery } from 'hooks/useDocuments';
 import { ApiError } from 'services/api/apiClient';
@@ -28,6 +28,10 @@ import {
   validateUploadFile,
 } from 'services/documents/uploadRules';
 import { canDispenseElsewhere, prescriptionStageChip } from 'services/documents/presentation';
+import { editorialType } from 'constants/editorialTypography';
+import { useAppTheme } from 'contexts/ThemeContext';
+import { useAuth } from 'contexts/AuthContext';
+import { useBreakpoint } from 'hooks/useBreakpoint';
 
 type Props = StaticScreenProps<{ id: string }>;
 
@@ -38,8 +42,9 @@ export default function ExternalDispenseScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
   const { getToken } = useAuth();
-  const navigation = useNavigation();
-  const { spacing } = useAppTheme();
+  const navigation = useNavigation<any>();
+  const { colors, radii, spacing } = useAppTheme();
+  const { isCompact, isDesktop } = useBreakpoint();
 
   const { data: prescription, loaded } = useLocalQuery<InboxPrescription | null>(
     async () => {
@@ -106,57 +111,114 @@ export default function ExternalDispenseScreen({ route }: Props) {
 
   if (!loaded) {
     return (
-      <Screen width="form">
-        <Skeleton height={200} />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Dispensed Elsewhere" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <SkeletonCard />
+      </DetailScreenScaffold>
     );
   }
 
   if (!prescription) {
     return (
-      <Screen width="form">
-        <EmptyState title="Prescription not found" message="It may have been removed. Pull down on the inbox to refresh." />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Dispensed Elsewhere" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <EmptyState
+          centered
+          icon="pill"
+          title="Prescription not found"
+          message="It may have been removed. Pull down on your inbox or records to refresh."
+        />
+      </DetailScreenScaffold>
     );
   }
 
   if (submitted) {
     const stage = prescriptionStageChip('ExternalDispensed');
     return (
-      <Screen width="form" contentContainerStyle={{ gap: spacing.md }}>
-        <Card style={{ gap: spacing.sm }}>
-          <Badge label={stage.label} tone={stage.tone} icon={stage.icon} />
-          <ThemedText variant="h3">Recorded</ThemedText>
-          <ThemedText variant="body" color="textSecondary">
-            Your doctor can now see that this prescription was filled at {pharmacyName.trim()}.
-          </ThemedText>
-        </Card>
-        <Button label="Done" fullWidth onPress={() => navigation.goBack()} />
-      </Screen>
+      <DetailScreenScaffold
+        headerTitle="Dispensed Elsewhere"
+        alwaysShowHeaderTitle
+        maxWidth={760}
+        footer={
+          <View style={styles.footerActions}>
+            <Button
+              label="Done"
+              shape="pill"
+              fullWidth={isCompact}
+              onPress={() => navigation.goBack()}
+              style={!isCompact ? styles.footerPrimaryBtn : undefined}
+            />
+          </View>
+        }
+      >
+        <MotionCardEnter index={0}>
+          <View
+            style={{
+              backgroundColor: colors.successBg,
+              borderRadius: radii.xl,
+              padding: spacing.lg,
+              gap: spacing.md,
+            }}
+          >
+            <View style={styles.sectionHeader}>
+              <AppIcon name="checkCircle" size={20} color="successText" />
+              <ThemedText variant="h3" color="successText" style={editorialType.sectionTitle}>Recorded</ThemedText>
+            </View>
+            <View style={{ flexDirection: 'row' }}>
+              <Badge label={stage.label} tone={stage.tone} size="sm" />
+            </View>
+            <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+              Your doctor can now see that this prescription was filled at {pharmacyName.trim()}.
+            </ThemedText>
+          </View>
+        </MotionCardEnter>
+      </DetailScreenScaffold>
     );
   }
 
   if (!canDispenseElsewhere(prescription.stage)) {
     return (
-      <Screen width="form">
+      <DetailScreenScaffold headerTitle="Dispensed Elsewhere" alwaysShowHeaderTitle maxWidth={760}>
         <EmptyState
+          centered
+          icon="pill"
           title="Already dispensed"
           message="This prescription has already been dispensed, so it cannot be recorded again."
         />
-      </Screen>
+      </DetailScreenScaffold>
     );
   }
 
-  return (
-    <Screen width="form" contentContainerStyle={{ gap: spacing.md }}>
-      <Card style={{ gap: spacing.xs }}>
-        <ThemedText variant="h3">{`Prescription ${prescription.prescriptionNumber}`}</ThemedText>
-        <ThemedText variant="body" color="textSecondary">
-          Filled this prescription at a pharmacy outside Clinic EZ? Tell us where so your records stay accurate.
-        </ThemedText>
-      </Card>
+  const canSave = Boolean(pharmacyName.trim() && !submitting);
 
-      <Card>
+  const footerNode = (
+    <View style={[styles.footerRow, { gap: spacing.md }]}>
+      {!isCompact ? (
+        <ThemedText variant="small" color={canSave ? 'textSecondary' : 'textMuted'} style={styles.flex} numberOfLines={1}>
+          {canSave ? `Ready to record fill at ${pharmacyName.trim()}` : 'Enter the pharmacy name to save'}
+        </ThemedText>
+      ) : null}
+      <Button
+        label={submitting ? 'Saving...' : 'Save'}
+        shape="pill"
+        fullWidth={isCompact}
+        loading={submitting}
+        disabled={!canSave}
+        onPress={submit}
+        style={!isCompact ? styles.footerPrimaryBtn : undefined}
+      />
+    </View>
+  );
+
+  const pharmacySection = (
+    <MotionCardEnter index={0}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.md,
+        }}
+      >
+        <ThemedText variant="h3" style={editorialType.sectionTitle}>Pharmacy Information</ThemedText>
         <Input
           label="Pharmacy name"
           required
@@ -196,16 +258,35 @@ export default function ExternalDispenseScreen({ route }: Props) {
           editable={!submitting}
           containerStyle={{ marginBottom: 0 }}
         />
-      </Card>
+      </View>
+    </MotionCardEnter>
+  );
 
-      <Card style={{ gap: spacing.sm }}>
-        <ThemedText variant="smallBold" color="textSecondary">Receipt photo (optional)</ThemedText>
+  const receiptSection = (
+    <MotionCardEnter index={1}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.md,
+        }}
+      >
+        <ThemedText variant="h3" style={editorialType.sectionTitle}>Receipt Photo (Optional)</ThemedText>
         {receipt ? (
           <PickedFileRow picked={receipt} disabled={submitting} onRemove={() => setReceipt(null)} />
         ) : (
           <View style={{ gap: spacing.xs }}>
-            <Button label="Attach receipt photo" icon="camera" variant="outline" fullWidth onPress={choosePhoto} />
-            <ThemedText variant="caption" color="textMuted">{UPLOAD_LIMITS_HINT}</ThemedText>
+            <Button
+              label="Attach receipt photo"
+              variant="outline"
+              shape="pill"
+              fullWidth
+              onPress={choosePhoto}
+            />
+            <ThemedText variant="caption" color="textMuted">
+              {UPLOAD_LIMITS_HINT}
+            </ThemedText>
           </View>
         )}
         {receiptError ? (
@@ -213,9 +294,50 @@ export default function ExternalDispenseScreen({ route }: Props) {
             {receiptError}
           </ThemedText>
         ) : null}
-      </Card>
+      </View>
+    </MotionCardEnter>
+  );
 
-      <Button label="Save" fullWidth loading={submitting} onPress={submit} />
-    </Screen>
+  return (
+    <DetailScreenScaffold
+      headerTitle={`Prescription ${prescription.prescriptionNumber}`}
+      headerSubtitle="Record external pharmacy fill"
+      maxWidth={isDesktop ? 1040 : 760}
+      footer={footerNode}
+    >
+      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+        <DetailHeroTitle style={editorialType.hero}>{`Prescription ${prescription.prescriptionNumber}`}</DetailHeroTitle>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          Filled this prescription at an outside pharmacy? Tell us where so your medication records stay accurate.
+        </ThemedText>
+      </View>
+
+      {isDesktop ? (
+        <View style={[styles.desktopColumns, { gap: spacing['2xl'] }]}>
+          <View style={styles.desktopLeftCol}>{pharmacySection}</View>
+          <View style={styles.desktopRightCol}>{receiptSection}</View>
+        </View>
+      ) : (
+        <View style={{ gap: spacing['2xl'] }}>
+          {pharmacySection}
+          {receiptSection}
+        </View>
+      )}
+    </DetailScreenScaffold>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  desktopColumns: { flexDirection: 'row', alignItems: 'flex-start', width: '100%' },
+  desktopLeftCol: { flex: 7, minWidth: 0 },
+  desktopRightCol: { flex: 5, minWidth: 260 },
+  footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
+  footerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%' },
+  footerPrimaryBtn: { minWidth: 160 },
+});

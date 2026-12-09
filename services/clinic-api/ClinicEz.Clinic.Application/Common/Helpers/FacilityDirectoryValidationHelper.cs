@@ -13,6 +13,7 @@ using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Licensing;
 using Microsoft.EntityFrameworkCore;
 
 namespace ClinicEz.Clinic.Application.Common.Helpers;
@@ -25,6 +26,7 @@ public static class FacilityDirectoryValidationHelper
 {
     private static readonly HashSet<string> AllowedEvidenceExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
+        ".cez",
         ".pdf",
         ".jpg",
         ".jpeg",
@@ -102,7 +104,8 @@ public static class FacilityDirectoryValidationHelper
         IRepository<ServiceItem>? serviceRepository,
         IRepository<DoctorScheduleTemplate>? scheduleRepository,
         IRepository<AuditEntry>? auditRepository,
-        CancellationToken ct)
+        CancellationToken ct,
+        IFacilityLicenseValidator? licenseValidator = null)
     {
         settings.PlatformVerificationStatus = PlatformVerificationStatus.PendingReview;
         settings.VerificationRejectionReason = null;
@@ -170,7 +173,8 @@ public static class FacilityDirectoryValidationHelper
                 "LtoUpdate",
                 clinicContext.StaffId?.ToString(),
                 submitterDisplayName,
-                submittedAtUtc);
+                submittedAtUtc,
+                licenseValidator);
 
             var from = Party.ForFacility(settings.TenantId, settings.ClinicId.ToString(), FacilityType.Clinic);
             interopPublisher.Enqueue(

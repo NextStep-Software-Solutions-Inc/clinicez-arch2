@@ -36,7 +36,7 @@ import type {
 import ClinicActiveThread from './ClinicActiveThread';
 import NewConversationModal from './NewConversationModal';
 import { useClinicComms } from '../../context/ClinicCommsContext';
-import { getCommsApiBaseUrl } from '../../services/commsUrl';
+import { commsApiUrl, getCommsApiBaseUrl } from '../../services/commsUrl';
 import { useAuth } from '../../context/AuthContext';
 import { useStaff, formatStaffName } from '../../context/StaffContext';
 import { useClinic } from '../../context/ClinicContext';
@@ -342,8 +342,7 @@ export default function ClinicChatDrawerHost() {
       setRemovedConversationIds((prev) => new Set(prev).add(id));
       setActiveConversationId(undefined);
       try {
-        const cleanBase = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
-        if (cleanBase) {
+        if (getCommsApiBaseUrl().trim()) {
           let ticket = comms?.activeTicket?.ticket;
           if (!ticket && comms?.refreshTicket) {
             try {
@@ -357,13 +356,13 @@ export default function ClinicChatDrawerHost() {
             'Content-Type': 'application/json',
             ...(ticket ? { Authorization: `Bearer ${ticket}` } : {}),
           };
-          const deleteRes = await fetch(`${cleanBase}/api/v1/comms/conversations/${id}`, {
+          const deleteRes = await fetch(commsApiUrl(`/comms/conversations/${id}`), {
             method: 'DELETE',
             headers,
           });
           if (!deleteRes.ok) {
             // Fallback to close if DELETE is rejected
-            const closeRes = await fetch(`${cleanBase}/api/v1/comms/conversations/${id}/close`, {
+            const closeRes = await fetch(commsApiUrl(`/comms/conversations/${id}/close`), {
               method: 'POST',
               headers,
               body: JSON.stringify({ notes: 'Deleted by clinician', tenantId: facilityId }),
@@ -394,8 +393,7 @@ export default function ClinicChatDrawerHost() {
       setLocallyArchivedIds((prev) => new Set(prev).add(id));
       setActiveConversationId(undefined);
       try {
-        const cleanBase = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
-        if (cleanBase) {
+        if (getCommsApiBaseUrl().trim()) {
           let ticket = comms?.activeTicket?.ticket;
           if (!ticket && comms?.refreshTicket) {
             try {
@@ -405,7 +403,7 @@ export default function ClinicChatDrawerHost() {
               // ignore
             }
           }
-          const res = await fetch(`${cleanBase}/api/v1/comms/conversations/${id}/close`, {
+          const res = await fetch(commsApiUrl(`/comms/conversations/${id}/close`), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

@@ -115,6 +115,11 @@ public sealed class RescheduleAppointmentCommandHandler : IRequestHandler<Resche
             throw new KeyNotFoundException($"Appointment with ID {request.Id} was not found.");
         }
 
+        if (appointment.Status is AppointmentStatus.Cancelled or AppointmentStatus.Completed or AppointmentStatus.NoShow)
+        {
+            throw new ConflictException($"Cannot reschedule an appointment with status '{appointment.Status}'.");
+        }
+
         var duration = request.DurationMinutes.GetValueOrDefault(appointment.DurationMinutes);
         if (duration <= 0) duration = 30;
 
@@ -142,6 +147,11 @@ public sealed class RescheduleAppointmentCommandHandler : IRequestHandler<Resche
         appointment.ScheduledAt = newStartUtc;
         appointment.DurationMinutes = duration;
         appointment.EndTimeUtc = newEndUtc;
+        appointment.IsTimeSlotUnassigned = false;
+        if (appointment.Status == AppointmentStatus.Pending)
+        {
+            appointment.Status = AppointmentStatus.Confirmed;
+        }
 
         // Reset reminder flags so the new slot receives advance reminders
         appointment.Reminder24hSent = false;

@@ -9,8 +9,10 @@ using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Documents.Security;
+using ClinicEz.Shared.Interoperability;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace ClinicEz.Clinic.Application.Features.Documents.Commands;
 
@@ -40,6 +42,12 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
     private readonly IRepository<StaffMember>? _staffRepo;
     private readonly IRepository<ConsultationEncounter>? _consultationRepo;
     private readonly IRepository<QueueItem>? _queueRepo;
+    private readonly IPatientDocumentPublisher? _documents;
+    private readonly IClinicIdentityProvider? _clinicIdentity;
+    private readonly IConfiguration? _configuration;
+    private readonly IClinicDocumentPdfService? _pdfService;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
+    private readonly IRepository<Patient>? _patientRepo;
 
     public IssueReferralLetterCommandHandler(
         IRepository<ReferralLetter> referralRepo,
@@ -48,7 +56,13 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
         IDocumentSecurityService? security = null,
         IRepository<StaffMember>? staffRepo = null,
         IRepository<ConsultationEncounter>? consultationRepo = null,
-        IRepository<QueueItem>? queueRepo = null)
+        IRepository<QueueItem>? queueRepo = null,
+        IPatientDocumentPublisher? documents = null,
+        IClinicIdentityProvider? clinicIdentity = null,
+        IConfiguration? configuration = null,
+        IClinicDocumentPdfService? pdfService = null,
+        IRepository<FacilitySettings>? settingsRepo = null,
+        IRepository<Patient>? patientRepo = null)
     {
         _referralRepo = referralRepo;
         _unitOfWork = unitOfWork;
@@ -57,6 +71,12 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
         _staffRepo = staffRepo;
         _consultationRepo = consultationRepo;
         _queueRepo = queueRepo;
+        _documents = documents;
+        _clinicIdentity = clinicIdentity;
+        _configuration = configuration;
+        _pdfService = pdfService;
+        _settingsRepo = settingsRepo;
+        _patientRepo = patientRepo;
     }
 
     public Task<ReferralLetterDto> Handle(IssueReferralLetterCommand request, CancellationToken ct)
@@ -248,6 +268,12 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
         }
 
         await _referralRepo.AddAsync(referral, ct);
+
+        if (referral.IsSigned && _documents != null)
+        {
+            await PublishPatientDocumentAsync(referral, doctor, ct);
+        }
+
         await _unitOfWork.SaveChangesAsync(ct);
 
         return new ReferralLetterDto(
@@ -275,5 +301,52 @@ public sealed class IssueReferralLetterCommandHandler : IRequestHandler<IssueRef
             referral.CreatedAt,
             referral.SecurityDigest,
             referral.QueueItemId);
+    }
+
+    private async Task PublishPatientDocumentAsync(ReferralLetter referral, StaffMember? doctor, CancellationToken ct)
+    {
+        var clinic = _clinicIdentity != null ? await _clinicIdentity.GetAsync(ct) : null;
+        if (_clinicIdentity != null && clinic == null) return;
+
+        var tenantId = clinic?.TenantId ?? _clinicContext.TenantId;
+        var clinicId = clinic?.ClinicId ?? referral.ClinicId;
+        var clinicName = clinic?.Name ?? "Clinic";
+        var issuedAt = referral.SignedAt ?? referral.CreatedAt;
+        var prc = referral.ReferringDoctorPrcNumber ?? "PRC-DOCTOR";
+        var digest = referral.SecurityDigest ?? _security.ComputeDocumentDigest(
+            referral.TenantId, "REFERRAL", referral.ReferralNumber, referral.PatientId, prc, issuedAt);
+        var verifyUrl = _security.GenerateVerificationUrl(
+            VerificationUrlResolver.Resolve(_configuration), "referral", referral.ReferralNumber, digest);
+
+        byte[]? pdfBytes = null;
+        string? pdfFileName = null;
+        if (_pdfService != null)
+        {
+            var settings = (_settingsRepo != null
+                    ? await ClinicOfficialDocumentPdfHelper.FirstOrDefaultSafeAsync(_settingsRepo.Query(), ct)
+                    : null)
+                ?? ClinicOfficialDocumentPdfHelper.BuildDefaultSettings(tenantId, clinicId, clinicName);
+            var patient = _patientRepo != null ? await _patientRepo.GetByIdAsync(referral.PatientId, ct) : null;
+            (pdfBytes, pdfFileName) = ClinicOfficialDocumentPdfHelper.RenderReferralLetterPdf(
+                _pdfService, referral, patient, doctor, settings);
+        }
+
+        if (await _documents!.PublishAsync(new PatientDocumentDraft(
+            referral.ClinicId,
+            referral.PatientId,
+            referral.Id,
+            PatientDocumentKind.ReferralLetter,
+            $"Referral letter {referral.ReferralNumber}",
+            issuedAt,
+            Status: "Issued",
+            VerificationToken: referral.ReferralNumber,
+            VerificationUrl: verifyUrl,
+            Body: ClinicOfficialDocumentPdfHelper.BuildReferralLetterIssuedPayload(
+                referral, tenantId, clinicId, clinicName, prc, issuedAt, verifyUrl),
+            OfficialPdfBytes: pdfBytes,
+            OfficialPdfFileName: pdfFileName), ct))
+        {
+            referral.PatientDocumentSyncedAt = issuedAt;
+        }
     }
 }

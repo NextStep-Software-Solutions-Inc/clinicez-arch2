@@ -5,7 +5,9 @@ import EmptyState from '@ui/EmptyState';
 import { AppIcon } from '@ui/Icon';
 import { ProgressBar } from '@ui/Primitives';
 import ThemedText from '@ui/ThemedText';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { useBreakpoint } from 'hooks/useBreakpoint';
 import {
   compareVitalReadings,
   computeMetricSummaryStats,
@@ -35,6 +37,7 @@ const COMPLIANCE_METRICS: ReadonlyArray<VitalTrendMetricKey> = [
 
 export default function PatientVitalsTableCompare({ readings }: PatientVitalsTableCompareProps) {
   const { colors, radii, spacing } = useAppTheme();
+  const { isDesktop } = useBreakpoint();
 
   // readings are sorted newest-first
   const [recentIdx, setRecentIdx] = useState(0);
@@ -91,225 +94,231 @@ export default function PatientVitalsTableCompare({ readings }: PatientVitalsTab
     );
   }
 
-  return (
-    <View style={{ gap: spacing.lg }}>
-      {/* 1. Target-Range Compliance Bars */}
-      {complianceItems.length > 0 ? (
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              borderRadius: radii.xl,
-              padding: spacing.md,
-              gap: spacing.md,
-            },
-          ]}
-        >
-          <View style={{ gap: spacing.xxs }}>
-            <ThemedText variant="h3" color="text">
-              Target-Range Summary
+  const complianceCard =
+    complianceItems.length > 0 ? (
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.surfaceSubtle,
+            borderRadius: radii.xl,
+            padding: spacing.lg,
+            gap: spacing.md,
+            ...(isDesktop ? { flex: 1 } : {}),
+          },
+        ]}
+      >
+        <View style={{ gap: spacing.xxs }}>
+          <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
+            Target-Range Summary
+          </ThemedText>
+          <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+            Share of readings within your healthy target window
+          </ThemedText>
+        </View>
+
+        <View style={{ gap: spacing.sm }}>
+          {complianceItems.map(({ metric, meta, stats }) => {
+            const pct = stats.inRangePercent ?? 0;
+            const tone = pct >= 80 ? 'success' : pct >= 50 ? 'warning' : 'danger';
+            return (
+              <View key={metric} style={{ gap: spacing.xs }}>
+                <View style={[styles.rowBetween, { gap: spacing.sm }]}>
+                  <ThemedText variant="small" color="text" style={editorialType.rowTitle}>
+                    {meta.label}
+                  </ThemedText>
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+                    {pct}% ({stats.inRangeCount}/{stats.count})
+                  </ThemedText>
+                </View>
+                <ProgressBar
+                  value={pct / 100}
+                  tone={tone}
+                  label={`${meta.label}: ${pct}% in healthy range`}
+                  trackColor={colors.surfaceMuted}
+                />
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    ) : null;
+
+  const compareCard =
+    readings.length >= 2 && baselineReading && recentReading ? (
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.surfaceSubtle,
+            borderRadius: radii.xl,
+            padding: spacing.lg,
+            gap: spacing.md,
+            ...(isDesktop ? { flex: 1 } : {}),
+          },
+        ]}
+      >
+        <View style={{ gap: spacing.xxs }}>
+          <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
+            Compare Two Readings
+          </ThemedText>
+          <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+            See how your numbers changed between two dates
+          </ThemedText>
+        </View>
+
+        <View style={[styles.comparePickers, { gap: spacing.sm }]}>
+          <View
+            style={[
+              styles.pickerBox,
+              {
+                backgroundColor: colors.card,
+                borderRadius: radii.lg,
+                padding: spacing.sm,
+              },
+            ]}
+          >
+            <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+              Earlier Date
             </ThemedText>
-            <ThemedText variant="caption" color="textMuted">
-              Share of readings within your healthy target window
-            </ThemedText>
+            <View style={[styles.rowBetween, { marginTop: spacing.xs }]}>
+              <Pressable
+                onPress={() => {
+                  hasUserAdjustedBaselineRef.current = true;
+                  setBaselineIdx((i) => Math.min(readings.length - 1, i + 1));
+                }}
+                disabled={safeBaselineIdx >= readings.length - 1}
+                accessibilityRole="button"
+                accessibilityLabel="Older baseline reading"
+                style={{ opacity: safeBaselineIdx >= readings.length - 1 ? 0.35 : 1 }}
+              >
+                <AppIcon name="chevronLeft" size={16} color={colors.text} />
+              </Pressable>
+              <ThemedText variant="small" color="text" style={editorialType.actionLabel} numberOfLines={1}>
+                {formatShortDate(baselineReading.recordedAt)}
+              </ThemedText>
+              <Pressable
+                onPress={() => {
+                  hasUserAdjustedBaselineRef.current = true;
+                  setBaselineIdx((i) => Math.max(0, i - 1));
+                }}
+                disabled={safeBaselineIdx <= 0}
+                accessibilityRole="button"
+                accessibilityLabel="Newer baseline reading"
+                style={{ opacity: safeBaselineIdx <= 0 ? 0.35 : 1 }}
+              >
+                <AppIcon name="forward" size={16} color={colors.text} />
+              </Pressable>
+            </View>
           </View>
 
-          <View style={{ gap: spacing.sm }}>
-            {complianceItems.map(({ metric, meta, stats }) => {
-              const pct = stats.inRangePercent ?? 0;
-              const tone = pct >= 80 ? 'success' : pct >= 50 ? 'warning' : 'danger';
-              return (
-                <View key={metric} style={{ gap: spacing.xs }}>
-                  <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-                    <ThemedText variant="smallBold" color="text">
-                      {meta.label}
-                    </ThemedText>
-                    <ThemedText variant="captionBold" color="textSecondary">
-                      {pct}% ({stats.inRangeCount}/{stats.count})
-                    </ThemedText>
-                  </View>
-                  <ProgressBar
-                    value={pct / 100}
-                    tone={tone}
-                    label={`${meta.label}: ${pct}% in healthy range`}
-                  />
-                </View>
-              );
-            })}
+          <View
+            style={[
+              styles.pickerBox,
+              {
+                backgroundColor: colors.card,
+                borderRadius: radii.lg,
+                padding: spacing.sm,
+              },
+            ]}
+          >
+            <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+              Recent Date
+            </ThemedText>
+            <View style={[styles.rowBetween, { marginTop: spacing.xs }]}>
+              <Pressable
+                onPress={() =>
+                  setRecentIdx((i) => Math.min(readings.length - 1, i + 1))
+                }
+                disabled={safeRecentIdx >= readings.length - 1}
+                accessibilityRole="button"
+                accessibilityLabel="Older comparison reading"
+                style={{ opacity: safeRecentIdx >= readings.length - 1 ? 0.35 : 1 }}
+              >
+                <AppIcon name="chevronLeft" size={16} color={colors.text} />
+              </Pressable>
+              <ThemedText variant="small" color="text" style={editorialType.actionLabel} numberOfLines={1}>
+                {formatShortDate(recentReading.recordedAt)}
+              </ThemedText>
+              <Pressable
+                onPress={() => setRecentIdx((i) => Math.max(0, i - 1))}
+                disabled={safeRecentIdx <= 0}
+                accessibilityRole="button"
+                accessibilityLabel="Newer comparison reading"
+                style={{ opacity: safeRecentIdx <= 0 ? 0.35 : 1 }}
+              >
+                <AppIcon name="forward" size={16} color={colors.text} />
+              </Pressable>
+            </View>
           </View>
         </View>
-      ) : null}
 
-      {/* 2. Side-by-Side Reading Comparator */}
-      {readings.length >= 2 && baselineReading && recentReading ? (
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              borderRadius: radii.xl,
-              padding: spacing.md,
-              gap: spacing.md,
-            },
-          ]}
-        >
-          <View style={{ gap: spacing.xxs }}>
-            <ThemedText variant="h3" color="text">
-              Compare Two Readings
-            </ThemedText>
-            <ThemedText variant="caption" color="textMuted">
-              See how your numbers changed between two dates
-            </ThemedText>
-          </View>
-
-          <View style={[styles.comparePickers, { gap: spacing.sm }]}>
-            <View
-              style={[
-                styles.pickerBox,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.borderLight,
-                  borderRadius: radii.md,
-                  padding: spacing.sm,
-                },
-              ]}
-            >
-              <ThemedText variant="caption" color="textMuted">
-                Earlier Date
-              </ThemedText>
-              <View style={[styles.rowBetween, { marginTop: spacing.xs }]}>
-                <Pressable
-                  onPress={() => {
-                    hasUserAdjustedBaselineRef.current = true;
-                    setBaselineIdx((i) => Math.min(readings.length - 1, i + 1));
-                  }}
-                  disabled={safeBaselineIdx >= readings.length - 1}
-                  accessibilityRole="button"
-                  accessibilityLabel="Older baseline reading"
-                  style={{ opacity: safeBaselineIdx >= readings.length - 1 ? 0.35 : 1 }}
-                >
-                  <AppIcon name="chevronLeft" size={16} color={colors.text} />
-                </Pressable>
-                <ThemedText variant="smallBold" color="text" numberOfLines={1}>
-                  {formatShortDate(baselineReading.recordedAt)}
-                </ThemedText>
-                <Pressable
-                  onPress={() => {
-                    hasUserAdjustedBaselineRef.current = true;
-                    setBaselineIdx((i) => Math.max(0, i - 1));
-                  }}
-                  disabled={safeBaselineIdx <= 0}
-                  accessibilityRole="button"
-                  accessibilityLabel="Newer baseline reading"
-                  style={{ opacity: safeBaselineIdx <= 0 ? 0.35 : 1 }}
-                >
-                  <AppIcon name="forward" size={16} color={colors.text} />
-                </Pressable>
-              </View>
-            </View>
-
-            <View
-              style={[
-                styles.pickerBox,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.borderLight,
-                  borderRadius: radii.md,
-                  padding: spacing.sm,
-                },
-              ]}
-            >
-              <ThemedText variant="caption" color="textMuted">
-                Recent Date
-              </ThemedText>
-              <View style={[styles.rowBetween, { marginTop: spacing.xs }]}>
-                <Pressable
-                  onPress={() =>
-                    setRecentIdx((i) => Math.min(readings.length - 1, i + 1))
-                  }
-                  disabled={safeRecentIdx >= readings.length - 1}
-                  accessibilityRole="button"
-                  accessibilityLabel="Older comparison reading"
-                  style={{ opacity: safeRecentIdx >= readings.length - 1 ? 0.35 : 1 }}
-                >
-                  <AppIcon name="chevronLeft" size={16} color={colors.text} />
-                </Pressable>
-                <ThemedText variant="smallBold" color="text" numberOfLines={1}>
-                  {formatShortDate(recentReading.recordedAt)}
-                </ThemedText>
-                <Pressable
-                  onPress={() => setRecentIdx((i) => Math.max(0, i - 1))}
-                  disabled={safeRecentIdx <= 0}
-                  accessibilityRole="button"
-                  accessibilityLabel="Newer comparison reading"
-                  style={{ opacity: safeRecentIdx <= 0 ? 0.35 : 1 }}
-                >
-                  <AppIcon name="forward" size={16} color={colors.text} />
-                </Pressable>
-              </View>
-            </View>
-          </View>
-
-          {comparisonRows.length === 0 ? (
-            <ThemedText variant="small" color="textMuted">
-              Select two dates that share recorded measurements to compare them side by side.
-            </ThemedText>
-          ) : (
-            <View style={{ gap: spacing.xs }}>
-              {comparisonRows.map((row) => (
-                <View
-                  key={row.metric}
-                  style={[
-                    styles.compareRow,
-                    {
-                      borderBottomColor: colors.borderLight,
-                      paddingVertical: spacing.xs,
-                      gap: spacing.sm,
-                    },
-                  ]}
-                >
-                  <View style={{ flex: 1.3 }}>
-                    <ThemedText variant="smallBold" color="text">
-                      {row.label}
-                    </ThemedText>
-                    <ThemedText variant="caption" color="textMuted">
-                      {row.unit}
-                    </ThemedText>
-                  </View>
-                  <ThemedText
-                    variant="small"
-                    color="textSecondary"
-                    style={{ flex: 0.9, textAlign: 'right' }}
-                  >
-                    {row.baselineDisplay}
+        {comparisonRows.length === 0 ? (
+          <ThemedText variant="small" color="textMuted" style={editorialType.subtitle}>
+            Select two dates that share recorded measurements to compare them side by side.
+          </ThemedText>
+        ) : (
+          <View style={{ gap: spacing.xs }}>
+            {comparisonRows.map((row) => (
+              <View
+                key={row.metric}
+                style={[
+                  styles.compareRow,
+                  {
+                    borderBottomColor: colors.borderLight,
+                    paddingVertical: spacing.xs,
+                    gap: spacing.sm,
+                  },
+                ]}
+              >
+                <View style={{ flex: 1.3 }}>
+                  <ThemedText variant="small" color="text" style={editorialType.actionLabel}>
+                    {row.label}
                   </ThemedText>
-                  <ThemedText
-                    variant="smallBold"
-                    color="text"
-                    style={{ flex: 0.9, textAlign: 'right' }}
-                  >
-                    {row.latestDisplay}
+                  <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                    {row.unit}
                   </ThemedText>
-                  <View style={{ flex: 1.1, alignItems: 'flex-end' }}>
-                    {row.latestEvaluation ? (
-                      <Badge
-                        label={row.deltaDisplay}
-                        tone={mapUrgencyToBadgeTone(row.latestEvaluation.level)}
-                        size="sm"
-                      />
-                    ) : (
-                      <ThemedText variant="captionBold" color="textSecondary">
-                        {row.deltaDisplay}
-                      </ThemedText>
-                    )}
-                  </View>
                 </View>
-              ))}
-            </View>
-          )}
+                <ThemedText
+                  variant="small"
+                  color="textSecondary"
+                  style={[editorialType.subtitle, { flex: 0.9, textAlign: 'right' }]}
+                >
+                  {row.baselineDisplay}
+                </ThemedText>
+                <ThemedText
+                  variant="small"
+                  color="text"
+                  style={[editorialType.actionLabel, { flex: 0.9, textAlign: 'right' }]}
+                >
+                  {row.latestDisplay}
+                </ThemedText>
+                <View style={{ flex: 1.1, alignItems: 'flex-end' }}>
+                  {row.latestEvaluation ? (
+                    <Badge
+                      label={row.deltaDisplay}
+                      tone={mapUrgencyToBadgeTone(row.latestEvaluation.level)}
+                      size="sm"
+                    />
+                  ) : (
+                    <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+                      {row.deltaDisplay}
+                    </ThemedText>
+                  )}
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+    ) : null;
+
+  return (
+    <View style={{ gap: spacing.lg }}>
+      {complianceCard || compareCard ? (
+        <View style={[isDesktop ? styles.desktopRow : undefined, { gap: spacing.lg }]}>
+          {complianceCard}
+          {compareCard}
         </View>
       ) : null}
 
@@ -318,15 +327,14 @@ export default function PatientVitalsTableCompare({ readings }: PatientVitalsTab
         style={[
           styles.card,
           {
-            backgroundColor: colors.card,
-            borderColor: colors.border,
+            backgroundColor: colors.surfaceSubtle,
             borderRadius: radii.xl,
-            padding: spacing.md,
+            padding: spacing.lg,
             gap: spacing.sm,
           },
         ]}
       >
-        <ThemedText variant="h3" color="text">
+        <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
           All Readings Table
         </ThemedText>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -335,39 +343,38 @@ export default function PatientVitalsTableCompare({ readings }: PatientVitalsTab
               style={[
                 styles.tableHeader,
                 {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderBottomColor: colors.border,
-                  borderRadius: radii.sm,
+                  backgroundColor: colors.card,
+                  borderRadius: radii.md,
                   paddingVertical: spacing.xs,
                   paddingHorizontal: spacing.sm,
                 },
               ]}
             >
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colDate}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colDate]}>
                 Date
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colSource}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colSource]}>
                 Source
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 BP
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 HR
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 Glucose
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 Sleep
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 Temp
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 SpO2
               </ThemedText>
-              <ThemedText variant="captionBold" color="textSecondary" style={styles.colNum}>
+              <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.colNum]}>
                 Weight
               </ThemedText>
             </View>
@@ -384,7 +391,7 @@ export default function PatientVitalsTableCompare({ readings }: PatientVitalsTab
                   },
                 ]}
               >
-                <ThemedText variant="captionBold" color="text" style={styles.colDate}>
+                <ThemedText variant="caption" color="text" style={[editorialType.actionLabel, styles.colDate]}>
                   {formatShortDate(r.recordedAt)}
                 </ThemedText>
                 <View style={styles.colSource}>
@@ -394,31 +401,31 @@ export default function PatientVitalsTableCompare({ readings }: PatientVitalsTab
                     size="sm"
                   />
                 </View>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.systolicBp !== undefined && r.diastolicBp !== undefined
                     ? `${r.systolicBp}/${r.diastolicBp}`
                     : '—'}
                 </ThemedText>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.heartRateBpm !== undefined ? `${r.heartRateBpm}` : '—'}
                 </ThemedText>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.bloodGlucoseMgDl !== undefined ? `${r.bloodGlucoseMgDl}` : '—'}
                 </ThemedText>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.sleepDurationMinutes !== undefined
                     ? formatSleepMinutes(r.sleepDurationMinutes)
                     : '—'}
                 </ThemedText>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.temperatureCelsius !== undefined ? `${r.temperatureCelsius}°C` : '—'}
                 </ThemedText>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.oxygenSaturationPercent !== undefined
                     ? `${r.oxygenSaturationPercent}%`
                     : '—'}
                 </ThemedText>
-                <ThemedText variant="caption" color="text" style={styles.colNum}>
+                <ThemedText variant="caption" color="text" style={[editorialType.subtitle, styles.colNum]}>
                   {r.weightKg !== undefined ? `${r.weightKg}kg` : '—'}
                 </ThemedText>
               </View>
@@ -431,9 +438,11 @@ export default function PatientVitalsTableCompare({ readings }: PatientVitalsTab
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
+  desktopRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
   },
+  card: {},
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -444,7 +453,6 @@ const styles = StyleSheet.create({
   },
   pickerBox: {
     flex: 1,
-    borderWidth: 1,
   },
   compareRow: {
     flexDirection: 'row',
@@ -454,7 +462,6 @@ const styles = StyleSheet.create({
   tableHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 1,
   },
   tableRow: {
     flexDirection: 'row',

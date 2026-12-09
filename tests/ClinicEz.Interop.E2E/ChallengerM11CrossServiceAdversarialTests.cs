@@ -117,8 +117,8 @@ public sealed class ChallengerM11CrossServiceAdversarialTests : IDisposable
             CallId = callId,
             AdmittedAtUtc = DateTime.UtcNow.AddMinutes(-5),
             Status = AppointmentStatus.Confirmed,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             ScheduledAt = DateTime.UtcNow
         };
         clinicDb.Appointments.Add(appointment);
@@ -280,7 +280,7 @@ public sealed class ChallengerM11CrossServiceAdversarialTests : IDisposable
         result.InviteToken.Should().HaveLength(32);
         result.Otp.Should().HaveLength(6);
         result.DobHint.Should().Be("1992-**-**");
-        result.InviteUrl.Should().Contain($"/guest/teleconsult?token={result.InviteToken}");
+        result.InviteUrl.Should().Contain($"/teleconsult/join?token={result.InviteToken}");
 
         // Assert - 2. Interop message enqueued for Party.Portal
         publisher.Enqueued.Should().HaveCount(1);
@@ -779,9 +779,9 @@ public sealed class ChallengerM11CrossServiceAdversarialTests : IDisposable
         var updatedAppt = await clinicDb.Appointments.FindAsync(appointmentId);
         updatedAppt!.Status.Should().Be(AppointmentStatus.Completed);
 
-        // Assert - 3. Interop comms.call.state.changed enqueued to Party.ForPatient
-        publisher.Enqueued.Should().HaveCount(1);
-        var envelope = publisher.Enqueued.Single();
+        // Assert - 3. Interop comms.call.state.changed enqueued to Party.ForPatient (alongside guest invite revocation and media room end)
+        publisher.Enqueued.Should().Contain(e => e.Type == InteropTypes.CommsCallStateChanged);
+        var envelope = publisher.Enqueued.Single(e => e.Type == InteropTypes.CommsCallStateChanged);
         envelope.Type.Should().Be(InteropTypes.CommsCallStateChanged);
         envelope.To.Kind.Should().Be(PartyKind.Patient);
         envelope.To.PatientId.Should().Be(patientId.ToString());

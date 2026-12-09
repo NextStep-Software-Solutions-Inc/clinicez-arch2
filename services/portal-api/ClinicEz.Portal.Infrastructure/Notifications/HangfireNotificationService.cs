@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using ClinicEz.Portal.Application.Features.Notifications;
+using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interoperability;
 using Hangfire;
 
@@ -10,4 +11,10 @@ public sealed class HangfireNotificationService(IBackgroundJobClient backgroundJ
 {
     public string EnqueueEmail(NotificationEmailRequestedPayload payload, Guid correlationId) =>
         backgroundJobClient.Enqueue<EmailDispatchJob>(job => job.SendEmailAsync(payload, correlationId, CancellationToken.None));
+
+    public string EnqueueEmail(NotificationEmailRequestedPayload payload, Guid correlationId, Party? replyTo) =>
+        replyTo is null
+            ? EnqueueEmail(payload, correlationId)
+            : backgroundJobClient.Enqueue<EmailDispatchJob>(job =>
+                job.SendEmailWithCallbackAsync(payload, correlationId, replyTo, null, CancellationToken.None));
 }

@@ -42,7 +42,7 @@ jobs:
         run: |
           REPO_ROOT=$(git rev-parse --show-toplevel)
           cd "$REPO_ROOT"
-          CHANNEL=$(APP_BRANCH="${{ github.ref_name || 'branch' }}" bun -e "import getConfig from './apps/clinic-app/app.config.ts'; const cfg = getConfig({ projectRoot: 'apps/clinic-app', staticConfig: {} }); console.log(cfg.updates?.requestHeaders?.['expo-channel-name'] ?? 'br-branch');")
+          CHANNEL=$(EAS_BUILD="" VALIDATE_BUILD_ENV="" APP_BRANCH="${{ github.ref_name || 'branch' }}" bun -e "import getConfig from './apps/clinic-app/app.config.ts'; const cfg = getConfig({ projectRoot: 'apps/clinic-app', staticConfig: {} }); console.log(cfg.updates?.requestHeaders?.['expo-channel-name'] ?? 'br-branch');")
           set-output channel "$CHANNEL"
     outputs:
       channel: ${{ steps.resolve_channel.outputs.channel }}
@@ -54,6 +54,7 @@ jobs:
     environment: preview
     env:
       APP_BRANCH: ${{ github.ref_name }}
+      VALIDATE_BUILD_ENV: "1"
 
   get_android_build:
     name: Check Existing Standalone Android APK
@@ -95,6 +96,7 @@ jobs:
       profile: preview
     env:
       APP_BRANCH: ${{ github.ref_name }}
+      VALIDATE_BUILD_ENV: "1"
 
   build_ios:
     name: Build Standalone iOS Simulator (Native Changed)
@@ -105,6 +107,7 @@ jobs:
       profile: preview
     env:
       APP_BRANCH: ${{ github.ref_name }}
+      VALIDATE_BUILD_ENV: "1"
 
   update:
     name: Publish Branch OTA Update
@@ -113,5 +116,6 @@ jobs:
     environment: preview
     env:
       APP_BRANCH: ${{ github.ref_name }}
+      VALIDATE_BUILD_ENV: "1"
     params:
       channel: ${{ needs.quality_gate.outputs.channel }}

@@ -33,11 +33,15 @@ export default function WebNavBar({ state, descriptors, navigation }: BottomTabB
     return null;
   }
 
-  // Failsafe: hide tab bar when viewing file in nested stack
+  // Failsafe: hide tab bar on full-screen viewer and modal form sub-routes with sticky footers
   const subState = currentRoute?.state as { routes?: { name: string }[]; index?: number } | undefined;
   const activeIndex = subState?.index ?? (subState?.routes ? subState.routes.length - 1 : 0);
   const activeSubRoute = subState?.routes?.[activeIndex];
-  if (activeSubRoute?.name === 'FileViewerScreen') {
+  if (
+    activeSubRoute?.name === 'FileViewerScreen' ||
+    activeSubRoute?.name === 'FilesUploadScreen' ||
+    activeSubRoute?.name === 'ExternalOpenConsentScreen'
+  ) {
     return null;
   }
 

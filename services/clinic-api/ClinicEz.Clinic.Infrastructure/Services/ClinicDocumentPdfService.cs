@@ -939,12 +939,14 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
         FacilitySettings settings,
         string qrUrl,
         string? joinCode = null,
-        string? expiresAtFormatted = null)
+        string? expiresAtFormatted = null,
+        bool? requiresPasscodeOverride = null)
     {
         var config = MapToTenantConfig(settings);
         var primaryColor = config.GetSafePrimaryColorHex();
-        var effectiveJoinCode = !string.IsNullOrWhiteSpace(joinCode) ? joinCode.Trim().ToUpperInvariant() : settings.JoinCode?.Trim().ToUpperInvariant();
-        var effectiveQrUrl = ResolveReceptionPlacardQrUrl(settings, qrUrl, effectiveJoinCode, _verificationBaseUrl);
+        var effectiveQrUrl = ResolveReceptionPlacardQrUrl(settings, qrUrl, null, _verificationBaseUrl);
+        var requiresPasscode = requiresPasscodeOverride
+            ?? (settings.IsMembersOnly || !string.IsNullOrWhiteSpace(settings.JoinCode) || !string.IsNullOrWhiteSpace(joinCode));
 
         var qrBytes = _qrCodeService.GenerateQrCodePng(effectiveQrUrl, 10);
 
@@ -979,23 +981,17 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                             .Border(1.5f).BorderColor("#CBD5E1").Background("#FFFFFF").Padding(10)
                             .Image(qrBytes).FitArea();
 
-                        if (!string.IsNullOrWhiteSpace(effectiveJoinCode))
+                        if (requiresPasscode)
                         {
-                            card.Item().PaddingTop(16).AlignCenter().Width(240)
+                            card.Item().PaddingTop(16).AlignCenter().Width(280)
                                 .Border(1).BorderColor(primaryColor).Background("#F0FDFA").PaddingVertical(10).PaddingHorizontal(16)
                                 .Column(pill =>
                                 {
-                                    pill.Item().AlignCenter().Text("ACCESS PASSCODE")
-                                        .FontSize(8.5f).Bold().FontColor(primaryColor);
-                                    pill.Item().PaddingTop(2).AlignCenter().Text(effectiveJoinCode)
-                                        .FontSize(22).Bold().FontColor("#0F172A");
+                                    pill.Item().AlignCenter().Text("PASSCODE REQUIRED")
+                                        .FontSize(9f).Bold().FontColor(primaryColor);
+                                    pill.Item().PaddingTop(2).AlignCenter().Text("Ask clinic reception for today's Join Code")
+                                        .FontSize(10.5f).Bold().FontColor("#0F172A");
                                 });
-
-                            if (!string.IsNullOrWhiteSpace(expiresAtFormatted))
-                            {
-                                card.Item().PaddingTop(4).AlignCenter().Text($"Validity: {expiresAtFormatted}")
-                                    .FontSize(8.5f).FontColor("#64748B");
-                            }
                         }
 
                         card.Item().PaddingTop(18).Border(1).BorderColor("#E2E8F0").Background("#F8FAFC").Padding(16).Column(steps =>
@@ -1004,7 +1000,9 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
                                 .FontSize(9.5f).Bold().FontColor("#334155");
                             steps.Item().PaddingTop(6).Text("1. Scan QR code with your mobile camera or barcode scanner.")
                                 .FontSize(10.5f).FontColor("#0F172A");
-                            steps.Item().PaddingTop(4).Text("2. Fill in your patient demographics, PhilHealth PIN, and visit reason.")
+                            steps.Item().PaddingTop(4).Text(requiresPasscode
+                                    ? "2. Enter today's clinic Join Code if prompted, then fill in your patient details."
+                                    : "2. Fill in your patient demographics, PhilHealth PIN, and visit reason.")
                                 .FontSize(10.5f).FontColor("#0F172A");
                             steps.Item().PaddingTop(4).Text("3. Receive your Queue Ticket pass and proceed to the triage nurse.")
                                 .FontSize(10.5f).FontColor("#0F172A");
@@ -1050,10 +1048,7 @@ public class ClinicDocumentPdfService : IClinicDocumentPdfService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(effectiveJoinCode))
-        {
-            return PublicRoutes.Join(baseUrl, effectiveJoinCode);
-        }
+        _ = effectiveJoinCode;
 
         var safeTenantSlug = ResolveSafeJoinSlug(settings.TenantSlug, settings.TenantId, string.Empty);
         if (string.IsNullOrWhiteSpace(safeTenantSlug))

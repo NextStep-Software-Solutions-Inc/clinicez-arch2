@@ -17,6 +17,14 @@ import { pickLabResultDocument, type PickedDocumentResult } from '../../utils/do
 import { filterPhilHealthSexLabels } from '../../utils/philhealthSex';
 import { stripMarkdownSingleLine } from '../../utils/markdown';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
+import { useIsolatedActionState } from '../../hooks/useIsolatedActionState';
+import { useOptionalClinicNotificationsContext } from '@context/ClinicNotificationsContext';
+import {
+  announceEmailQueued,
+  hasPatientEmailOnFile,
+  NO_PATIENT_EMAIL_NOTICE,
+  NO_PATIENT_EMAIL_TOOLTIP,
+} from '../../utils/documentEmailFeedback';
 import {
   PatientSummarySpine,
   reconcileChartWithPatient,
@@ -41,6 +49,7 @@ import { useStaff, formatStaffName } from '@context/StaffContext';
 import { openDocument } from '../../services/documentOpener';
 import { notify } from '@utils/feedback';
 import { ResponsiveLayout } from '@layout';
+import { TourTarget } from '@clinicez/guided-tour';
 import { theme } from '@constants/theme';
 import { PERMISSIONS } from '@constants/permissions';
 import { useAuth, usePermission } from '@context/AuthContext';
@@ -84,6 +93,13 @@ import PatientFilterModal, {
   toServerPatientFilters,
   type PatientDirectoryFilters,
 } from '../../components/patient/PatientFilterModal';
+import PatientJoinRequestsModal from '../../components/patient/PatientJoinRequestsModal';
+import {
+  ArchivePatientModal,
+  MergeDuplicatePatientsModal,
+  UnlinkCloudAccountModal,
+  VerifyPendingPatientModal,
+} from '../../components/patient/PatientLifecycleModals';
 import ScheduleVisitModal from '../../components/patient/ScheduleVisitModal';
 import ServiceCheckInModal, {
   isSeniorOrPwdEligible,
@@ -105,6 +121,7 @@ import { useEhrOptions } from '../../hooks/useEhrOptions';
 import {
   clinicService,
   getManilaTodayStr,
+  isPatientCloudAccountLinked,
   ClinicPatient,
   PatientQueueItem,
   PatientActiveQueueTicket,
@@ -124,8 +141,10 @@ import {
   PatientGuardianDto,
   PatientPhilHealthCoverageDto,
   HealthScreeningDetailRecord,
+  PatientLinkRequestDto,
 } from '../../services/clinicService';
 
+import { resolveAgainstOrigin } from '@shared/safe';
 import { offlineSyncService } from '../../services/offlineSyncService';
 import { getSetting } from '../../services/runtimeConfig';
 import { shouldQueueOffline } from '../../services/outboxPolicy';
@@ -143,7 +162,7 @@ const humanizeKey = (key: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-type PatientFilter = 'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD';
+type PatientFilter = 'ALL' | 'MY_PATIENTS' | 'STUDENTS' | 'EMPLOYEES' | 'ALERTS' | 'SENIOR_PWD' | 'ARCHIVED';
 
 export const isMyPatient = (p: ClinicPatient, currentStaff: StaffMember | null | undefined): boolean => {
   if (!currentStaff || !currentStaff.id) return false;
@@ -245,6 +264,9 @@ export type PatientsScreenProps = StaticScreenProps<
       openPatientId?: string;
       patientId?: string;
       openRegister?: boolean;
+      openJoinRequests?: boolean;
+      linkRequestId?: string;
+      verificationFilter?: string;
       tab?: ChartTab | string;
       openChartTab?: ChartTab | string;
       vitalsSection?: VitalsHistorySection | string;
@@ -274,8 +296,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const { width, isWorkstation, isDesktop, isCompact } = useBreakpoint();
   const compactTableActions = width < TABLE_INLINE_ACTIONS_MIN_WIDTH;
   const canImportPatient = usePermission(PERMISSIONS.patientsWrite);
+  const canUnlinkCloudAccount = usePermission(PERMISSIONS.patientsUnlinkCloudAccount);
   const routeParams = route?.params;
   const openRegister = parseBooleanRouteParam(routeParams?.openRegister);
+  const openJoinRequests = parseBooleanRouteParam(routeParams?.openJoinRequests);
   const rawOpenPatientId = routeParams?.openPatientId || routeParams?.patientId;
   const openPatientId =
     openRegister || rawOpenPatientId === 'quick-action-register'
@@ -290,6 +314,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     return !isNaN(parsed) && parsed > 0 ? parsed : undefined;
   }, [rawRouteTooth]);
   const { letterhead, rooms = [], accreditationNumber } = useClinic();
+  const notifications = useOptionalClinicNotificationsContext();
+  const { isBusy: isDocEmailBusy, runAction: runDocEmailAction } = useIsolatedActionState();
   const hasPhilHealthAccreditation = Boolean(accreditationNumber && accreditationNumber.trim());
   const { currentName, staff: staffList, current: currentStaff } = useStaff();
   const { user: authUser } = useAuth();
@@ -307,7 +333,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [filterMode, setFilterMode] = usePersistedTab<PatientFilter>({
     storageKey: 'clinicez_patients_filter_mode',
-    allowedValues: ['ALL', 'MY_PATIENTS', 'STUDENTS', 'EMPLOYEES', 'ALERTS', 'SENIOR_PWD'],
+    allowedValues: ['ALL', 'MY_PATIENTS', 'STUDENTS', 'EMPLOYEES', 'ALERTS', 'SENIOR_PWD', 'ARCHIVED'],
     defaultValue: 'ALL',
     routeParam: (route?.params as any)?.filter,
     queryParam: 'filter',
@@ -685,6 +711,21 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const [offlinePendingCount, setOfflinePendingCount] = useState(offlineSyncService.getPendingCount());
   const [offlineFailedCount, setOfflineFailedCount] = useState(offlineSyncService.getFailedCount());
   const [syncingOffline, setSyncingOffline] = useState(false);
+
+  // Patient App join / chart linkage requests & chart lifecycle modals
+  const [joinRequests, setJoinRequests] = useState<PatientLinkRequestDto[]>([]);
+  const [joinRequestsLoading, setJoinRequestsLoading] = useState(false);
+  const [joinRequestsModalVisible, setJoinRequestsModalVisible] = useState(openJoinRequests);
+  const [archiveModalPatient, setArchiveModalPatient] = useState<ClinicPatient | null>(null);
+  const [unlinkModalPatient, setUnlinkModalPatient] = useState<ClinicPatient | null>(null);
+  const [mergeModalPatient, setMergeModalPatient] = useState<ClinicPatient | null>(null);
+  const [verifyPendingModalPatient, setVerifyPendingModalPatient] = useState<ClinicPatient | null>(null);
+
+  useEffect(() => {
+    if (openJoinRequests) {
+      setJoinRequestsModalVisible(true);
+    }
+  }, [openJoinRequests]);
   const PAGE_SIZE = 50;
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(true);
@@ -709,7 +750,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     const activeSearch = termOverride !== undefined ? termOverride : debouncedSearchTerm;
     const activeFilter = filterOverride !== undefined ? filterOverride : filterMode;
     const activeDirectoryFilters = directoryFiltersOverride !== undefined ? directoryFiltersOverride : directoryFilters;
-    const serverDirectoryFilters = toServerPatientFilters(activeDirectoryFilters);
+    const serverDirectoryFilters = {
+      ...toServerPatientFilters(activeDirectoryFilters),
+      ...(activeFilter === 'ARCHIVED' ? { archivedOnly: true } : {}),
+    };
     const hasAlertsFilter = activeFilter === 'ALERTS' ? true : undefined;
     const serverFilterMode = activeFilter !== 'ALL' ? activeFilter : undefined;
     const staffId = currentStaff?.id || actorStaffId;
@@ -767,7 +811,10 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
 
     const nextPage = page + 1;
     const activeSearch = debouncedSearchTerm;
-    const serverDirectoryFilters = toServerPatientFilters(directoryFilters);
+    const serverDirectoryFilters = {
+      ...toServerPatientFilters(directoryFilters),
+      ...(filterMode === 'ARCHIVED' ? { archivedOnly: true } : {}),
+    };
     const hasAlertsFilter = filterMode === 'ALERTS' ? true : undefined;
     const serverFilterMode = filterMode !== 'ALL' ? filterMode : undefined;
     const staffId = currentStaff?.id || actorStaffId;
@@ -848,6 +895,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           return countsData.alerts;
         case 'SENIOR_PWD':
           return countsData.seniorPwd;
+        case 'ARCHIVED':
+          return countsData.archivedCount ?? 0;
         case 'ALL':
         default:
           return countsData.all;
@@ -880,6 +929,21 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
     [hasMore, loadingMore, loading, loadMorePatients]
   );
 
+  const fetchJoinRequests = useCallback(async () => {
+    if (typeof clinicService.getPatientLinkRequests !== 'function') return;
+    setJoinRequestsLoading(true);
+    try {
+      const [data, err] = await clinicService.getPatientLinkRequests('PendingReview');
+      if (!err && Array.isArray(data)) {
+        setJoinRequests(data);
+      }
+    } catch {
+      // Ignore permission or transient background errors so directory list stays unblocked
+    } finally {
+      setJoinRequestsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     setPatientsError(null);
@@ -889,10 +953,11 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         setLoading(false);
       }
     });
+    void fetchJoinRequests();
     return () => {
       active = false;
     };
-  }, [fetchPatients]);
+  }, [fetchPatients, fetchJoinRequests]);
 
   useEffect(() => {
     clinicService.getCustomFields('ClinicPatient').then(([fields]) => {
@@ -910,6 +975,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
 
   const fetchPatientsRef = useRef(fetchPatients);
   fetchPatientsRef.current = fetchPatients;
+  const fetchJoinRequestsRef = useRef(fetchJoinRequests);
+  fetchJoinRequestsRef.current = fetchJoinRequests;
 
   useFocusEffect(
     useCallback(() => {
@@ -918,14 +985,15 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         return;
       }
       fetchPatientsRef.current();
+      void fetchJoinRequestsRef.current();
     }, [])
   );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await fetchPatients();
+    await Promise.all([fetchPatients(), fetchJoinRequests()]);
     setRefreshing(false);
-  }, [fetchPatients]);
+  }, [fetchPatients, fetchJoinRequests]);
 
   const handleRegisterPatient = async (options?: { sendToTriage?: boolean; bypassDuplicateCheck?: boolean }) => {
     if (isRegisteringRef.current || savingPatient) return;
@@ -1701,7 +1769,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       contentType: pickedExternalFile.mimeType,
       fileName: pickedExternalFile.name,
       notes: externalNotes.trim() || undefined,
-      documentUrl: [getSetting('EXPO_PUBLIC_STORAGE_PUBLIC_URL'), 'external-labs', 'lab-result.pdf'].filter(Boolean).join('/'),
+      documentUrl: resolveAgainstOrigin('external-labs/lab-result.pdf', getSetting('EXPO_PUBLIC_STORAGE_PUBLIC_URL') ?? ''),
       uploadedBy: currentName || undefined
     });
     setAttaching(false);
@@ -1931,6 +1999,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         return totalCounts.alerts;
       case 'SENIOR_PWD':
         return totalCounts.seniorPwd;
+      case 'ARCHIVED':
+        return totalCounts.archivedCount;
       case 'ALL':
       default:
         return totalCounts.all;
@@ -1942,6 +2012,16 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
   const activeDemographicFilterCount = countActivePatientFilters(directoryFilters);
   const hasDemographicFilters = activeDemographicFilterCount > 0;
   const displayedPatients = filteredPatients;
+
+  const handleUnarchivePatient = useCallback(async (patient: ClinicPatient) => {
+    const [restored, err] = await clinicService.unarchivePatient(patient.id);
+    if (err || !restored) {
+      notify.error(err?.message || 'Unable to restore archived patient chart.');
+      return;
+    }
+    notify.success(`Restored patient chart ${patient.patientCode}.`);
+    void fetchPatients();
+  }, [fetchPatients]);
 
   const handleClearDemographicFilters = () => {
     setDirectoryFilters(EMPTY_PATIENT_DIRECTORY_FILTERS);
@@ -2019,6 +2099,14 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       headerTitle="Patients"
       actions={[
         {
+          id: 'join-requests',
+          label: joinRequests.length > 0 ? `Join Requests (${joinRequests.length})` : 'Join Requests',
+          shortLabel: joinRequests.length > 0 ? `Requests (${joinRequests.length})` : 'Requests',
+          icon: 'users' as const,
+          variant: joinRequests.length > 0 ? ('secondary' as const) : ('outline' as const),
+          onPress: () => setJoinRequestsModalVisible(true),
+        },
+        {
           id: 'register',
           label: 'New Patient',
           shortLabel: 'New Patient',
@@ -2040,6 +2128,26 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         scrollEventThrottle={16}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
       >
+      {joinRequests.length > 0 && (
+        <View style={styles.joinRequestsBanner} testID="patients-join-requests-banner">
+          <Icon name="users" size={theme.sizes.iconMd} color={theme.colors.primaryDark} />
+          <View style={styles.offlineBannerText}>
+            <ThemedText variant="bodyBold" color={theme.colors.primaryDark}>
+              {joinRequests.length} pending clinic join {joinRequests.length === 1 ? 'request' : 'requests'}
+            </ThemedText>
+            <ThemedText variant="small" color={theme.colors.textSecondary}>
+              Review Patient App membership requests and approve or decline clinic access.
+            </ThemedText>
+          </View>
+          <Button
+            title="Review"
+            variant="primary"
+            size="sm"
+            onPress={() => setJoinRequestsModalVisible(true)}
+          />
+        </View>
+      )}
+
       {/* Offline outbox sync banner */}
       {offlinePendingCount > 0 && (
         <View style={styles.offlineBanner}>
@@ -2081,7 +2189,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
       )}
 
       {/* Search & Demographic Filters Toggle */}
-      <View style={styles.searchToolbarRow}>
+      <TourTarget id="clinic.patients.workspace">
+        <View style={styles.searchToolbarRow}>
         <SearchBar
           value={searchTerm}
           onChangeText={setSearchTerm}
@@ -2146,7 +2255,8 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
             </View>
           ) : null}
         </View>
-      </View>
+        </View>
+      </TourTarget>
 
       {/* Filters & Workstation View Switcher Toolbar */}
       <View style={styles.toolbarRow}>
@@ -2167,6 +2277,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                 badgeVariant: (totalCounts?.alerts ?? 0) > 0 ? 'emergency' : undefined,
               },
               { value: 'SENIOR_PWD', label: 'Senior & PWD', count: totalCounts?.seniorPwd },
+              { value: 'ARCHIVED', label: 'Archived', count: totalCounts?.archivedCount },
             ] as TabOption<PatientFilter>[]).filter(
               (opt) =>
                 !(
@@ -2350,6 +2461,11 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   onRecordVitals={handleRecordVitalsAction}
                   onPerformProcedure={handlePerformProcedureAction}
                   onIssueClearance={handleIssueClearanceAction}
+                  onArchivePatient={canImportPatient ? (p) => setArchiveModalPatient(p) : undefined}
+                  onUnarchivePatient={canImportPatient ? handleUnarchivePatient : undefined}
+                  onMergePatient={canImportPatient ? (p) => setMergeModalPatient(p) : undefined}
+                  onUnlinkCloudAccount={canUnlinkCloudAccount ? (p) => setUnlinkModalPatient(p) : undefined}
+                  onReviewPendingVerification={canImportPatient ? (p) => setVerifyPendingModalPatient(p) : undefined}
                   hasPhilHealthAccreditation={hasPhilHealthAccreditation}
                 />
               ))}
@@ -2399,6 +2515,11 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
                   onRecordVitals={handleRecordVitalsAction}
                   onPerformProcedure={handlePerformProcedureAction}
                   onIssueClearance={handleIssueClearanceAction}
+                  onArchivePatient={canImportPatient ? (p) => setArchiveModalPatient(p) : undefined}
+                  onUnarchivePatient={canImportPatient ? handleUnarchivePatient : undefined}
+                  onMergePatient={canImportPatient ? (p) => setMergeModalPatient(p) : undefined}
+                  onUnlinkCloudAccount={canUnlinkCloudAccount ? (p) => setUnlinkModalPatient(p) : undefined}
+                  onReviewPendingVerification={canImportPatient ? (p) => setVerifyPendingModalPatient(p) : undefined}
                   hasPhilHealthAccreditation={hasPhilHealthAccreditation}
                 />
               ))}
@@ -3006,6 +3127,14 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           selectedPatient ? () => handleRecordVitalsAction(selectedPatient) : undefined
         }
         onClose={handleCloseChart}
+        onPressUnlinkCloudAccount={
+          canUnlinkCloudAccount &&
+          selectedPatient &&
+          !selectedPatient.isArchived &&
+          isPatientCloudAccountLinked(selectedPatient)
+            ? () => setUnlinkModalPatient(selectedPatient)
+            : undefined
+        }
         onRefreshChart={() =>
           selectedPatient
             ? handleOpenChart(selectedPatient, activeChartTab, undefined, chartQueueItemId, chartForceSeparateVisit)
@@ -3141,30 +3270,85 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
               </View>
             </ScrollView>
 
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
-              {selectedSlip?.orderId && (
-                <Button
-                  title="Download Official Requisition PDF"
-                  variant="success"
-                  size="md"
-                  icon="download"
-                  onPress={async () => {
-                    const url = clinicService.getLabOrderSlipPdfUrl(selectedSlip.orderId);
-                    try {
-                      if (!(await openDocument(url))) throw new Error('Could not open the document');
-                    } catch {
-                      Alert.alert('Download Error', 'Could not open requisition slip PDF. Please check connection and try again.');
-                    }
-                  }}
-                />
-              )}
-              <Button
-                title="Close"
-                variant="secondary"
-                size="md"
-                onPress={() => setSlipModalVisible(false)}
-              />
-            </View>
+            {(() => {
+              const slipEmail = selectedSlip?.patientEmail ?? selectedPatient?.email ?? null;
+              const hasSlipEmail = hasPatientEmailOnFile(slipEmail);
+              const emailKey = `patients-email-lab-slip-${selectedSlip?.orderId ?? ''}`;
+              return (
+                <>
+                  {!hasSlipEmail ? (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: theme.spacing.sm,
+                        backgroundColor: theme.colors.warningBg,
+                        borderColor: theme.colors.warningBorder,
+                        borderWidth: theme.sizes.borderWidth,
+                        borderRadius: theme.radii.md,
+                        padding: theme.spacing.sm,
+                        marginTop: theme.spacing.sm,
+                      }}
+                      testID="patients-lab-slip-no-email-notice"
+                    >
+                      <Icon name="alert" size={theme.sizes.iconSm} color={theme.colors.warningText} />
+                      <ThemedText variant="caption" color={theme.colors.warningText} style={{ flex: 1 }}>
+                        {NO_PATIENT_EMAIL_NOTICE}
+                      </ThemedText>
+                    </View>
+                  ) : null}
+
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+                    {selectedSlip?.orderId && (
+                      <>
+                        <Button
+                          title="Send Copy via Email"
+                          variant="ghost"
+                          size="md"
+                          icon="mail"
+                          testID="email-lab-slip-modal-btn"
+                          loading={isDocEmailBusy(emailKey)}
+                          disabled={!hasSlipEmail || isDocEmailBusy(emailKey)}
+                          tooltip={!hasSlipEmail ? NO_PATIENT_EMAIL_TOOLTIP : undefined}
+                          onPress={() => {
+                            void runDocEmailAction(emailKey, async () => {
+                              const [res, err] = await clinicService.emailLabOrderDocument(selectedSlip.orderId, {
+                                documentKind: 'Requisition',
+                              });
+                              if (err || !res) {
+                                notify.error(err?.message || 'Failed to queue laboratory requisition email.');
+                                return;
+                              }
+                              announceEmailQueued(res, notifications?.scheduleFastCheck);
+                            });
+                          }}
+                        />
+                        <Button
+                          title="Download Official Requisition PDF"
+                          variant="success"
+                          size="md"
+                          icon="download"
+                          onPress={async () => {
+                            const url = clinicService.getLabOrderSlipPdfUrl(selectedSlip.orderId);
+                            try {
+                              if (!(await openDocument(url))) throw new Error('Could not open the document');
+                            } catch {
+                              Alert.alert('Download Error', 'Could not open requisition slip PDF. Please check connection and try again.');
+                            }
+                          }}
+                        />
+                      </>
+                    )}
+                    <Button
+                      title="Close"
+                      variant="secondary"
+                      size="md"
+                      onPress={() => setSlipModalVisible(false)}
+                    />
+                  </View>
+                </>
+              );
+            })()}
           </View>
         </View>
       </Modal>
@@ -3306,6 +3490,7 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
         visible={rxSlipModalVisible}
         onClose={() => setRxSlipModalVisible(false)}
         slip={selectedRxSlip}
+        patientEmail={selectedPatient?.email}
         onOpenExternalDispense={() => {
           setRxSlipModalVisible(false);
           setExternalDispenseModalVisible(true);
@@ -3597,6 +3782,72 @@ export default function PatientsScreen({ route }: PatientsScreenProps) {
           navigation.navigate('Appointments', patientId ? { patientId } : undefined);
         }}
       />
+
+      {/* Patient App Join & Chart Linkage Requests */}
+      <PatientJoinRequestsModal
+        visible={joinRequestsModalVisible}
+        onClose={() => setJoinRequestsModalVisible(false)}
+        requests={joinRequests}
+        loading={joinRequestsLoading}
+        canManageRequests={canImportPatient}
+        onRefresh={() => void fetchJoinRequests()}
+        onResolved={() => {
+          void fetchJoinRequests();
+          void fetchPatients();
+        }}
+      />
+
+      {/* Archive Chart Modal */}
+      <ArchivePatientModal
+        visible={!!archiveModalPatient}
+        patient={archiveModalPatient}
+        onClose={() => setArchiveModalPatient(null)}
+        onRequestUnlink={canUnlinkCloudAccount ? (p) => setUnlinkModalPatient(p) : undefined}
+        onArchived={() => {
+          setArchiveModalPatient(null);
+          void fetchPatients();
+        }}
+      />
+
+      {/* Unlink ClinicEZ Mobile Account Modal */}
+      <UnlinkCloudAccountModal
+        visible={!!unlinkModalPatient}
+        patient={unlinkModalPatient}
+        onClose={() => setUnlinkModalPatient(null)}
+        onUnlinked={(updated) => {
+          setUnlinkModalPatient(null);
+          setSelectedPatient((prev) => (prev && prev.id === updated.id ? updated : prev));
+          setPatientChart((prev) =>
+            prev && prev.patientId === updated.id
+              ? reconcileChartWithPatient(prev, updated)
+              : prev
+          );
+          void fetchPatients();
+        }}
+      />
+
+      {/* Merge Duplicate Charts Modal */}
+      <MergeDuplicatePatientsModal
+        visible={!!mergeModalPatient}
+        survivor={mergeModalPatient}
+        activePatients={patients || []}
+        onClose={() => setMergeModalPatient(null)}
+        onMerged={() => {
+          setMergeModalPatient(null);
+          void fetchPatients();
+        }}
+      />
+
+      {/* PendingVerification Review & Attach-to-Existing Modal */}
+      <VerifyPendingPatientModal
+        visible={!!verifyPendingModalPatient}
+        patient={verifyPendingModalPatient}
+        onClose={() => setVerifyPendingModalPatient(null)}
+        onResolved={() => {
+          setVerifyPendingModalPatient(null);
+          void fetchPatients();
+        }}
+      />
     </ScrollView>
   </ResponsiveLayout>
 );
@@ -3708,6 +3959,17 @@ const styles = StyleSheet.create({
   },
   tableSkeletonActionsCompact: {
     width: 72,
+  },
+  joinRequestsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: theme.spacing.md,
+    backgroundColor: theme.colors.primarySubtle,
+    borderColor: theme.colors.primaryBorder,
+    borderWidth: theme.sizes.borderWidth,
+    borderRadius: theme.radii.lg,
+    padding: theme.spacing.lg,
   },
   offlineBanner: {
     flexDirection: 'row',

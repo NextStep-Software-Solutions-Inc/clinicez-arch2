@@ -422,6 +422,12 @@ public sealed class UpdateStaffMemberCommandHandler : IRequestHandler<UpdateStaf
                         _clinicContext.StaffName,
                         cancellationToken);
                 }
+                else if (settings?.PlatformVerificationStatus == PlatformVerificationStatus.Verified &&
+                         settings.IsDirectoryPublished)
+                {
+                    await _directorySyncService.EnqueueDirectoryUpdateAsync(settings, cancellationToken);
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                }
             }
         }
 

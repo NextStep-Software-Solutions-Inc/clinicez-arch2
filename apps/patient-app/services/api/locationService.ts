@@ -1,11 +1,20 @@
 import axios from 'axios';
-import { ensureApiPrefix } from '@shared/safe';
+import { buildUrlWithParams, joinApiUrl } from '@shared/safe';
 import type { PsgcLocationDto } from '@shared/safe';
+import { getApiBaseUrl } from '../config/appConfig';
 import { storage } from '../../utils/storage';
 
-const API_BASE = ensureApiPrefix(process.env.EXPO_PUBLIC_API_URL ?? '');
+const API_BASE = getApiBaseUrl();
 
 const memoryCache = new Map<string, PsgcLocationDto[]>();
+const geocodeCache = new Map<string, GeocodeLocationDto[]>();
+
+export interface GeocodeLocationDto {
+  displayName: string;
+  name?: string | null;
+  latitude: number;
+  longitude: number;
+}
 
 async function getCached(key: string): Promise<PsgcLocationDto[] | null> {
   if (memoryCache.has(key)) {
@@ -43,7 +52,7 @@ export const locationService = {
 
     if (!API_BASE) return [];
     try {
-      const res = await axios.get(`${API_BASE}/locations/psgc/regions`, { timeout: 10_000 });
+      const res = await axios.get(joinApiUrl(API_BASE, '/locations/psgc/regions'), { timeout: 10_000 });
       const envelope = res.data;
       const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
       if (Array.isArray(data)) {
@@ -64,7 +73,10 @@ export const locationService = {
 
     if (!API_BASE) return [];
     try {
-      const res = await axios.get(`${API_BASE}/locations/psgc/provinces?regionPsgc=${encodeURIComponent(regionPsgc)}`, { timeout: 10_000 });
+      const res = await axios.get(
+        buildUrlWithParams(joinApiUrl(API_BASE, '/locations/psgc/provinces'), { regionPsgc }),
+        { timeout: 10_000 },
+      );
       const envelope = res.data;
       const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
       if (Array.isArray(data)) {
@@ -84,10 +96,13 @@ export const locationService = {
 
     if (!API_BASE) return [];
     try {
-      const params = new URLSearchParams();
-      if (provincePsgc) params.set('provincePsgc', provincePsgc);
-      if (regionPsgc) params.set('regionPsgc', regionPsgc);
-      const res = await axios.get(`${API_BASE}/locations/psgc/cities?${params.toString()}`, { timeout: 10_000 });
+      const res = await axios.get(
+        buildUrlWithParams(joinApiUrl(API_BASE, '/locations/psgc/cities'), {
+          provincePsgc,
+          regionPsgc,
+        }),
+        { timeout: 10_000 },
+      );
       const envelope = res.data;
       const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
       if (Array.isArray(data)) {
@@ -108,7 +123,12 @@ export const locationService = {
 
     if (!API_BASE) return [];
     try {
-      const res = await axios.get(`${API_BASE}/locations/psgc/barangays?cityMunicipalityPsgc=${encodeURIComponent(cityMunicipalityPsgc)}`, { timeout: 10_000 });
+      const res = await axios.get(
+        buildUrlWithParams(joinApiUrl(API_BASE, '/locations/psgc/barangays'), {
+          cityMunicipalityPsgc,
+        }),
+        { timeout: 10_000 },
+      );
       const envelope = res.data;
       const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
       if (Array.isArray(data)) {
@@ -124,7 +144,10 @@ export const locationService = {
   async searchLocations(query: string, limit: number = 50): Promise<PsgcLocationDto[]> {
     if (!query || !API_BASE) return [];
     try {
-      const res = await axios.get(`${API_BASE}/locations/psgc/search?q=${encodeURIComponent(query)}&limit=${limit}`, { timeout: 10_000 });
+      const res = await axios.get(
+        buildUrlWithParams(joinApiUrl(API_BASE, '/locations/psgc/search'), { q: query, limit }),
+        { timeout: 10_000 },
+      );
       const envelope = res.data;
       const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
       if (Array.isArray(data)) {
@@ -136,7 +159,32 @@ export const locationService = {
     return [];
   },
 
+  async geocodePlace(query: string, limit: number = 5): Promise<GeocodeLocationDto[]> {
+    const trimmed = query.trim();
+    if (trimmed.length < 2 || !API_BASE) return [];
+    const cacheKey = `${trimmed.toLowerCase()}::${limit}`;
+    const cached = geocodeCache.get(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const res = await axios.get(
+        buildUrlWithParams(joinApiUrl(API_BASE, '/locations/geocode'), { q: trimmed, limit }),
+        { timeout: 6_000 },
+      );
+      const envelope = res.data;
+      const data = envelope && typeof envelope === 'object' && 'data' in envelope ? envelope.data : envelope;
+      if (Array.isArray(data)) {
+        geocodeCache.set(cacheKey, data);
+        return data;
+      }
+    } catch {
+      // Fallback gracefully when geocode endpoint is unreachable
+    }
+    return [];
+  },
+
   clearMemoryCache(): void {
     memoryCache.clear();
+    geocodeCache.clear();
   },
 };

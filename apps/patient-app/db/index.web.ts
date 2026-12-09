@@ -1,5 +1,6 @@
 import { drizzle } from 'drizzle-orm/sql-js';
 import type { Database } from 'sql.js';
+import { resolveAgainstOrigin } from '@shared/safe';
 import * as schema from './schema/index';
 import { createDbWithInterceptor, registerSyncTrigger } from './interceptor';
 import { patchSqlJsSession } from './sqlJsPatch';
@@ -211,6 +212,14 @@ function ensureRequiredColumns(rawDb: Database): boolean {
     sync_queue: [
       { name: 'error_message', type: 'text' },
     ],
+    booking_drafts: [
+      { name: 'provider_id', type: 'text' },
+      { name: 'provider_name', type: 'text' },
+    ],
+    inbox_lab_results: [
+      { name: 'local_path', type: 'text' },
+      { name: 'is_cached', type: 'integer', defaultValue: '0' },
+    ],
   };
 
   for (const [table, cols] of Object.entries(tableColumns)) {
@@ -245,9 +254,9 @@ export async function initWebDatabase(): Promise<ReturnType<typeof drizzle>> {
     const SQL = await initSqlJs({
       locateFile: (file: string) => {
         if (typeof window !== 'undefined' && window.location) {
-          return `${window.location.origin}/${file}`;
+          return resolveAgainstOrigin(file, window.location.origin);
         }
-        return `https://sql.js.org/dist/${file}`;
+        return `/${file.replace(/^\/+/, '')}`;
       },
     });
 

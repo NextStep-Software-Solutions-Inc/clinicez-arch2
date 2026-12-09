@@ -247,7 +247,7 @@ mock.module('@clinicez/comms-sdk/react', () => ({
   useCallSession: (_callId: string, opts: any) => ({
     status: 'connected',
     roomName: 'room-1',
-    paymentState: opts?.initialPaymentState ?? { policy: 'Exempt', status: 'Exempt', canAdmit: true },
+    paymentState: opts?.initialPaymentState ?? { policy: 'Postpaid', status: 'Unpaid', canAdmit: true },
     recordingState: {
       isRecording: false,
       consentStatus: 'none',
@@ -1427,8 +1427,8 @@ describe('Milestone 5: Calendar Appointment Push Notifications & Reminders', () 
             patientName: 'Maria Santos',
             clinicianName: 'Dr. Roberto Santos',
             scheduledTime: '2026-11-18 at 9:00 AM',
-            paymentPolicy: 'Exempt',
-            paymentStatus: 'Exempt',
+            paymentPolicy: 'Postpaid',
+            paymentStatus: 'Pending',
           },
           closeTeleconsultWaitingRoom: () => {},
           notifyTeleconsultEnded: () => {

@@ -6,6 +6,8 @@ using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Search;
 using ClinicEz.Patient.Application.Common.DTOs;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.Appointments;
+using ClinicEz.Patient.Application.Features.Clinics;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Infrastructure.Persistence;
@@ -23,6 +25,7 @@ public sealed class DirectoryCatalogSearchService(
         bool availableTodayOnly = false,
         bool openNowOnly = false,
         int takePerCategory = 20,
+        int skip = 0,
         CancellationToken ct = default)
     {
         HashSet<Guid> joinedClinicIds = [];
@@ -36,7 +39,8 @@ public sealed class DirectoryCatalogSearchService(
 
             joinedClinicIds = (await db.ClinicMemberships
                 .AsNoTracking()
-                .Where(m => m.PatientId == patientId.Value && m.Status == ClinicMembershipStatus.Active)
+                .Where(m => m.PatientId == patientId.Value &&
+                            (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
                 .Select(m => m.ClinicId)
                 .ToListAsync(ct)).ToHashSet();
 
@@ -49,8 +53,11 @@ public sealed class DirectoryCatalogSearchService(
 
         var normalizedQuery = (query ?? string.Empty).Trim();
         var normalizedCategory = string.IsNullOrWhiteSpace(category) ? "all" : category.Trim().ToLowerInvariant();
-        var take = Math.Clamp(takePerCategory, 1, 50);
+        var take = Math.Clamp(takePerCategory, 1, 200);
+        var safeSkip = Math.Max(skip, 0);
         var utcNow = timeProvider.GetUtcNow().UtcDateTime;
+        var manilaTz = BookingScheduleValidation.ResolveManilaTimeZone();
+        var manilaNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, manilaTz);
 
         IQueryable<Clinic> baseClinics = db.Clinics
             .AsNoTracking()
@@ -70,6 +77,7 @@ public sealed class DirectoryCatalogSearchService(
 
         var allClinics = await baseClinics
             .OrderByDescending(c => c.SupportsAppointments)
+            .ThenByDescending(c => c.TenantId != null && c.IsClinicOnline)
             .ThenByDescending(c => c.TenantId != null)
             .ThenByDescending(c => c.FeaturedScore)
             .ThenBy(c => c.Name)
@@ -115,7 +123,11 @@ public sealed class DirectoryCatalogSearchService(
                 continue;
 
             var candidates = availableTodayOnly
-                ? group.Where(e => e.Clinic.SupportsAppointments && e.NextSlot.HasValue && e.NextSlot.Value.Date == utcNow.Date).ToList()
+                ? group.Where(e =>
+                    e.Clinic.SupportsAppointments &&
+                    ClinicAccessHelper.IsClinicEffectivelyOnline(e.Clinic, utcNow) &&
+                    e.NextSlot.HasValue &&
+                    TimeZoneInfo.ConvertTimeFromUtc(e.NextSlot.Value, manilaTz).Date == manilaNow.Date).ToList()
                 : group.ToList();
 
             if (candidates.Count == 0)
@@ -124,6 +136,7 @@ public sealed class DirectoryCatalogSearchService(
             var ordered = candidates
                 .OrderByDescending(e => string.IsNullOrWhiteSpace(normalizedQuery) ? false : e.MatchesQuery)
                 .ThenByDescending(e => e.Clinic.SupportsAppointments)
+                .ThenByDescending(e => IsClinicEffectivelyOnline(e.Clinic, utcNow))
                 .ThenByDescending(e => e.NextSlot.HasValue)
                 .ThenBy(e => e.NextSlot ?? DateTime.MaxValue)
                 .ThenBy(e => e.ClinicRank)
@@ -143,10 +156,12 @@ public sealed class DirectoryCatalogSearchService(
                     e.NextSlot,
                     e.NextLabel,
                     e.Availabilities,
-                    e.Provider.Id))
+                    e.Provider.Id,
+                    e.Clinic.SupportsTeleconsult,
+                    IsClinicEffectivelyOnline(e.Clinic, utcNow)))
                 .ToList();
 
-            var tags = BuildDoctorTags(primary.Provider, primary.Clinic, primary.IsClinicUnlocked, primary.NextSlot, utcNow);
+            var tags = BuildDoctorTags(primary.Provider, primary.Clinic, primary.IsClinicUnlocked, primary.NextSlot, manilaNow, manilaTz, utcNow);
             var role = PractitionerIdentity.NormalizeProfessionKind(primary.Provider.Role) ?? practitioner.ProfessionKind;
             var displayName = !string.IsNullOrWhiteSpace(practitioner.Name) ? practitioner.Name : primary.Provider.Name;
             var primarySpecialty = !string.IsNullOrWhiteSpace(primary.Provider.Specialty)
@@ -172,11 +187,14 @@ public sealed class DirectoryCatalogSearchService(
                 primary.NextLabel,
                 tags,
                 practitioner.Bio,
-                affiliations));
+                affiliations,
+                primary.Clinic.SupportsTeleconsult,
+                IsClinicEffectivelyOnline(primary.Clinic, utcNow)));
         }
 
         matchedDoctors = matchedDoctors
             .OrderByDescending(d => d.ClinicSupportsAppointments)
+            .ThenByDescending(d => d.ClinicIsOnline)
             .ThenByDescending(d => d.NextAvailableAt.HasValue)
             .ThenBy(d => d.NextAvailableAt ?? DateTime.MaxValue)
             .ThenBy(d => d.Name)
@@ -190,11 +208,12 @@ public sealed class DirectoryCatalogSearchService(
                 continue;
 
             var specialties = ParseSpecialties(clinic.SpecialtiesJson);
-            var (isOpenNow, openLabel) = ComputeClinicOpenStatus(clinic, utcNow);
-            if (openNowOnly && !isOpenNow)
+            var isClinicOnline = ClinicAccessHelper.IsClinicEffectivelyOnline(clinic, utcNow);
+            var (isOpenNow, openLabel) = ComputeClinicOpenStatus(clinic, isClinicOnline, utcNow);
+            if (openNowOnly && (!isOpenNow || !isClinicOnline))
                 continue;
 
-            var earliestProviderSlot = clinic.SupportsAppointments
+            var earliestProviderSlot = clinic.SupportsAppointments && isClinicOnline
                 ? clinic.HealthcareProviders
                     .Where(IsEligibleDirectoryClinician)
                     .Select(p => ComputeNextAvailableSlot(p.ProviderAvailabilities, utcNow))
@@ -203,15 +222,20 @@ public sealed class DirectoryCatalogSearchService(
                     .FirstOrDefault()
                 : default;
 
-            if (availableTodayOnly && (!earliestProviderSlot.Slot.HasValue || earliestProviderSlot.Slot.Value.Date != utcNow.Date))
+            if (availableTodayOnly &&
+                (!isClinicOnline ||
+                 !earliestProviderSlot.Slot.HasValue ||
+                 TimeZoneInfo.ConvertTimeFromUtc(earliestProviderSlot.Slot.Value, manilaTz).Date != manilaNow.Date))
                 continue;
 
             var isUnlocked = !clinic.IsGated || IsClinicUnlockedForPatient(clinic, joinedClinicIds, joinedOrgIds);
-            var tags = BuildClinicTags(clinic, specialties, isUnlocked);
-            var nextSlot = clinic.SupportsAppointments ? earliestProviderSlot.Slot : null;
-            var nextLabel = clinic.SupportsAppointments
-                ? (earliestProviderSlot.Slot.HasValue ? earliestProviderSlot.Label : null)
-                : "Booking Paused";
+            var tags = BuildClinicTags(clinic, specialties, isUnlocked, isClinicOnline);
+            var nextSlot = clinic.SupportsAppointments && isClinicOnline ? earliestProviderSlot.Slot : null;
+            var nextLabel = !isClinicOnline
+                ? "Clinic Offline"
+                : clinic.SupportsAppointments
+                    ? (earliestProviderSlot.Slot.HasValue ? earliestProviderSlot.Label : null)
+                    : "Booking Paused";
 
             matchedClinics.Add(new DirectoryClinicDto(
                 clinic.Id,
@@ -234,7 +258,14 @@ public sealed class DirectoryCatalogSearchService(
                 nextSlot,
                 nextLabel,
                 tags,
-                clinic.IsPlatformVerified));
+                clinic.IsPlatformVerified,
+                clinic.SupportsTeleconsult,
+                isClinicOnline,
+                clinic.DeploymentMode,
+                clinic.MaxActiveBookingsPerPatient,
+                clinic.MaxAdvanceBookingDays,
+                clinic.Latitude,
+                clinic.Longitude));
         }
 
         // Build Services / Care Packages list
@@ -244,6 +275,7 @@ public sealed class DirectoryCatalogSearchService(
             var isUnlocked = !clinic.IsGated || IsClinicUnlockedForPatient(clinic, joinedClinicIds, joinedOrgIds);
             if (!isUnlocked) continue; // Gated clinic services stay protected until unlocked
 
+            var isClinicOnline = ClinicAccessHelper.IsClinicEffectivelyOnline(clinic, utcNow);
             foreach (var svc in clinic.Services.Where(s => s.IsActive).OrderBy(s => s.DisplayOrder).ThenBy(s => s.Name))
             {
                 if (!MatchesService(svc, clinic, normalizedQuery))
@@ -261,7 +293,9 @@ public sealed class DirectoryCatalogSearchService(
                     svc.DurationMinutes,
                     svc.Price,
                     priceBadge,
-                    tags));
+                    tags,
+                    clinic.SupportsAppointments,
+                    isClinicOnline));
             }
         }
 
@@ -272,13 +306,13 @@ public sealed class DirectoryCatalogSearchService(
             matchedServices.Count);
 
         var returnDoctors = normalizedCategory is "all" or "doctors"
-            ? matchedDoctors.Take(take).ToList()
+            ? matchedDoctors.Skip(safeSkip).Take(take).ToList()
             : [];
         var returnClinics = normalizedCategory is "all" or "clinics"
-            ? matchedClinics.Take(take).ToList()
+            ? matchedClinics.Skip(safeSkip).Take(take).ToList()
             : [];
         var returnServices = normalizedCategory is "all" or "services"
-            ? matchedServices.Take(take).ToList()
+            ? matchedServices.Skip(safeSkip).Take(take).ToList()
             : [];
 
         return new DirectorySearchResponseDto(
@@ -306,7 +340,8 @@ public sealed class DirectoryCatalogSearchService(
 
             joinedClinicIds = (await db.ClinicMemberships
                 .AsNoTracking()
-                .Where(m => m.PatientId == patientId.Value && m.Status == ClinicMembershipStatus.Active)
+                .Where(m => m.PatientId == patientId.Value &&
+                            (m.Status == ClinicMembershipStatus.Active || m.Status == ClinicMembershipStatus.Pending))
                 .Select(m => m.ClinicId)
                 .ToListAsync(ct)).ToHashSet();
 
@@ -381,7 +416,9 @@ public sealed class DirectoryCatalogSearchService(
                 x.NextSlot,
                 x.NextLabel,
                 x.Availabilities,
-                x.Provider.Id))
+                x.Provider.Id,
+                x.Provider.Clinic.SupportsTeleconsult,
+                IsClinicEffectivelyOnline(x.Provider.Clinic, utcNow)))
             .ToList();
 
         return new PractitionerProfileDto(
@@ -496,6 +533,11 @@ public sealed class DirectoryCatalogSearchService(
         }
 
         var windows = BuildAvailabilityWindows(availabilities);
+        if (!IsClinicEffectivelyOnline(clinic, utcNow))
+        {
+            return (null, "Clinic Offline", windows);
+        }
+
         if (!clinic.SupportsAppointments)
         {
             return (null, "Booking Paused", windows);
@@ -567,9 +609,14 @@ public sealed class DirectoryCatalogSearchService(
         if (active.Count == 0)
             return (null, "Online Request");
 
+        var manilaTz = BookingScheduleValidation.ResolveManilaTimeZone();
+        var manilaNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, manilaTz);
+        var slotDuration = TimeSpan.FromMinutes(30);
+
         for (var dayOffset = 0; dayOffset <= 7; dayOffset++)
         {
-            var candidateDate = utcNow.Date.AddDays(dayOffset);
+            var candidateDate = manilaNow.Date.AddDays(dayOffset);
+            var candidateDateOnly = DateOnly.FromDateTime(candidateDate);
             var dayMatches = active
                 .Where(a => a.DayOfWeek == candidateDate.DayOfWeek)
                 .OrderBy(a => a.StartTime)
@@ -577,46 +624,56 @@ public sealed class DirectoryCatalogSearchService(
 
             foreach (var window in dayMatches)
             {
-                var slotStart = candidateDate.Add(window.StartTime);
-                if (dayOffset == 0 && slotStart <= utcNow.AddMinutes(30))
+                var currentTime = window.StartTime;
+                while (currentTime.Add(slotDuration) <= window.EndTime)
                 {
-                    var roundedHour = utcNow.Minute < 30
-                        ? new TimeSpan(utcNow.Hour, 30, 0)
-                        : new TimeSpan(utcNow.Hour + 1, 0, 0);
-                    if (roundedHour < window.EndTime && roundedHour >= window.StartTime)
+                    if (dayOffset == 0 && currentTime <= manilaNow.TimeOfDay)
                     {
-                        var todaySlot = DateTime.SpecifyKind(candidateDate.Add(roundedHour), DateTimeKind.Utc);
-                        return (todaySlot, $"Today, {todaySlot.ToString("h:mm tt", CultureInfo.InvariantCulture)}");
+                        currentTime = currentTime.Add(slotDuration);
+                        continue;
                     }
-                    continue;
-                }
 
-                var resolved = DateTime.SpecifyKind(slotStart, DateTimeKind.Utc);
-                var timePart = resolved.ToString("h:mm tt", CultureInfo.InvariantCulture);
-                var label = dayOffset switch
-                {
-                    0 => $"Today, {timePart}",
-                    1 => $"Tomorrow, {timePart}",
-                    _ => resolved.ToString("ddd, MMM d", CultureInfo.InvariantCulture)
-                };
-                return (resolved, label);
+                    var resolvedUtc = BookingScheduleValidation
+                        .ToManilaDateTimeOffset(candidateDateOnly, TimeOnly.FromTimeSpan(currentTime))
+                        .UtcDateTime;
+                    var localDisplay = DateTime.Today.Add(currentTime);
+                    var timePart = localDisplay.ToString("h:mm tt", CultureInfo.InvariantCulture);
+                    var label = dayOffset switch
+                    {
+                        0 => $"Today, {timePart}",
+                        1 => $"Tomorrow, {timePart}",
+                        _ => candidateDate.ToString("ddd, MMM d", CultureInfo.InvariantCulture)
+                    };
+                    return (resolvedUtc, label);
+                }
             }
         }
 
         return (null, "Schedule Open");
     }
 
-    private static (bool IsOpenNow, string Label) ComputeClinicOpenStatus(Clinic clinic, DateTime utcNow)
+    private static (bool IsOpenNow, string Label) ComputeClinicOpenStatus(Clinic clinic, bool isClinicOnline, DateTime utcNow)
     {
+        if (!isClinicOnline)
+        {
+            return (false, "Clinic Offline");
+        }
+
+        if (!clinic.SupportsAppointments)
+        {
+            return (false, "Booking Paused");
+        }
+
+        var manilaNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, BookingScheduleValidation.ResolveManilaTimeZone());
         var anyTodayAvailability = clinic.HealthcareProviders
             .Where(IsEligibleDirectoryClinician)
             .SelectMany(p => p.ProviderAvailabilities)
-            .Where(a => a.IsActive && !a.IsDeleted && a.DayOfWeek == utcNow.DayOfWeek)
+            .Where(a => a.IsActive && !a.IsDeleted && a.DayOfWeek == manilaNow.DayOfWeek)
             .ToList();
 
         if (anyTodayAvailability.Count > 0)
         {
-            var nowTime = utcNow.TimeOfDay;
+            var nowTime = manilaNow.TimeOfDay;
             var openRightNow = anyTodayAvailability.Any(a => nowTime >= a.StartTime && nowTime <= a.EndTime);
             return openRightNow ? (true, "Open Now") : (false, "Open Today");
         }
@@ -628,30 +685,42 @@ public sealed class DirectoryCatalogSearchService(
             return (true, "Open Today");
         }
 
-        return clinic.SupportsAppointments ? (true, "Open Network") : (false, "Booking Paused");
+        return (true, "Open Network");
     }
+
+    private static bool IsClinicEffectivelyOnline(Clinic clinic, DateTime utcNow) =>
+        ClinicAccessHelper.IsClinicEffectivelyOnline(clinic, utcNow);
 
     private static IReadOnlyList<string> BuildDoctorTags(
         ClinicHealthcareProvider provider,
         Clinic clinic,
         bool isClinicUnlocked,
         DateTime? nextSlot,
+        DateTime manilaNow,
+        TimeZoneInfo manilaTz,
         DateTime utcNow)
     {
         var tags = new List<string>(2);
-        if (!clinic.SupportsAppointments)
+        var isClinicOnline = IsClinicEffectivelyOnline(clinic, utcNow);
+        if (!isClinicOnline)
+            tags.Add("Clinic Offline");
+        else if (!clinic.SupportsAppointments)
             tags.Add("Booking Paused");
         else if (clinic.IsPublic)
             tags.Add("Open Network");
         else if (isClinicUnlocked)
             tags.Add("Member Network");
 
-        if (clinic.SupportsAppointments)
+        if (isClinicOnline && clinic.SupportsAppointments)
         {
-            if (nextSlot.HasValue && (nextSlot.Value.Date - utcNow.Date).TotalDays <= 1)
+            var isNearTerm = nextSlot.HasValue &&
+                (TimeZoneInfo.ConvertTimeFromUtc(nextSlot.Value, manilaTz).Date - manilaNow.Date).TotalDays <= 1;
+            if (isNearTerm)
                 tags.Add("Next-Day Appt");
-            else
+            else if (clinic.SupportsTeleconsult)
                 tags.Add("In-Person & Telehealth");
+            else
+                tags.Add("In-Person");
         }
 
         if (tags.Count < 2 && !string.IsNullOrWhiteSpace(provider.Specialty))
@@ -663,10 +732,13 @@ public sealed class DirectoryCatalogSearchService(
     private static IReadOnlyList<string> BuildClinicTags(
         Clinic clinic,
         IReadOnlyList<string> specialties,
-        bool isUnlocked)
+        bool isUnlocked,
+        bool isClinicOnline)
     {
         var tags = new List<string>(2);
-        if (!clinic.SupportsAppointments)
+        if (!isClinicOnline)
+            tags.Add("Clinic Offline");
+        else if (!clinic.SupportsAppointments)
             tags.Add("Booking Paused");
         else
             tags.Add("Walk-ins & Booking");

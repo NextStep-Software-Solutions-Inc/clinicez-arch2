@@ -23,10 +23,36 @@ interface WebAppFrameProps {
 
 const SELF_HEADER_PUSHED_SCREENS = new Set([
   'DirectorySearchScreen',
+  'ProviderProfileScreen',
+  'ClinicDetailsScreen',
+  'OrganizationDetailsScreen',
   'AppointmentDetailScreen',
+  'RescheduleScreen',
   'BookingDraftScreen',
   'ConversationThreadScreen',
   'TeleconsultWaitingRoomScreen',
+  'MessagesInboxScreen',
+  'NewMessageInquiryScreen',
+  'NotificationScreen',
+  'NotificationDetailScreen',
+  'DocumentsScreen',
+  'PrescriptionDetailScreen',
+  'LabRequestDetailScreen',
+  'LabResultDetailScreen',
+  'MedicalCertificateDetailScreen',
+  'ReferralLetterDetailScreen',
+  'UploadLabResultScreen',
+  'ExternalDispenseScreen',
+  'ExternalOpenConsentScreen',
+  'VitalSignsScreen',
+  'LabResultsScreen',
+  'PhysicalExamScreen',
+  'ClinicalAssessmentsScreen',
+  'NcdQuestionnaireScreen',
+  'ShareRecordsScreen',
+  'ShareCodeScreen',
+  'AccessGrantsScreen',
+  'AccessLogScreen',
 ]);
 
 const FULLSCREEN_SCREENS = new Set([
@@ -41,6 +67,7 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
 
   const headerInfo = resolveWebHeaderState(state, descriptors);
   const focusedScreenName = resolveFocusedScreenName(state);
+  const isProfileHeader = focusedScreenName === 'ProfileScreen';
   const isFullscreenRoute = Boolean(focusedScreenName && FULLSCREEN_SCREENS.has(focusedScreenName));
   const headerOverride = useWebHeaderOverride(!headerInfo.isRootTab ? focusedScreenName : undefined);
   const showBackHeader = !headerInfo.isRootTab && !(focusedScreenName && SELF_HEADER_PUSHED_SCREENS.has(focusedScreenName));
@@ -48,7 +75,11 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
     headerInfo.isRootTab &&
     isCompact &&
     headerInfo.tabKey !== 'HomeScreen' &&
-    headerInfo.tabKey !== 'AppointmentsScreen';
+    headerInfo.tabKey !== 'AppointmentsScreen' &&
+    headerInfo.tabKey !== 'RecordsScreen' &&
+    headerInfo.tabKey !== 'FilesScreen' &&
+    headerInfo.tabKey !== 'MessagesScreen' &&
+    headerInfo.tabKey !== 'MessagesInboxScreen';
   const activeSearch = useHeaderSearchEntry(headerInfo.isRootTab ? headerInfo.tabKey : undefined);
 
   if (isFullscreenRoute) {
@@ -80,6 +111,10 @@ function WebAppFrameInner({ state, navigation, descriptors, children }: WebAppFr
           categoryLabel={headerOverride?.categoryLabel}
           onShare={headerOverride?.onShare}
           onBack={onBack}
+          showAccountActions={isProfileHeader}
+          onOpenSettings={
+            isProfileHeader ? () => navigation.navigate('SettingsScreen') : undefined
+          }
         />
       ) : showCompactTabHeader ? (
         <WebPageHeader

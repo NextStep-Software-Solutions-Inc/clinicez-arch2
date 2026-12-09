@@ -49,6 +49,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<Guid?>("CallId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ChiefComplaint")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<Guid>("ClinicId")
                         .HasColumnType("uuid");
 
@@ -106,6 +110,11 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<bool>("IsEmergencyOverride")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("IsTimeSlotUnassigned")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<DateTime?>("LastReminderSentAt")
                         .HasColumnType("timestamp with time zone");
@@ -197,6 +206,14 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("TermsAccepted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("TermsAcceptedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -706,6 +723,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("OtherMedicalAdviceSpec")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
@@ -2313,6 +2333,11 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<bool>("IsKioskIntakeEnabled")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsMembersOnly")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsOnlineBookingPaused")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -2344,6 +2369,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<DateTime?>("LastVerificationSubmittedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("LetterheadAccentColorHex")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
@@ -2373,9 +2401,22 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("LicenseToken")
                         .HasColumnType("text");
 
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("LtoEvidenceObjectKey")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<int>("MaxActiveBookingsPerPatient")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
+                    b.Property<int>("MaxAdvanceBookingDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
 
                     b.Property<int>("MaxLockedSessionHours")
                         .ValueGeneratedOnAdd()
@@ -2454,9 +2495,6 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<string>("TaxIdentificationNumber")
                         .HasColumnType("text");
-
-                    b.Property<bool>("TeleconsultAutoExemptYakap")
-                        .HasColumnType("boolean");
 
                     b.Property<decimal>("TeleconsultDefaultFee")
                         .HasColumnType("numeric");
@@ -3282,6 +3320,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("PathologistPrcLicense")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
 
@@ -3722,6 +3763,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<DateOnly>("IssueDate")
                         .HasColumnType("date");
 
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
 
@@ -4006,6 +4050,20 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("ArchiveReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ArchivedByStaffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ArchivedByStaffName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("AvatarContentType")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -4112,6 +4170,11 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("IsArchived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDeceased")
                         .HasColumnType("boolean");
 
@@ -4130,6 +4193,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<string>("MaidenLastName")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("MergedIntoPatientId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("MiddleName")
                         .HasMaxLength(100)
@@ -4186,8 +4252,8 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<string>("ShareGrantScopes")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("Suffix")
                         .HasMaxLength(20)
@@ -4209,6 +4275,16 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("VerifiedByStaffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("VerifiedByStaffName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CustomFields");
@@ -4227,6 +4303,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.HasIndex("ClinicId", "CloudPatientId")
                         .IsUnique()
                         .HasFilter("\"IsDeleted\" = false AND \"CloudPatientId\" IS NOT NULL");
+
+                    b.HasIndex("ClinicId", "IsArchived")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("ClinicId", "PatientCode")
                         .HasFilter("\"IsDeleted\" = false");
@@ -8434,6 +8513,9 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
+                    b.Property<DateTime?>("PatientDocumentSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid");
 
@@ -8963,8 +9045,8 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.Property<string>("Scopes")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("Status")
                         .IsRequired()

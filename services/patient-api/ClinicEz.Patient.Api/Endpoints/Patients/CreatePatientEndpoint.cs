@@ -16,7 +16,8 @@ public sealed record CreatePatientRequest(
     string? Suffix,
     string? Sex,
     DateOnly? DateOfBirth,
-    string? Nationality);
+    string? Nationality,
+    string? Email = null);
 
 public sealed class CreatePatientEndpoint : IEndpoint
 {
@@ -42,7 +43,8 @@ public sealed class CreatePatientEndpoint : IEndpoint
                     request.Sex,
                     request.DateOfBirth,
                     request.Nationality,
-                    verifiedEmails), ct);
+                    verifiedEmails,
+                    request.Email), ct);
 
                 return Results.Created(
                     $"/api/v1/patients/{id}",

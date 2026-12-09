@@ -52,7 +52,10 @@ public sealed class GetPatientFullRecordQueryHandler
                 g.SponsorMiddleName,
                 g.SponsorSuffix,
                 g.SponsorDob,
-                g.SponsorRelationship))
+                g.SponsorRelationship,
+                g.DisabilityType,
+                g.HmoProvider,
+                g.HmoPlanType))
             .ToList().AsReadOnly();
 
         var addresses = p.Addresses
@@ -202,12 +205,30 @@ public sealed class GetPatientFullRecordQueryHandler
                 n.Qid23Yn, n.Qid24Yn, n.SyncedAt);
         }
 
+        var vitals = (p.VitalSigns ?? [])
+            .Where(v => !v.IsDeleted)
+            .OrderByDescending(v => v.RecordedAt)
+            .Take(200)
+            .Select(v => new VitalSignsEntryDto(
+                v.Id,
+                v.RecordedAt,
+                v.HeartRateBpm,
+                v.SystolicBp,
+                v.DiastolicBp,
+                v.FastingBloodGlucoseMgDl,
+                v.SleepDurationMinutes,
+                v.DeepSleepMinutes,
+                v.Source))
+            .ToList()
+            .AsReadOnly();
+
         return new PatientFullRecordDto(
             demographics,
             govIds, addresses, contacts, providers,
             allergies, medications, surgeries, illnesses, chronic,
             family, immunizations, disabilities, travel, contraceptives, pregnancies,
             social, occupation, obstetric, maleRepro, dental, mental,
-            ncd);
+            ncd,
+            vitals);
     }
 }

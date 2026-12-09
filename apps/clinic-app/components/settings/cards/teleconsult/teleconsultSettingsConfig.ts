@@ -12,7 +12,6 @@ export interface RecordingPolicyOption {
 export const TELECONSULT_PAYMENT_POLICIES: readonly TeleconsultPaymentPolicy[] = [
   'Prepaid',
   'Postpaid',
-  'Exempt',
 ] as const;
 
 export const RECORDING_POLICY_OPTIONS: readonly RecordingPolicyOption[] = [

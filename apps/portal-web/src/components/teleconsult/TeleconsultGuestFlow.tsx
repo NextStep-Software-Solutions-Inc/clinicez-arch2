@@ -42,7 +42,8 @@ import {
   ShieldCheck,
   PanelRight,
   PictureInPicture2,
-  RotateCw,
+  RectangleHorizontal,
+  RectangleVertical,
   FlipHorizontal2,
   Share2,
   Users,
@@ -67,7 +68,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 import {
   MISSING_INVITE_RESULT,
   parsePreflightStatusResponse,
@@ -83,9 +84,8 @@ export interface TeleconsultGuestFlowProps {
   initialStage?: "verify" | "waiting_room" | "in_call" | "ended";
   initialActiveSession?: GuestVerificationResult;
   initialPreflight?: PreflightInviteResult;
-  isYakapExempt?: boolean;
-  paymentPolicy?: "Prepaid" | "Postpaid" | "Exempt";
-  paymentStatus?: "Unpaid" | "Paid" | "Exempt" | "Overridden";
+  paymentPolicy?: "Prepaid" | "Postpaid";
+  paymentStatus?: "Unpaid" | "Paid" | "Overridden";
   userRole?: "Clinician" | "Patient" | "Staff";
   authenticatedUserName?: string;
   className?: string;
@@ -244,13 +244,21 @@ export function TeleconsultGuestFlow({
   initialStage = "verify",
   initialActiveSession,
   initialPreflight,
-  isYakapExempt = false,
-  paymentPolicy = "Exempt",
+  paymentPolicy = "Postpaid",
   paymentStatus = "Paid",
   userRole = "Patient",
   authenticatedUserName,
   className = "",
 }: TeleconsultGuestFlowProps) {
+  const rawPaymentPolicy = paymentPolicy as string | undefined;
+  const resolvedPaymentPolicy: "Prepaid" | "Postpaid" =
+    rawPaymentPolicy === "Prepaid" ? "Prepaid" : "Postpaid";
+  const resolvedPaymentStatus: "Unpaid" | "Paid" | "Overridden" =
+    paymentStatus === "Paid"
+      ? "Paid"
+      : paymentStatus === "Overridden"
+        ? "Overridden"
+        : "Unpaid";
   const missingInviteOnInit =
     initialStage === "verify" &&
     !mockVerificationHandler &&
@@ -336,6 +344,7 @@ export function TeleconsultGuestFlow({
   }, []);
 
   // Metadata Hydration State
+  const [portalApiConfigError, setPortalApiConfigError] = useState<string | null>(null);
   const [metaClinicName, setMetaClinicName] = useState<string | null>(null);
   const [metaClinicSupportPhone, setMetaClinicSupportPhone] = useState<string | null>(null);
   const [metaClinicianName, setMetaClinicianName] = useState<string | null>(null);
@@ -411,7 +420,8 @@ export function TeleconsultGuestFlow({
 
     const checkPreflight = async () => {
       try {
-        const url = `${getPortalApiUrl()}/portal/guest/teleconsult/status?token=${encodeURIComponent(inviteToken)}&inviteToken=${encodeURIComponent(inviteToken)}`;
+        const portalApiUrl = getPortalApiUrl();
+        const url = `${portalApiUrl}/portal/guest/teleconsult/status?token=${encodeURIComponent(inviteToken)}&inviteToken=${encodeURIComponent(inviteToken)}`;
         const res = await fetch(url);
         if (!isMounted) return;
         const parsed = await parsePreflightStatusResponse(res);
@@ -433,7 +443,11 @@ export function TeleconsultGuestFlow({
             setIsReadyToAdmit(parsed.isClinicianAdmitted);
           }
         }
-      } catch {
+      } catch (err: unknown) {
+        if (err instanceof MissingEnvironmentVariableError) {
+          console.error("[TeleconsultGuestFlow] Configuration error:", err.message);
+          if (isMounted) setPortalApiConfigError(err.message);
+        }
         // Preflight network failure fallback
       }
     };
@@ -705,9 +719,8 @@ export function TeleconsultGuestFlow({
     initialMicEnabled: isMicEnabled,
     initialCameraEnabled: isCameraEnabled,
     initialPaymentState: {
-      policy: paymentPolicy,
-      status: paymentStatus,
-      isYakapExempt: false,
+      policy: resolvedPaymentPolicy,
+      status: resolvedPaymentStatus,
       canAdmit: true,
     },
     onJoinCall: async () => {
@@ -1164,7 +1177,7 @@ export function TeleconsultGuestFlow({
         case "pip":
           return <PictureInPicture2 size={iconSize} color={color} />;
         case "rotate":
-          return <RotateCw size={iconSize} color={color} />;
+          return <RectangleHorizontal size={iconSize} color={color} />;
         case "share":
           return <Share2 size={iconSize} color={color} />;
         default:
@@ -1178,6 +1191,16 @@ export function TeleconsultGuestFlow({
     (props?: { color?: string; size?: number }) => {
       return <Users size={props?.size ?? 18} color={props?.color ?? "currentColor"} />;
     },
+    []
+  );
+
+  const renderOrientationIcon = useCallback(
+    (props?: { color?: string; size?: number; orientation?: "portrait" | "landscape" }) =>
+      props?.orientation === "landscape" ? (
+        <RectangleVertical size={props?.size ?? 18} color={props?.color ?? "currentColor"} />
+      ) : (
+        <RectangleHorizontal size={props?.size ?? 18} color={props?.color ?? "currentColor"} />
+      ),
     []
   );
 
@@ -1219,10 +1242,53 @@ export function TeleconsultGuestFlow({
 
   // State 1: Verification Form (GuestJoinPage directly targeting portal-api)
   if (stage === "verify") {
+    let resolvedPortalApiUrl = "";
+    let activeConfigError = portalApiConfigError;
+    if (!mockVerificationHandler && !activeConfigError) {
+      try {
+        resolvedPortalApiUrl = getPortalApiUrl();
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Missing required environment variable NEXT_PUBLIC_PORTAL_API_URL.";
+        console.error("[TeleconsultGuestFlow] Configuration error:", message);
+        activeConfigError = message;
+      }
+    }
+
+    if (!mockVerificationHandler && activeConfigError) {
+      return (
+        <main className={`min-h-dvh w-full flex items-center justify-center px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-background text-foreground ${className}`}>
+          <Card
+            role="alert"
+            aria-live="polite"
+            data-testid="portal-api-config-error"
+            className="w-full max-w-md p-6 sm:p-8 text-center shadow-xs gap-5"
+          >
+            <div className="w-14 h-14 mx-auto rounded-xl bg-destructive/10 text-destructive border border-destructive/20 flex items-center justify-center">
+              <ShieldAlert className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                Required Action: Portal API Not Configured
+              </h1>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                {activeConfigError}
+              </p>
+            </div>
+            <p className="text-xs sm:text-sm text-muted-foreground pt-3 border-t border-border">
+              Need help? Contact {effectiveClinicName} at {effectiveSupportPhone}.
+            </p>
+          </Card>
+        </main>
+      );
+    }
+
     return (
       <GuestJoinPage
         inviteToken={inviteToken}
-        apiBaseUrl={getPortalApiUrl()}
+        apiBaseUrl={resolvedPortalApiUrl}
         clinicName={effectiveClinicName}
         clinicLogoUrl={clinicLogoUrl}
         clinicSupportPhone={effectiveSupportPhone}
@@ -1273,15 +1339,12 @@ export function TeleconsultGuestFlow({
           clinicianName={effectiveClinicianName}
           clinicName={effectiveClinicName}
           scheduledTime={effectiveScheduledTime}
-          paymentPolicy={paymentPolicy}
-          paymentStatus={paymentStatus}
+          paymentPolicy={resolvedPaymentPolicy}
+          paymentStatus={resolvedPaymentStatus}
           isReadyToAdmit={isReadyToAdmit}
           recordingConsentStatus={recordingConsent}
           onSubmitConsent={async (approved: boolean) => {
             setRecordingConsent(approved ? "Approved" : "Rejected");
-          }}
-          onEmergencyPaymentOverride={async () => {
-            // Clinician emergency override
           }}
           onEnterCall={handleEnterCall}
           onCancelCall={handleCancelCall}
@@ -1329,7 +1392,6 @@ export function TeleconsultGuestFlow({
           renderPatientVisitCard={({
             clinicianName: doctorName,
             scheduledTime: visitTime,
-            isPrepaidBlocked: paymentBlocked,
             isReadyToAdmit: readyToJoin,
             videoServerUnavailable: serverDown,
             isRetryingVideoServer: retrying,
@@ -1413,18 +1475,7 @@ export function TeleconsultGuestFlow({
                   </p>
                 </div>
 
-                {paymentBlocked ? (
-                  <Alert className="border-border border-l-2 border-l-warning bg-muted/40">
-                    <Lock className="text-warning" />
-                    <AlertTitle className="text-xs font-semibold text-foreground">
-                      Payment Needed Before Joining
-                      <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
-                    </AlertTitle>
-                    <AlertDescription className="text-xs">
-                      Please complete payment with the clinic so your visit can begin.
-                    </AlertDescription>
-                  </Alert>
-                ) : readyToJoin ? (
+                {readyToJoin ? (
                   <Alert className="border-border bg-muted/40">
                     <ShieldCheck className="text-primary" />
                     <AlertTitle className="text-xs font-semibold text-foreground">
@@ -1475,7 +1526,7 @@ export function TeleconsultGuestFlow({
                     type="button"
                     variant="default"
                     onClick={joinCall}
-                    disabled={!readyToJoin || paymentBlocked}
+                    disabled={!readyToJoin}
                     className="w-full sm:flex-[2] cursor-pointer"
                   >
                     {readyToJoin ? "Join Video Call" : "Waiting for Your Doctor..."}
@@ -1495,6 +1546,9 @@ export function TeleconsultGuestFlow({
             ) : null
           }
           renderIcon={renderCommsIcon}
+          renderOrientationIcon={(props) =>
+            renderOrientationIcon({ ...props, size: props?.size ?? 17 })
+          }
           renderMirrorIcon={(props) => (
             <FlipHorizontal2 size={props?.size ?? 17} color={props?.color ?? "currentColor"} />
           )}
@@ -1776,6 +1830,7 @@ export function TeleconsultGuestFlow({
               onTogglePip={isPipSupported && (Boolean(remoteVideoTrack) || isPipActive) ? handleTogglePip : undefined}
               renderIcon={renderCommsIcon}
               renderParticipantsIcon={renderParticipantsIcon}
+              renderOrientationIcon={renderOrientationIcon}
               renderMirrorIcon={(props) => (
                 <FlipHorizontal2 size={props?.size ?? 18} color={props?.color ?? "currentColor"} />
               )}

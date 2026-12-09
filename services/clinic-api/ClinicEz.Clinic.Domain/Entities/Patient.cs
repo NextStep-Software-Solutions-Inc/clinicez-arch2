@@ -67,6 +67,13 @@ public class Patient : ClinicScopedEntity
     public bool IsDeceased { get; set; } = false;
     public DateTime? DeceasedAt { get; set; }
 
+    public bool IsArchived { get; set; } = false;
+    public DateTime? ArchivedAt { get; set; }
+    public Guid? ArchivedByStaffId { get; set; }
+    public string? ArchivedByStaffName { get; set; }
+    public string? ArchiveReason { get; set; }
+    public Guid? MergedIntoPatientId { get; set; }
+
     /// <summary>
     /// Tenant-specific custom properties stored as JSON (e.g., student_id, college, year_level, employee_id).
     /// </summary>
@@ -79,6 +86,9 @@ public class Patient : ClinicScopedEntity
     /// Verification status: Verified, PendingVerification, Rejected, None
     /// </summary>
     public PatientVerificationStatus VerificationStatus { get; set; } = PatientVerificationStatus.Verified;
+    public DateTime? VerifiedAt { get; set; }
+    public Guid? VerifiedByStaffId { get; set; }
+    public string? VerifiedByStaffName { get; set; }
 
     public void LinkCloudAccount(Guid cloudPatientId, string? clinicEzId = null)
     {
@@ -87,6 +97,15 @@ public class Patient : ClinicScopedEntity
         {
             ClinicEzId = clinicEzId;
         }
+    }
+
+    public void UnlinkCloudAccount()
+    {
+        CloudPatientId = null;
+        ClinicEzId = null;
+        ShareGrantId = null;
+        ShareGrantScopes = SharingScopes.None;
+        ShareGrantExpiresAt = null;
     }
 
     public PatientYakapEnlistment? GetActiveYakapEnlistment(DateTime? asOf = null)

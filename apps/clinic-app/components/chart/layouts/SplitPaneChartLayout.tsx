@@ -20,7 +20,7 @@ import { useBreakpoint } from '../../../utils/useBreakpoint';
 import { formatCompressedLongAge } from '../../../utils/age';
 import { formatPhilHealthPin, formatBloodTypeLabel } from '../PatientSummarySpine';
 import { selectLatestMeasuredVitals } from '../vitalsSelector';
-import { formatVitalsRecordedTimestamp } from '../../../services/clinicService';
+import { formatVitalsRecordedTimestamp, isPatientCloudAccountLinked } from '../../../services/clinicService';
 import ChartLayoutSwitcher from '../ChartLayoutSwitcher';
 import ChartTabContentView from '../ChartTabContentView';
 import { PatientAvatar } from '../../patient/PatientAvatar';
@@ -82,6 +82,7 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
     onClose,
     onRefreshChart,
     onEditDemographics,
+    onUnlinkCloudAccount,
     currentLayout,
     onSwitchLayout,
     loadingChart,
@@ -106,6 +107,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
   const allergies = patientChart?.allergies || [];
   const latestVitals = selectLatestMeasuredVitals(patientChart?.vitalsHistory);
   const latestVitalsTimestampLabel = formatVitalsRecordedTimestamp(latestVitals?.recordedAt);
+  const resolvedClinicEzId =
+    patient?.clinicEzId?.trim() || patientChart?.demographics?.clinicEzId?.trim() || null;
+  const isCloudLinked = isPatientCloudAccountLinked({
+    clinicEzId: resolvedClinicEzId,
+    syncPatientId: patient?.syncPatientId ?? patientChart?.demographics?.syncPatientId,
+  });
 
   return (
     <View
@@ -163,6 +170,22 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                       {patient.patientCode || '—'}
                     </ThemedText>
                   </View>
+
+                  {resolvedClinicEzId ? (
+                    <View style={styles.identityRow}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        ClinicEZ ID:
+                      </ThemedText>
+                      <Badge label={resolvedClinicEzId} variant="primary" size="sm" icon="link" />
+                    </View>
+                  ) : isCloudLinked ? (
+                    <View style={styles.identityRow}>
+                      <ThemedText variant="caption" color={theme.colors.textSecondary}>
+                        Cloud Link:
+                      </ThemedText>
+                      <Badge label="Cloud Linked" variant="primary" size="sm" icon="link" />
+                    </View>
+                  ) : null}
 
                   <View style={styles.identityRow}>
                     <ThemedText variant="caption" color={theme.colors.textSecondary}>
@@ -413,7 +436,12 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                   {activeNavItem?.label || 'Clinical View'}
                 </ThemedText>
                 <ThemedText variant="small" color={theme.colors.textSecondary}>
-                  {patient?.fullName || 'Patient'} • Code: {patient?.patientCode || '—'}
+                  {(() => {
+                    const base = `${patient?.fullName || 'Patient'} • Code: ${patient?.patientCode || '—'}`;
+                    if (resolvedClinicEzId) return `${base} • ClinicEZ ID: ${resolvedClinicEzId}`;
+                    if (isCloudLinked) return `${base} • Cloud Linked`;
+                    return base;
+                  })()}
                 </ThemedText>
               </View>
             </View>
@@ -423,6 +451,32 @@ export default function SplitPaneChartLayout(props: ChartLayoutProps) {
                 <ChartLayoutSwitcher
                   currentLayout={currentLayout}
                   onSwitchLayout={onSwitchLayout}
+                />
+              ) : null}
+
+              {onUnlinkCloudAccount ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="unlink"
+                  iconOnly
+                  tooltip="Unlink ClinicEZ patient account"
+                  accessibilityLabel="Unlink ClinicEZ Patient Account"
+                  onPress={onUnlinkCloudAccount}
+                />
+              ) : isCloudLinked ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="link"
+                  iconOnly
+                  disabled
+                  tooltip={
+                    resolvedClinicEzId
+                      ? `Linked to ClinicEZ patient account (${resolvedClinicEzId})`
+                      : 'Linked to ClinicEZ patient account'
+                  }
+                  accessibilityLabel="Linked to ClinicEZ Patient Account"
                 />
               ) : null}
 

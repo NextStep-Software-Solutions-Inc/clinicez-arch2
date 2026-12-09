@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClinicEz.Shared.Exceptions;
 using MediatR;
 using ClinicEz.Patient.Application.Common.DTOs;
@@ -65,10 +66,15 @@ public sealed class JoinOrganizationCommandHandler
                 throw new NotFoundException($"No organization found for invite code '{request.InviteCode}'.");
         }
 
-        var roles = System.Text.Json.JsonSerializer.Deserialize<List<Dictionary<string, string>>>(org.RolesJson) ?? [];
-        var role = roles.FirstOrDefault(r => r.TryGetValue("id", out var id) && id == request.RoleId)
-            ?? roles.FirstOrDefault()
-            ?? new Dictionary<string, string> { ["id"] = request.RoleId, ["name"] = request.RoleId };
+        var roles = ParseRoles(org.RolesJson);
+        var role = roles.FirstOrDefault(r =>
+                       r.TryGetValue("id", out var id) &&
+                       string.Equals(id, request.RoleId, StringComparison.OrdinalIgnoreCase))
+                   ?? roles.FirstOrDefault(r =>
+                       r.TryGetValue("name", out var name) &&
+                       string.Equals(name, request.RoleId, StringComparison.OrdinalIgnoreCase))
+                   ?? roles.FirstOrDefault()
+                   ?? new Dictionary<string, string> { ["id"] = request.RoleId, ["name"] = request.RoleId };
 
         var existing = await _membershipRepo.GetByPatientAndOrgWithDeletedAsync(request.PatientId, org.Id, cancellationToken);
         if (existing is not null)
@@ -122,5 +128,55 @@ public sealed class JoinOrganizationCommandHandler
             membership.Id, org.Id, org.Name,
             membership.RoleId, membership.RoleName, membership.Status.ToString(),
             membership.ConsentDataSharing, membership.ConsentedAt, membership.CreatedAt);
+    }
+
+    internal static List<Dictionary<string, string>> ParseRoles(string? rolesJson)
+    {
+        if (string.IsNullOrWhiteSpace(rolesJson))
+            return [];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rolesJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return [];
+
+            var result = new List<Dictionary<string, string>>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var label = item.GetString()?.Trim();
+                    if (string.IsNullOrWhiteSpace(label))
+                        continue;
+
+                    var id = string.Concat(label.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : '_')).Trim('_');
+                    result.Add(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["id"] = string.IsNullOrEmpty(id) ? label : id,
+                        ["name"] = label,
+                    });
+                }
+                else if (item.ValueKind == JsonValueKind.Object)
+                {
+                    var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var prop in item.EnumerateObject())
+                    {
+                        if (prop.Value.ValueKind == JsonValueKind.String)
+                            dict[prop.Name] = prop.Value.GetString() ?? string.Empty;
+                    }
+                    if (!dict.ContainsKey("id") && dict.TryGetValue("roleId", out var roleId) && !string.IsNullOrWhiteSpace(roleId))
+                        dict["id"] = roleId;
+                    if (dict.Count > 0)
+                        result.Add(dict);
+                }
+            }
+
+            return result;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 }

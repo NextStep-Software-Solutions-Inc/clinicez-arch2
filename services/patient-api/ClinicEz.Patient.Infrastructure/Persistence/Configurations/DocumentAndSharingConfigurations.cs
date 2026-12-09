@@ -13,6 +13,19 @@ internal static class AuditColumns
         builder.Property(e => e.UpdatedBy).HasMaxLength(128);
         builder.Property(e => e.DeletedBy).HasMaxLength(128);
     }
+
+    public static void ConfigureEncryptedDocumentFile<T>(this EntityTypeBuilder<T> builder)
+        where T : class, IPatientEncryptedDocumentFile
+    {
+        builder.Property(r => r.FileStorageKey).HasMaxLength(500);
+        builder.Property(r => r.FileName).HasMaxLength(260);
+        builder.Property(r => r.FileContentType).HasMaxLength(100);
+        builder.Property(r => r.EncryptionAlgorithm).HasMaxLength(50);
+        builder.Property(r => r.EncryptionIvBase64).HasMaxLength(100);
+        builder.Property(r => r.EncryptionTagBase64).HasMaxLength(100);
+        builder.Property(r => r.EncryptedHash).HasMaxLength(200);
+        builder.Property(r => r.WrappedKeyJson).HasColumnType("text");
+    }
 }
 
 public sealed class PatientAccessGrantConfiguration : IEntityTypeConfiguration<PatientAccessGrant>
@@ -23,7 +36,7 @@ public sealed class PatientAccessGrantConfiguration : IEntityTypeConfiguration<P
         builder.ConfigureAudit();
         builder.Property(g => g.TenantId).HasMaxLength(100).IsRequired();
         builder.Property(g => g.Purpose).HasMaxLength(200).IsRequired();
-        builder.Property(g => g.Scopes).HasConversion<string>().HasMaxLength(200);
+        builder.Property(g => g.Scopes).HasConversion<string>().HasMaxLength(512);
         builder.Property(g => g.Source).HasConversion<string>().HasMaxLength(20);
 
         builder.HasOne(g => g.Patient)
@@ -84,7 +97,7 @@ public sealed class ShareCodeConfiguration : IEntityTypeConfiguration<ShareCode>
         builder.Property(c => c.TokenId).HasMaxLength(64).IsRequired();
         builder.Property(c => c.CodeHash).HasMaxLength(64).IsRequired();
         builder.Property(c => c.Purpose).HasMaxLength(200).IsRequired();
-        builder.Property(c => c.Scopes).HasConversion<string>().HasMaxLength(200);
+        builder.Property(c => c.Scopes).HasConversion<string>().HasMaxLength(512);
 
         builder.HasOne(c => c.Patient)
             .WithMany()
@@ -127,6 +140,7 @@ public sealed class LabRequestSlipConfiguration : IEntityTypeConfiguration<LabRe
         builder.Property(s => s.LaboratoryName).HasMaxLength(200);
         builder.Property(s => s.Reason).HasMaxLength(500);
         builder.Property(s => s.ClaimToken).HasMaxLength(2000);
+        builder.ConfigureEncryptedDocumentFile();
 
         builder.HasOne(s => s.Patient)
             .WithMany()
@@ -155,6 +169,7 @@ public sealed class MedicalCertificateConfiguration : IEntityTypeConfiguration<M
         builder.Property(c => c.Remarks).HasMaxLength(1000);
         builder.Property(c => c.VerificationToken).HasMaxLength(200);
         builder.Property(c => c.VerificationUrl).HasMaxLength(500);
+        builder.ConfigureEncryptedDocumentFile();
 
         builder.HasOne(c => c.Patient)
             .WithMany()
@@ -162,6 +177,40 @@ public sealed class MedicalCertificateConfiguration : IEntityTypeConfiguration<M
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(c => new { c.PatientId, c.CertificateId }).IsUnique();
+    }
+}
+
+public sealed class ReferralLetterConfiguration : IEntityTypeConfiguration<ReferralLetter>
+{
+    public void Configure(EntityTypeBuilder<ReferralLetter> builder)
+    {
+        builder.HasKey(r => r.Id);
+        builder.ConfigureAudit();
+        builder.Property(r => r.ReferralNumber).HasMaxLength(60).IsRequired();
+        builder.Property(r => r.IssuerTenantId).HasMaxLength(100).IsRequired();
+        builder.Property(r => r.IssuerFacilityId).HasMaxLength(64).IsRequired();
+        builder.Property(r => r.IssuerName).HasMaxLength(200).IsRequired();
+        builder.Property(r => r.ReferringDoctorName).HasMaxLength(200).IsRequired();
+        builder.Property(r => r.ReferringDoctorPrcLicense).HasMaxLength(50).IsRequired();
+        builder.Property(r => r.ReferredToDoctor).HasMaxLength(200);
+        builder.Property(r => r.ReferredToFacility).HasMaxLength(200).IsRequired();
+        builder.Property(r => r.ReferredDepartment).HasMaxLength(150).IsRequired();
+        builder.Property(r => r.Urgency).HasMaxLength(30).IsRequired();
+        builder.Property(r => r.ReasonForReferral).HasMaxLength(1000).IsRequired();
+        builder.Property(r => r.ProvisionalDiagnosis).HasMaxLength(500).IsRequired();
+        builder.Property(r => r.ClinicalSummary).HasMaxLength(4000).IsRequired();
+        builder.Property(r => r.CurrentMedications).HasMaxLength(2000);
+        builder.Property(r => r.AttachedDiagnostics).HasMaxLength(2000);
+        builder.Property(r => r.VerificationToken).HasMaxLength(200);
+        builder.Property(r => r.VerificationUrl).HasMaxLength(500);
+        builder.ConfigureEncryptedDocumentFile();
+
+        builder.HasOne(r => r.Patient)
+            .WithMany()
+            .HasForeignKey(r => r.PatientId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(r => new { r.PatientId, r.ReferralId }).IsUnique();
     }
 }
 
@@ -186,6 +235,7 @@ public sealed class PrescriptionDocumentConfiguration : IEntityTypeConfiguration
         builder.Property(p => p.VerificationUrl).HasMaxLength(500);
         builder.Property(p => p.ReceiptNumber).HasMaxLength(100);
         builder.Property(p => p.ExternalPharmacyName).HasMaxLength(200);
+        builder.ConfigureEncryptedDocumentFile();
 
         builder.HasOne(p => p.Patient)
             .WithMany()
@@ -215,14 +265,7 @@ public sealed class LabResultReportConfiguration : IEntityTypeConfiguration<LabR
         builder.Property(r => r.ReviewedByName).HasMaxLength(200);
         builder.Property(r => r.ReviewedByPrc).HasMaxLength(50);
         builder.Property(r => r.ReviewRemarks).HasMaxLength(1000);
-        builder.Property(r => r.FileStorageKey).HasMaxLength(500);
-        builder.Property(r => r.FileName).HasMaxLength(260);
-        builder.Property(r => r.FileContentType).HasMaxLength(100);
-        builder.Property(r => r.EncryptionAlgorithm).HasMaxLength(50);
-        builder.Property(r => r.EncryptionIvBase64).HasMaxLength(100);
-        builder.Property(r => r.EncryptionTagBase64).HasMaxLength(100);
-        builder.Property(r => r.EncryptedHash).HasMaxLength(200);
-        builder.Property(r => r.WrappedKeyJson).HasColumnType("text");
+        builder.ConfigureEncryptedDocumentFile();
 
         builder.HasOne(r => r.Patient)
             .WithMany()

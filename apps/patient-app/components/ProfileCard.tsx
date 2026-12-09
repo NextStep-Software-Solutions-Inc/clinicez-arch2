@@ -3,6 +3,7 @@ import { View, Image, Pressable, StyleSheet, ActivityIndicator } from 'react-nat
 import { useUser } from '@clerk/expo';
 import * as ImagePicker from 'expo-image-picker';
 import { File, Paths } from 'expo-file-system';
+import { appendQueryParams } from '@shared/safe';
 import ThemedText from './ui/ThemedText';
 import { AppIcon } from './ui/Icon';
 import { dialog } from '@utils/dialog';
@@ -11,6 +12,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useProfileSync } from '../hooks/useProfileSync';
 import { useResolvedAvatarUri } from '../hooks/useResolvedAvatarUri';
 import { extractInitials } from '../services/home/homeDashboardService';
+import {
+  resolveProfileAvatar,
+  resolveProfileDisplayName,
+  resolveProfileEmail,
+  syncPatientProfileToClerk,
+} from '../services/profile/clerkProfileSync';
 import { db } from '@db/index';
 import { patients } from '@db/schema/patients';
 import { eq } from 'drizzle-orm';
@@ -48,8 +55,14 @@ export default function ProfileCard() {
   useProfileSync(reloadPatient);
 
   useEffect(() => {
-    reloadPatient();
-  }, [reloadPatient, user?.firstName, user?.lastName, user?.fullName]);
+    void reloadPatient();
+  }, [reloadPatient]);
+
+  useEffect(() => {
+    if (patientRecord && user) {
+      void syncPatientProfileToClerk(user, patientRecord);
+    }
+  }, [patientRecord, user]);
 
   // Locally cached URI — shown immediately on next launch before Clerk image loads
   const [localUri, setLocalUri] = useState<string | null>(null);
@@ -62,27 +75,21 @@ export default function ProfileCard() {
     (async () => {
       const info = avatarFile.info();
       if (info.exists) {
-        setLocalUri(avatarFile.uri + '?t=' + info.modificationTime);
+        setLocalUri(appendQueryParams(avatarFile.uri, { t: info.modificationTime }));
       }
     })();
   }, []);
 
-  const rawAvatarSource = previewUri ?? localUri ?? user?.imageUrl ?? patientRecord?.avatarUrl ?? null;
+  const rawAvatarSource =
+    previewUri ??
+    resolveProfileAvatar(patientRecord?.avatarUrl, localUri, user?.imageUrl);
   const avatarSource = useResolvedAvatarUri(rawAvatarSource, getToken);
 
-  const localDbName = [patientRecord?.firstName, patientRecord?.lastName]
-    .filter(Boolean)
-    .join(' ')
-    .trim() || null;
-
-  const clerkName = user?.fullName || [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim();
-  const email = user?.emailAddresses[0]?.emailAddress ?? patientRecord?.email ?? '';
-
-  const displayName =
-    localDbName ||
-    clerkName ||
-    email ||
-    'Patient';
+  const email = resolveProfileEmail(
+    patientRecord?.email,
+    user?.emailAddresses[0]?.emailAddress,
+  );
+  const displayName = resolveProfileDisplayName(patientRecord, user, email);
 
   const initials = extractInitials(displayName);
 
@@ -130,7 +137,9 @@ export default function ProfileCard() {
       avatarFile.exists && avatarFile.delete();
       await new File(pickedUri).copy(avatarFile);
       const info = avatarFile.info();
-      setLocalUri(avatarFile.uri + '?t=' + (info.exists ? info.modificationTime : Date.now()));
+      setLocalUri(
+        appendQueryParams(avatarFile.uri, { t: info.exists ? info.modificationTime : Date.now() }),
+      );
 
       // 2. Upload to Clerk
       await user?.setProfileImage({ file: avatarFile });

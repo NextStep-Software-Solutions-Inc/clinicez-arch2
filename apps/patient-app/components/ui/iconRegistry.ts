@@ -131,4 +131,5 @@ export const NATIVE_ICONS: Record<IconName, { android: string; ios: string }> = 
   calendarPlus: { android: 'event', ios: 'calendar.badge.plus' },
   clipboardCheck: { android: 'assignment_turned_in', ios: 'checklist.checked' },
   maximize: { android: 'fullscreen', ios: 'viewfinder' },
+  send: { android: 'send', ios: 'paperplane.fill' },
 };

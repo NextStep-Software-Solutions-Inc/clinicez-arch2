@@ -42,6 +42,8 @@ public record ClinicAppointmentSnapshotDto
     public string? PaymentPolicy { get; init; }
     /// <summary>Teleconsultation payment status (Pending, Paid, Exempt, Overridden).</summary>
     public string? PaymentStatus { get; init; }
+    /// <summary>True when the booking omitted a specific slot time and awaits clinic assignment.</summary>
+    public bool IsTimeSlotUnassigned { get; init; } = false;
 }
 
 /// <summary>

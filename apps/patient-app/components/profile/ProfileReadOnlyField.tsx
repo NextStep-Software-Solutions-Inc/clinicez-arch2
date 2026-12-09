@@ -9,12 +9,15 @@ interface ProfileReadOnlyFieldProps {
   value?: string | null;
   /** Render the field value as sanitized clinical Markdown instead of raw plain text. */
   markdown?: boolean;
+  /** Fallback text displayed when value is missing/empty (defaults to '—'). */
+  emptyText?: string;
 }
 
 export default function ProfileReadOnlyField({
   label,
   value,
   markdown = false,
+  emptyText = '—',
 }: ProfileReadOnlyFieldProps) {
   const { colors, spacing } = useAppTheme();
   const hasValue = Boolean(value && value.trim().length > 0);
@@ -33,8 +36,8 @@ export default function ProfileReadOnlyField({
           {value}
         </MarkdownText>
       ) : (
-        <ThemedText variant="body" style={{ color: colors.text }}>
-          {value || '—'}
+        <ThemedText variant="body" style={{ color: hasValue ? colors.text : colors.textMuted }}>
+          {hasValue ? value : emptyText}
         </ThemedText>
       )}
     </View>

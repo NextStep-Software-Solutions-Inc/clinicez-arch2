@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
+using ClinicEz.Clinic.Application.Features.Appointments.Services;
 using ClinicEz.Clinic.Application.Features.Settings.Services;
 using ClinicEz.Clinic.Application.Features.Staff;
 using ClinicEz.Clinic.Domain.Entities;
@@ -14,6 +16,8 @@ using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
+using ClinicEz.Shared.Licensing;
+using ClinicEz.Shared.Workspace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -30,19 +34,28 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
     private readonly IInteropPublisher _publisher;
     private readonly ILogger<AppointmentBookedHandler> _logger;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
+    private readonly IFacilityLicenseValidator? _licenseValidator;
+    private readonly IAppointmentNotificationDispatcher? _dispatcher;
 
     public AppointmentBookedHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         IInteropPublisher publisher,
         ILogger<AppointmentBookedHandler> logger,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null,
+        IFacilityLicenseValidator? licenseValidator = null,
+        IAppointmentNotificationDispatcher? dispatcher = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _publisher = publisher;
         _logger = logger;
         _eligibilityPublisher = eligibilityPublisher;
+        _workspaceProfiles = workspaceProfiles;
+        _licenseValidator = licenseValidator;
+        _dispatcher = dispatcher;
     }
 
     public async Task HandleAsync(AppointmentBookedEvent message, InteropMessageContext context, CancellationToken ct)
@@ -77,28 +90,85 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         {
             if (message.RescheduledAppointmentId.HasValue)
             {
-                if (message.PreferredDate.HasValue)
+                var (rescheduleDoctorId, rescheduleDoctorName, rescheduleSpecialty, rescheduleAvatarUrl) =
+                    await ResolveBookedDoctorAsync(clinic.ClinicId, existing.DoctorId, existing.DoctorName, message, ct);
+                var targetDoctorId = rescheduleDoctorId ?? existing.DoctorId;
+                var effectiveDuration = existing.DurationMinutes > 0 ? existing.DurationMinutes : 30;
+
+                if (existing.Status is AppointmentStatus.Cancelled or AppointmentStatus.Completed or AppointmentStatus.NoShow or AppointmentStatus.InConsultation or AppointmentStatus.CheckedIn)
                 {
-                    var date = message.PreferredDate.Value;
-                    if (!string.IsNullOrWhiteSpace(message.PreferredTime) &&
-                        TimeOnly.TryParse(message.PreferredTime, out var parsedRescheduleTime))
-                    {
-                        existing.ScheduledAt = new DateTime(date.Year, date.Month, date.Day, parsedRescheduleTime.Hour, parsedRescheduleTime.Minute, 0, DateTimeKind.Utc);
-                    }
-                    else
-                    {
-                        existing.ScheduledAt = new DateTime(date.Year, date.Month, date.Day, 9, 0, 0, DateTimeKind.Utc);
-                    }
+                    _logger.LogWarning(
+                        "[AppointmentBookedHandler] Ignoring patient reschedule for appointment {AppointmentId} in status {Status}; pushing authoritative snapshot.",
+                        existing.Id, existing.Status);
+
+                    EnqueueAppointmentSnapshot(
+                        clinic,
+                        message.PatientId,
+                        existing,
+                        existing.DraftId ?? message.DraftId,
+                        targetDoctorId,
+                        rescheduleDoctorName ?? existing.DoctorName,
+                        rescheduleSpecialty,
+                        rescheduleAvatarUrl);
+                    await _dbContext.SaveChangesAsync(ct);
+                    return;
                 }
 
+                var candidateScheduledAt = existing.ScheduledAt;
+                if (message.PreferredDate.HasValue)
+                {
+                    var clinicTimeZoneId = await ResolveClinicTimeZoneIdAsync(clinic, ct);
+                    candidateScheduledAt = ResolveScheduledAtUtc(
+                        message.PreferredDate.Value,
+                        message.PreferredTime,
+                        clinicTimeZoneId);
+                }
+                var candidateEndUtc = candidateScheduledAt.AddMinutes(effectiveDuration);
+
+                if (targetDoctorId.HasValue && await HasDoctorSlotCollisionAsync(
+                        clinic.ClinicId, targetDoctorId.Value, candidateScheduledAt, candidateEndUtc, existing.Id, ct))
+                {
+                    _logger.LogWarning(
+                        "[AppointmentBookedHandler] Reschedule collision for appointment {AppointmentId} doctor {DoctorId} at {ScheduledAt}; retaining previous slot.",
+                        existing.Id, targetDoctorId.Value, candidateScheduledAt);
+
+                    existing.Notes = string.IsNullOrWhiteSpace(existing.Notes)
+                        ? "Reschedule declined: selected time slot was already booked."
+                        : $"{existing.Notes} | Reschedule declined: selected time slot was already booked.";
+                    existing.UpdatedAt = DateTime.UtcNow;
+                    _dbContext.Appointments.Update(existing);
+
+                    EnqueueAppointmentSnapshot(
+                        clinic,
+                        message.PatientId,
+                        existing,
+                        existing.DraftId ?? message.DraftId,
+                        targetDoctorId,
+                        rescheduleDoctorName ?? existing.DoctorName,
+                        rescheduleSpecialty,
+                        rescheduleAvatarUrl);
+                    await _dbContext.SaveChangesAsync(ct);
+                    return;
+                }
+
+                existing.ScheduledAt = candidateScheduledAt;
+                existing.EndTimeUtc = candidateEndUtc;
                 existing.Status = AppointmentStatus.Pending;
+                existing.IsTimeSlotUnassigned =
+                    message.RequiresClinicAssignment &&
+                    !ClinicTimeZoneResolver.TryParseClinicWallClockTime(message.PreferredTime, out _);
+                existing.Reminder24hSent = false;
+                existing.Reminder2hSent = false;
+                existing.Reminder24hSentAt = null;
+                existing.Reminder2hSentAt = null;
+                existing.StaffPreSlotNotifiedAt = null;
+                existing.StaffOverdueNotifiedAt = null;
+
                 if (!string.IsNullOrWhiteSpace(message.Notes))
                 {
                     existing.Notes = message.Notes;
                 }
 
-                var (rescheduleDoctorId, rescheduleDoctorName, rescheduleSpecialty, rescheduleAvatarUrl) =
-                    await ResolveBookedDoctorAsync(clinic.ClinicId, existing.DoctorId, existing.DoctorName, message, ct);
                 if (rescheduleDoctorId.HasValue)
                 {
                     existing.DoctorId = rescheduleDoctorId;
@@ -111,44 +181,15 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 existing.UpdatedAt = DateTime.UtcNow;
                 _dbContext.Appointments.Update(existing);
 
-                _publisher.Enqueue(
-                    InteropTypes.ClinicAppointmentUpdated,
-                    ClinicParties.Clinic(clinic.TenantId, clinic.ClinicId.ToString()),
-                    Party.ForPatient(message.PatientId.ToString()),
+                EnqueueAppointmentSnapshot(
+                    clinic,
+                    message.PatientId,
+                    existing,
                     existing.DraftId ?? message.DraftId,
-                    new ClinicAppointmentUpdatedEvent
-                    {
-                        ClinicId = clinic.ClinicId,
-                        TenantId = clinic.TenantId,
-                        PatientId = message.PatientId,
-                        Appointments =
-                        {
-                            new ClinicAppointmentSnapshotDto
-                            {
-                                Id = existing.Id.ToString(),
-                                ClinicId = clinic.ClinicId.ToString(),
-                                ClinicName = clinic.ClinicName,
-                                Provider = BuildProviderSnapshot(
-                                    existing.DoctorId,
-                                    existing.DoctorName,
-                                    rescheduleSpecialty,
-                                    rescheduleAvatarUrl),
-                                ServiceType = existing.ServiceType,
-                                ScheduledAt = existing.ScheduledAt.ToString("O"),
-                                DurationMinutes = existing.DurationMinutes,
-                                Status = existing.Status.ToString(),
-                                Notes = existing.Notes,
-                                Subject = existing.Reason,
-                                ChiefComplaint = existing.Reason,
-                                DraftId = existing.DraftId ?? message.DraftId,
-                                AppointmentType = existing.AppointmentType.ToString(),
-                                IsTeleconsult = existing.IsTeleconsult,
-                                CallId = existing.CallId,
-                                PaymentPolicy = existing.PaymentPolicy.ToString(),
-                                PaymentStatus = existing.PaymentStatus.ToString()
-                            }
-                        }
-                    });
+                    existing.DoctorId,
+                    existing.DoctorName,
+                    rescheduleSpecialty,
+                    rescheduleAvatarUrl);
 
                 var rescheduleNow = DateTime.UtcNow;
                 var rescheduleEnd = (existing.ScheduledAt > rescheduleNow ? existing.ScheduledAt : rescheduleNow).AddDays(7);
@@ -163,7 +204,45 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                     rescheduleEnd,
                     CommsEligibilityVersions.ForUpdate(rescheduleNow));
 
-                await _dbContext.SaveChangesAsync(ct);
+                try
+                {
+                    await _dbContext.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23P01" })
+                {
+                    _dbContext.ChangeTracker.Clear();
+                    _logger.LogWarning(
+                        ex,
+                        "[AppointmentBookedHandler] Postgres 23P01 collision while rescheduling appointment {AppointmentId}; reverting to authoritative schedule.",
+                        existing.Id);
+
+                    var authoritative = await _dbContext.Appointments
+                        .IgnoreQueryFilters()
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(a => a.Id == existing.Id, ct);
+                    if (authoritative != null)
+                    {
+                        EnqueueAppointmentSnapshot(
+                            clinic,
+                            message.PatientId,
+                            authoritative,
+                            authoritative.DraftId ?? message.DraftId,
+                            authoritative.DoctorId,
+                            authoritative.DoctorName,
+                            rescheduleSpecialty,
+                            rescheduleAvatarUrl);
+                        await _dbContext.SaveChangesAsync(ct);
+                    }
+                    return;
+                }
+
+                if (_dispatcher != null)
+                {
+                    await _dispatcher.DispatchStaffNotificationAsync(existing, "rescheduled", ct);
+                    await _dispatcher.DispatchAlertAsync(existing, AppointmentAlertKinds.Rescheduled, ct);
+                    await _dbContext.SaveChangesAsync(ct);
+                }
+
                 _logger.LogInformation(
                     "[AppointmentBookedHandler] Rescheduled appointment {AppointmentId} for Patient {PatientId} at Clinic {ClinicId} to {ScheduledAt}",
                     existing.Id, message.PatientId, clinic.ClinicId, existing.ScheduledAt);
@@ -225,6 +304,15 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         if (clinicPatient == null)
         {
             isNewPatient = true;
+            var hasPendingJoinRequest = await _dbContext.PatientLinkRequests
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .AnyAsync(r =>
+                    !r.IsDeleted &&
+                    r.ClinicId == clinic.ClinicId &&
+                    r.CloudPatientId == message.PatientId &&
+                    r.Status == PatientLinkRequestStatus.PendingReview,
+                    ct);
             var idTaken = await _dbContext.Patients
                 .IgnoreQueryFilters()
                 .AnyAsync(p => p.Id == message.PatientId, ct);
@@ -244,7 +332,12 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 ContactNumber = !string.IsNullOrWhiteSpace(message.ContactNumber) ? message.ContactNumber : "N/A",
                 Email = message.Email,
                 PhilHealthNumber = PhilHealthPinNormalizer.Normalize(message.PhilHealthNumber),
-                CustomFields = new Dictionary<string, object?>()
+                VerificationStatus = (clinic.IsMembersOnly || hasPendingJoinRequest)
+                    ? PatientVerificationStatus.PendingVerification
+                    : PatientVerificationStatus.Verified,
+                CustomFields = new Dictionary<string, object?>(),
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "System:PatientBookingEvent"
             };
 
             // Booking Duplicate Safety Net: detect probable unlinked historical charts (never auto-merge blindly)
@@ -405,20 +498,15 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             _dbContext.Patients.Update(clinicPatient);
         }
 
-        // Parse scheduled time
+        // Parse scheduled time in clinic local timezone (default Asia/Manila, UTC+8) and convert to UTC
         var scheduledAt = DateTime.UtcNow;
         if (message.PreferredDate.HasValue)
         {
-            var date = message.PreferredDate.Value;
-            if (!string.IsNullOrWhiteSpace(message.PreferredTime) &&
-                TimeOnly.TryParse(message.PreferredTime, out var parsedTime))
-            {
-                scheduledAt = new DateTime(date.Year, date.Month, date.Day, parsedTime.Hour, parsedTime.Minute, 0, DateTimeKind.Utc);
-            }
-            else
-            {
-                scheduledAt = new DateTime(date.Year, date.Month, date.Day, 9, 0, 0, DateTimeKind.Utc);
-            }
+            var clinicTimeZoneId = await ResolveClinicTimeZoneIdAsync(clinic, ct);
+            scheduledAt = ResolveScheduledAtUtc(
+                message.PreferredDate.Value,
+                message.PreferredTime,
+                clinicTimeZoneId);
         }
 
         var patientDisplayName = $"{clinicPatient.FirstName} {clinicPatient.LastName}".Trim();
@@ -427,10 +515,56 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             patientDisplayName = $"Patient-{message.PatientId.ToString()[..8]}";
         }
 
-        var isTeleconsultModality =
-            string.Equals(message.AppointmentType, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(message.Reason, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(message.Reason, "Teleconsultation", StringComparison.OrdinalIgnoreCase);
+        var hasExplicitAppointmentType = !string.IsNullOrWhiteSpace(message.AppointmentType);
+        var isTeleconsultModality = hasExplicitAppointmentType
+            ? (string.Equals(message.AppointmentType, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(message.AppointmentType, "Teleconsultation", StringComparison.OrdinalIgnoreCase))
+            : (string.Equals(message.Reason, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(message.Reason, "Teleconsultation", StringComparison.OrdinalIgnoreCase) ||
+               (!string.IsNullOrWhiteSpace(message.Notes) &&
+                (message.Notes.Contains("Mode: Telehealth", StringComparison.OrdinalIgnoreCase) ||
+                 message.Notes.Contains("Telehealth Video", StringComparison.OrdinalIgnoreCase))));
+
+        if (isTeleconsultModality && !ClinicTeleconsultEntitlementHelper.IsEffectivelyEnabled(clinic, _licenseValidator))
+        {
+            _logger.LogWarning(
+                "[AppointmentBookedHandler] Rejecting teleconsultation booking Draft {DraftId} for Clinic {ClinicId}: teleconsultation is disabled or unentitled.",
+                message.DraftId, clinic.ClinicId);
+
+            _publisher.Enqueue(
+                InteropTypes.ClinicAppointmentUpdated,
+                ClinicParties.Clinic(clinic.TenantId, clinic.ClinicId.ToString()),
+                Party.ForPatient(message.PatientId.ToString()),
+                message.DraftId,
+                new ClinicAppointmentUpdatedEvent
+                {
+                    ClinicId = clinic.ClinicId,
+                    TenantId = clinic.TenantId,
+                    PatientId = message.PatientId,
+                    Appointments =
+                    {
+                        new ClinicAppointmentSnapshotDto
+                        {
+                            Id = message.DraftId.ToString(),
+                            ClinicId = clinic.ClinicId.ToString(),
+                            ClinicName = clinic.ClinicName,
+                            Provider = BuildProviderSnapshot(message.ProviderId, message.ProviderName, null, null),
+                            ServiceType = "Teleconsult",
+                            ScheduledAt = scheduledAt.ToString("O"),
+                            DurationMinutes = clinic.DefaultSlotDurationMinutes > 0 ? clinic.DefaultSlotDurationMinutes : 30,
+                            Status = AppointmentStatus.Cancelled.ToString(),
+                            Notes = "Booking cancelled: teleconsultation is not enabled for this clinic.",
+                            Subject = message.Reason,
+                            ChiefComplaint = message.ChiefComplaint ?? message.Reason,
+                            DraftId = message.DraftId,
+                            AppointmentType = AppointmentType.Teleconsult.ToString(),
+                            IsTeleconsult = true
+                        }
+                    }
+                });
+            await _dbContext.SaveChangesAsync(ct);
+            return;
+        }
 
         var appointmentType = isTeleconsultModality ? AppointmentType.Teleconsult : AppointmentType.InPerson;
 
@@ -446,13 +580,13 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         }
 
         var defaultPolicyStr = facilitySettings?.TeleconsultPaymentPolicy ?? "Prepaid";
-        var paymentPolicy = Enum.TryParse<TeleconsultPaymentPolicy>(defaultPolicyStr, true, out var pol)
-            ? pol
-            : TeleconsultPaymentPolicy.Prepaid;
+        var paymentPolicy = string.Equals(defaultPolicyStr, "Exempt", StringComparison.OrdinalIgnoreCase)
+            ? TeleconsultPaymentPolicy.Postpaid
+            : (Enum.TryParse<TeleconsultPaymentPolicy>(defaultPolicyStr, true, out var pol)
+                ? pol
+                : TeleconsultPaymentPolicy.Prepaid);
 
-        var paymentStatus = isTeleconsultModality
-            ? (paymentPolicy == TeleconsultPaymentPolicy.Exempt ? TeleconsultPaymentStatus.Exempt : TeleconsultPaymentStatus.Pending)
-            : TeleconsultPaymentStatus.Pending;
+        var paymentStatus = TeleconsultPaymentStatus.Pending;
 
         Guid? invoiceId = null;
         Guid? invoiceRequestId = null;
@@ -538,6 +672,42 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         var (resolvedDoctorId, resolvedDoctorName, resolvedDoctorSpecialty, resolvedDoctorAvatarUrl) =
             await ResolveBookedDoctorAsync(message.ClinicId, null, null, message, ct);
 
+        var hasExplicitPreferredTime = ClinicTimeZoneResolver.TryParseClinicWallClockTime(message.PreferredTime, out _);
+        var isClinicAssignedRequest = message.RequiresClinicAssignment;
+        var isTimeSlotUnassigned = isClinicAssignedRequest && !hasExplicitPreferredTime;
+
+        var durationMinutes = clinic.DefaultSlotDurationMinutes > 0 ? clinic.DefaultSlotDurationMinutes : 30;
+        var cleanChiefComplaint = string.IsNullOrWhiteSpace(message.ChiefComplaint)
+            ? null
+            : message.ChiefComplaint.Trim();
+        var bookingEndUtc = scheduledAt.AddMinutes(durationMinutes);
+
+        if (resolvedDoctorId.HasValue && await HasDoctorSlotCollisionAsync(
+                clinic.ClinicId, resolvedDoctorId.Value, scheduledAt, bookingEndUtc, ignoreAppointmentId: null, ct))
+        {
+            _logger.LogWarning(
+                "[AppointmentBookedHandler] Rejecting overlapping portal booking Draft {DraftId} for Doctor {DoctorId} at {ScheduledAt}.",
+                message.DraftId, resolvedDoctorId.Value, scheduledAt);
+
+            _dbContext.ChangeTracker.Clear();
+            EnqueueSlotCollisionCancellation(
+                clinic,
+                message,
+                scheduledAt,
+                durationMinutes,
+                resolvedDoctorId,
+                resolvedDoctorName,
+                resolvedDoctorSpecialty,
+                resolvedDoctorAvatarUrl,
+                isTeleconsultModality);
+            await _dbContext.SaveChangesAsync(ct);
+            return;
+        }
+
+        var requiresPatientVerification =
+            clinicPatient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
+            clinicPatient.VerificationStatus == PatientVerificationStatus.Rejected;
+
         var appointment = new Appointment
         {
             Id = appointmentId,
@@ -549,8 +719,12 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             DoctorId = resolvedDoctorId,
             DoctorName = resolvedDoctorName,
             ScheduledAt = scheduledAt,
-            DurationMinutes = 30,
-            Status = AppointmentStatus.Confirmed,
+            DurationMinutes = durationMinutes,
+            IsTimeSlotUnassigned = isTimeSlotUnassigned,
+            EndTimeUtc = bookingEndUtc,
+            Status = (isClinicAssignedRequest || requiresPatientVerification)
+                ? AppointmentStatus.Pending
+                : AppointmentStatus.Confirmed,
             AppointmentType = appointmentType,
             ServiceType = isTeleconsultModality ? "Teleconsult" : null,
             PaymentPolicy = paymentPolicy,
@@ -559,7 +733,10 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
             InvoiceRequestId = invoiceRequestId,
             CallId = callId,
             Reason = message.Reason ?? "General Consultation",
+            ChiefComplaint = cleanChiefComplaint,
             Notes = message.Notes,
+            TermsAccepted = message.TermsAccepted ?? false,
+            TermsAcceptedAtUtc = message.TermsAcceptedAtUtc,
             ShareFieldsJson = message.ShareFieldsJson,
             AttachedFileIdsJson = message.AttachedFileIdsJson,
             SharedScopes = message.SharedScopes,
@@ -624,44 +801,15 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         }
 
         // Confirm the booking to the patient in the same transaction as the ingested appointment.
-        _publisher.Enqueue(
-            InteropTypes.ClinicAppointmentUpdated,
-            ClinicParties.Clinic(clinic.TenantId, clinic.ClinicId.ToString()),
-            Party.ForPatient(message.PatientId.ToString()),
+        EnqueueAppointmentSnapshot(
+            clinic,
+            message.PatientId,
+            appointment,
             message.DraftId,
-            new ClinicAppointmentUpdatedEvent
-            {
-                ClinicId = clinic.ClinicId,
-                TenantId = clinic.TenantId,
-                PatientId = message.PatientId,
-                Appointments =
-                {
-                    new ClinicAppointmentSnapshotDto
-                    {
-                        Id = appointment.Id.ToString(),
-                        ClinicId = clinic.ClinicId.ToString(),
-                        ClinicName = clinic.ClinicName,
-                        Provider = BuildProviderSnapshot(
-                            appointment.DoctorId,
-                            appointment.DoctorName,
-                            resolvedDoctorSpecialty,
-                            resolvedDoctorAvatarUrl),
-                        ServiceType = appointment.ServiceType,
-                        ScheduledAt = appointment.ScheduledAt.ToString("O"),
-                        DurationMinutes = appointment.DurationMinutes,
-                        Status = appointment.Status.ToString(),
-                        Notes = appointment.Notes,
-                        Subject = appointment.Reason,
-                        ChiefComplaint = appointment.Reason,
-                        DraftId = message.DraftId,
-                        AppointmentType = appointment.AppointmentType.ToString(),
-                        IsTeleconsult = appointment.IsTeleconsult,
-                        CallId = appointment.CallId,
-                        PaymentPolicy = appointment.PaymentPolicy.ToString(),
-                        PaymentStatus = appointment.PaymentStatus.ToString()
-                    }
-                }
-            });
+            appointment.DoctorId,
+            appointment.DoctorName,
+            resolvedDoctorSpecialty,
+            resolvedDoctorAvatarUrl);
 
         var grantNow = DateTime.UtcNow;
         var grantEnd = (appointment.ScheduledAt > grantNow ? appointment.ScheduledAt : grantNow).AddDays(7);
@@ -686,9 +834,224 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 ct);
         }
 
-        await _dbContext.SaveChangesAsync(ct);
+        try
+        {
+            await _dbContext.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23P01" })
+        {
+            _logger.LogWarning(
+                ex,
+                "[AppointmentBookedHandler] Postgres 23P01 race collision while ingesting booking Draft {DraftId}; cancelling back to patient.",
+                message.DraftId);
+
+            _dbContext.ChangeTracker.Clear();
+            EnqueueSlotCollisionCancellation(
+                clinic,
+                message,
+                scheduledAt,
+                durationMinutes,
+                resolvedDoctorId,
+                resolvedDoctorName,
+                resolvedDoctorSpecialty,
+                resolvedDoctorAvatarUrl,
+                isTeleconsultModality);
+            await _dbContext.SaveChangesAsync(ct);
+            return;
+        }
+
+        if (requiresPatientVerification)
+        {
+            var verifySourceId = appointment.Id.ToString();
+            var verifyNotifExists = await _dbContext.StaffNotifications
+                .IgnoreQueryFilters()
+                .AnyAsync(n =>
+                    n.ClinicId == clinic.ClinicId &&
+                    n.SourceType == "AppointmentVerification" &&
+                    n.SourceId == verifySourceId,
+                    ct);
+
+            if (!verifyNotifExists)
+            {
+                var tzId = await ResolveClinicTimeZoneIdAsync(clinic, ct);
+                var tz = ClinicTimeZoneResolver.ResolveTimeZone(tzId);
+                var scheduledLocalDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(appointment.ScheduledAt, tz));
+
+                await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = tenantId,
+                    ClinicId = clinic.ClinicId,
+                    RecipientStaffId = null,
+                    RecipientRole = null,
+                    Title = $"Verification Required — New Appointment: {patientDisplayName}",
+                    Body = $"{patientDisplayName} submitted a booking while membership verification is pending. Verify the patient before confirming or checking in.",
+                    Category = StaffNotificationCategory.Appointment,
+                    Urgency = NotificationUrgency.Urgent,
+                    ActionRoute = "Appointments",
+                    ActionParamsJson = $"{{\"appointmentId\":\"{appointment.Id}\",\"date\":\"{scheduledLocalDate:yyyy-MM-dd}\"}}",
+                    SourceType = "AppointmentVerification",
+                    SourceId = verifySourceId,
+                    IsRead = false,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "System:AppointmentBookedHandler"
+                }, ct);
+                await _dbContext.SaveChangesAsync(ct);
+            }
+        }
+
+        if (_dispatcher != null)
+        {
+            await _dispatcher.DispatchStaffNotificationAsync(appointment, "booked", ct);
+            await _dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.Booked, ct);
+            await _dbContext.SaveChangesAsync(ct);
+        }
 
         _logger.LogInformation("[AppointmentBookedHandler] Ingested appointment {AppointmentId} and synchronized patient {PatientId} successfully", appointment.Id, clinicPatient.Id);
+    }
+
+    private Task<bool> HasDoctorSlotCollisionAsync(
+        Guid clinicId,
+        Guid doctorId,
+        DateTime startUtc,
+        DateTime endUtc,
+        Guid? ignoreAppointmentId,
+        CancellationToken ct) =>
+        _dbContext.Appointments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .AnyAsync(a =>
+                a.ClinicId == clinicId &&
+                a.DoctorId == doctorId &&
+                !a.IsDeleted &&
+                a.Status != AppointmentStatus.Cancelled &&
+                (!ignoreAppointmentId.HasValue || a.Id != ignoreAppointmentId.Value) &&
+                a.ScheduledAt < endUtc &&
+                startUtc < a.EndTimeUtc,
+                ct);
+
+    private void EnqueueAppointmentSnapshot(
+        FacilitySettings clinic,
+        Guid cloudPatientId,
+        Appointment appointment,
+        Guid draftId,
+        Guid? doctorId,
+        string? doctorName,
+        string? specialty,
+        string? avatarUrl)
+    {
+        _publisher.Enqueue(
+            InteropTypes.ClinicAppointmentUpdated,
+            ClinicParties.Clinic(clinic.TenantId, clinic.ClinicId.ToString()),
+            Party.ForPatient(cloudPatientId.ToString()),
+            draftId,
+            new ClinicAppointmentUpdatedEvent
+            {
+                ClinicId = clinic.ClinicId,
+                TenantId = clinic.TenantId,
+                PatientId = cloudPatientId,
+                Appointments =
+                {
+                    new ClinicAppointmentSnapshotDto
+                    {
+                        Id = appointment.Id.ToString(),
+                        ClinicId = clinic.ClinicId.ToString(),
+                        ClinicName = clinic.ClinicName,
+                        Provider = BuildProviderSnapshot(doctorId, doctorName, specialty, avatarUrl, appointment.Status),
+                        ServiceType = appointment.ServiceType,
+                        ScheduledAt = appointment.ScheduledAt.ToString("O"),
+                        DurationMinutes = appointment.DurationMinutes,
+                        Status = appointment.Status.ToString(),
+                        Notes = appointment.Notes,
+                        Subject = appointment.Reason,
+                        ChiefComplaint = !string.IsNullOrWhiteSpace(appointment.ChiefComplaint)
+                            ? appointment.ChiefComplaint
+                            : appointment.Reason,
+                        DraftId = draftId,
+                        AppointmentType = appointment.AppointmentType.ToString(),
+                        IsTeleconsult = appointment.IsTeleconsult,
+                        CallId = appointment.CallId,
+                        PaymentPolicy = appointment.PaymentPolicy.ToString(),
+                        PaymentStatus = appointment.PaymentStatus.ToString(),
+                        IsTimeSlotUnassigned = appointment.IsTimeSlotUnassigned
+                    }
+                }
+            });
+    }
+
+    private void EnqueueSlotCollisionCancellation(
+        FacilitySettings clinic,
+        AppointmentBookedEvent message,
+        DateTime scheduledAt,
+        int durationMinutes,
+        Guid? doctorId,
+        string? doctorName,
+        string? specialty,
+        string? avatarUrl,
+        bool isTeleconsultModality)
+    {
+        _publisher.Enqueue(
+            InteropTypes.ClinicAppointmentUpdated,
+            ClinicParties.Clinic(clinic.TenantId, clinic.ClinicId.ToString()),
+            Party.ForPatient(message.PatientId.ToString()),
+            message.DraftId,
+            new ClinicAppointmentUpdatedEvent
+            {
+                ClinicId = clinic.ClinicId,
+                TenantId = clinic.TenantId,
+                PatientId = message.PatientId,
+                Appointments =
+                {
+                    new ClinicAppointmentSnapshotDto
+                    {
+                        Id = message.DraftId.ToString(),
+                        ClinicId = clinic.ClinicId.ToString(),
+                        ClinicName = clinic.ClinicName,
+                        Provider = BuildProviderSnapshot(doctorId, doctorName, specialty, avatarUrl),
+                        ServiceType = isTeleconsultModality ? "Teleconsult" : null,
+                        ScheduledAt = scheduledAt.ToString("O"),
+                        DurationMinutes = durationMinutes,
+                        Status = AppointmentStatus.Cancelled.ToString(),
+                        Notes = "This time slot was just booked by another patient. Please select another available time.",
+                        Subject = message.Reason,
+                        ChiefComplaint = message.ChiefComplaint ?? message.Reason,
+                        DraftId = message.DraftId,
+                        AppointmentType = isTeleconsultModality ? AppointmentType.Teleconsult.ToString() : AppointmentType.InPerson.ToString(),
+                        IsTeleconsult = isTeleconsultModality
+                    }
+                }
+            });
+    }
+
+    private async Task<string> ResolveClinicTimeZoneIdAsync(FacilitySettings clinic, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(clinic.TimeZoneId))
+        {
+            return clinic.TimeZoneId.Trim();
+        }
+
+        WorkspaceProfile? workspaceProfile = null;
+        if (_workspaceProfiles is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
+        {
+            try
+            {
+                workspaceProfile = await _workspaceProfiles.GetAsync(clinic.TenantId, ct);
+            }
+            catch
+            {
+                // Fall back to default clinic timezone when workspace profile lookup is unavailable
+            }
+        }
+
+        return ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(clinic, workspaceProfile);
+    }
+
+    private static DateTime ResolveScheduledAtUtc(DateOnly date, string? preferredTime, string timeZoneId)
+    {
+        var wallClockTime = ClinicTimeZoneResolver.TryParseClinicWallClockTime(preferredTime, out var parsedTime)
+            ? parsedTime
+            : new TimeOnly(9, 0);
+        return ClinicTimeZoneResolver.ConvertClinicLocalToUtc(date, wallClockTime, timeZoneId);
     }
 
     private async Task<(Guid? DoctorId, string? DoctorName, string? Specialty, string? AvatarUrl)> ResolveBookedDoctorAsync(
@@ -747,10 +1110,13 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
         Guid? doctorId,
         string? doctorName,
         string? specialty,
-        string? avatarUrl) => new()
+        string? avatarUrl,
+        AppointmentStatus status = AppointmentStatus.Confirmed) => new()
     {
         Id = (doctorId ?? Guid.Empty).ToString(),
-        Name = !string.IsNullOrWhiteSpace(doctorName) ? doctorName.Trim() : "Attending Physician",
+        Name = !string.IsNullOrWhiteSpace(doctorName)
+            ? doctorName.Trim()
+            : (status == AppointmentStatus.Pending ? "To be assigned" : "Attending Physician"),
         Specialty = specialty,
         AvatarUrl = avatarUrl
     };

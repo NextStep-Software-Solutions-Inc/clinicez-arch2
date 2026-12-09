@@ -220,15 +220,15 @@ public class Tier2_BookingBillingBoundaryTests
             ScheduledAt = DateTime.UtcNow,
             Status = AppointmentStatus.Completed,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             CallId = Guid.NewGuid()
         };
 
         var dto = MetadataProjectionEngine.Project(apt);
 
-        dto.PaymentPolicy.Should().Be("Exempt");
-        dto.PaymentStatus.Should().Be("Exempt");
+        dto.PaymentPolicy.Should().Be("Postpaid");
+        dto.PaymentStatus.Should().Be("Pending");
         dto.CallId.Should().NotBeNull();
     }
 

@@ -1,5 +1,5 @@
 import { joinApiUrl } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export interface JoinCodeValidationResult {
   success: boolean;
@@ -11,6 +11,7 @@ export interface JoinCodeValidationResult {
   operatingHours?: string;
   expiresAt?: string;
   requiresJoinCode?: boolean;
+  facilityId?: string;
   message?: string;
   errorCode?: string;
   statusCode?: number;
@@ -51,13 +52,13 @@ export const joinService = {
     }
 
     const cleanCode = code.trim().toUpperCase();
-    const portalApiUrl = getPortalApiUrl();
-    const targetUrl = joinApiUrl(
-      portalApiUrl,
-      `/public/join/validate/${encodeURIComponent(cleanCode)}`
-    );
 
     try {
+      const portalApiUrl = getPortalApiUrl();
+      const targetUrl = joinApiUrl(
+        portalApiUrl,
+        `/public/join/validate/${encodeURIComponent(cleanCode)}`
+      );
       const res = await fetch(targetUrl, {
         cache: "no-store",
         headers: { Accept: "application/json" },
@@ -80,6 +81,7 @@ export const joinService = {
           expiresAt: d.expiresAt,
           requiresJoinCode:
             typeof d.requiresJoinCode === "boolean" ? d.requiresJoinCode : undefined,
+          facilityId: d.facilityId,
         };
       }
 
@@ -102,7 +104,16 @@ export const joinService = {
         errorCode,
         message: json.message || "Invalid or expired clinic join code.",
       };
-    } catch (_err) {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[joinService.validateJoinCode] Configuration error:", err.message);
+        return {
+          success: false,
+          statusCode: 500,
+          errorCode: "CONFIGURATION_ERROR",
+          message: err.message,
+        };
+      }
       return {
         success: false,
         statusCode: 500,
@@ -130,13 +141,13 @@ export const joinService = {
 
     const cleanTenant = tenantSlug.trim().toLowerCase();
     const cleanFacility = facilitySlug.trim().toLowerCase();
-    const portalApiUrl = getPortalApiUrl();
-    const targetUrl = joinApiUrl(
-      portalApiUrl,
-      `/public/join/facility/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanFacility)}`
-    );
 
     try {
+      const portalApiUrl = getPortalApiUrl();
+      const targetUrl = joinApiUrl(
+        portalApiUrl,
+        `/public/join/facility/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanFacility)}`
+      );
       const res = await fetch(targetUrl, {
         cache: "no-store",
         headers: { Accept: "application/json" },
@@ -159,6 +170,7 @@ export const joinService = {
           expiresAt: d.expiresAt,
           requiresJoinCode:
             typeof d.requiresJoinCode === "boolean" ? d.requiresJoinCode : undefined,
+          facilityId: d.facilityId,
         };
       }
 
@@ -181,12 +193,114 @@ export const joinService = {
         errorCode,
         message: json.message || "Unable to retrieve facility join data.",
       };
-    } catch (_err) {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[joinService.getFacilityJoinData] Configuration error:", err.message);
+        return {
+          success: false,
+          statusCode: 500,
+          errorCode: "CONFIGURATION_ERROR",
+          message: err.message,
+        };
+      }
       return {
         success: false,
         statusCode: 500,
         errorCode: "NETWORK_ERROR",
         message: "Unable to connect to clinic portal service. Please try again or ask reception.",
+      };
+    }
+  },
+
+  /**
+   * Verifies a clinic join passcode scoped to a specific tenant + facility slug.
+   */
+  verifyFacilityJoinCode: async (
+    tenantSlug: string,
+    facilitySlug: string,
+    code: string
+  ): Promise<JoinCodeValidationResult> => {
+    const cleanTenant = (tenantSlug || "").trim().toLowerCase();
+    const cleanFacility = (facilitySlug || "").trim().toLowerCase();
+    const cleanCode = (code || "").trim().toUpperCase();
+
+    if (!cleanTenant || !cleanFacility || !cleanCode) {
+      return {
+        success: false,
+        message: "Clinic join code is required.",
+        errorCode: "REQUIRED_FIELD_MISSING",
+        statusCode: 400,
+      };
+    }
+
+    try {
+      const portalApiUrl = getPortalApiUrl();
+      const targetUrl = joinApiUrl(
+        portalApiUrl,
+        `/public/join/facility/${encodeURIComponent(cleanTenant)}/${encodeURIComponent(cleanFacility)}/verify-code`
+      );
+      const res = await fetch(targetUrl, {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ code: cleanCode }),
+      });
+
+      const json = await res.json().catch(() => ({}));
+      const statusCode = res.status;
+
+      if (res.ok && (json.succeeded || json.success || json.data?.isValid)) {
+        const d = json.data || json;
+        return {
+          success: true,
+          statusCode,
+          tenantSlug: d.tenantSlug,
+          tenantName: d.tenantName,
+          facilitySlug: d.facilitySlug,
+          facilityName: d.facilityName,
+          facilityAddress: d.facilityAddress,
+          operatingHours: d.operatingHours,
+          expiresAt: d.expiresAt,
+          requiresJoinCode:
+            typeof d.requiresJoinCode === "boolean" ? d.requiresJoinCode : undefined,
+          facilityId: d.facilityId,
+        };
+      }
+
+      const errorCode =
+        json.errorCode ||
+        json.errors?.[0]?.code ||
+        (statusCode === 410
+          ? "JOIN_CODE_EXPIRED"
+          : statusCode === 403
+          ? "INVALID_JOIN_CODE"
+          : statusCode === 404
+          ? "NOT_FOUND"
+          : "ERROR");
+
+      return {
+        success: false,
+        statusCode,
+        errorCode,
+        message: json.message || "Invalid clinic join code. Please ask clinic reception for today's code.",
+      };
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        return {
+          success: false,
+          statusCode: 500,
+          errorCode: "CONFIGURATION_ERROR",
+          message: err.message,
+        };
+      }
+      return {
+        success: false,
+        statusCode: 500,
+        errorCode: "NETWORK_ERROR",
+        message: "Unable to verify join code with clinic portal service. Please try again.",
       };
     }
   },

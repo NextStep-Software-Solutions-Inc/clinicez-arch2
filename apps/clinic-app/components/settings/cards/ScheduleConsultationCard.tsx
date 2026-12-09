@@ -6,8 +6,14 @@ import ThemedText from '../../ui/ThemedText';
 import { theme } from '../../../constants/theme';
 import { type ClinicSettingsRecord, type PlatformVerificationStatus } from '../../../services/clinicService';
 import { PENDING_VERIFICATION_BUTTON_LABEL } from '../../../utils/directoryVerification';
+import {
+  validateMaxActiveBookings,
+  validateMaxAdvanceBookingDays,
+} from '../../../utils/bookingLimitValidation';
 import { PendingVerificationNote } from '../common';
 import SettingsSplitCard from './SettingsSplitCard';
+
+export { validateMaxActiveBookings, validateMaxAdvanceBookingDays };
 
 export interface ScheduleConsultationCardProps {
   operatingHours: string;
@@ -16,6 +22,10 @@ export interface ScheduleConsultationCardProps {
   setSlotDuration: (v: string) => void;
   consultationFee: string;
   setConsultationFee: (v: string) => void;
+  maxActiveBookings?: string;
+  setMaxActiveBookings?: (v: string) => void;
+  maxAdvanceBookingDays?: string;
+  setMaxAdvanceBookingDays?: (v: string) => void;
   settings?: ClinicSettingsRecord | null;
   savingSettings: boolean;
   onSavePreferences: () => Promise<void>;
@@ -69,6 +79,10 @@ export default function ScheduleConsultationCard({
   setSlotDuration,
   consultationFee,
   setConsultationFee,
+  maxActiveBookings,
+  setMaxActiveBookings,
+  maxAdvanceBookingDays,
+  setMaxAdvanceBookingDays,
   settings,
   savingSettings,
   onSavePreferences,
@@ -79,6 +93,8 @@ export default function ScheduleConsultationCard({
   const isCompactRow = width < 900;
   const [touchedSlot, setTouchedSlot] = useState(false);
   const [touchedFee, setTouchedFee] = useState(false);
+  const [touchedMaxBookings, setTouchedMaxBookings] = useState(false);
+  const [touchedMaxAdvanceDays, setTouchedMaxAdvanceDays] = useState(false);
 
   const effectiveStatus = platformVerificationStatus ?? settings?.platformVerificationStatus;
   const isPendingFacility = effectiveStatus === 'PendingReview';
@@ -92,25 +108,51 @@ export default function ScheduleConsultationCard({
     settings?.defaultConsultationFee != null
       ? String(settings.defaultConsultationFee)
       : '';
+  const savedMaxBookings =
+    settings?.maxActiveBookingsPerPatient != null
+      ? String(settings.maxActiveBookingsPerPatient)
+      : '2';
+  const savedMaxAdvanceDays =
+    settings?.maxAdvanceBookingDays != null
+      ? String(settings.maxAdvanceBookingDays)
+      : '30';
+  const effectiveMaxBookings = maxActiveBookings ?? savedMaxBookings;
+  const effectiveMaxAdvanceDays = maxAdvanceBookingDays ?? savedMaxAdvanceDays;
 
   const isDirty = settings
     ? (operatingHours ?? '') !== savedHours ||
       (slotDuration ?? '') !== savedSlot ||
-      (consultationFee ?? '') !== savedFee
+      (consultationFee ?? '') !== savedFee ||
+      (setMaxActiveBookings ? effectiveMaxBookings !== savedMaxBookings : false) ||
+      (setMaxAdvanceBookingDays ? effectiveMaxAdvanceDays !== savedMaxAdvanceDays : false)
     : !showSkeletons &&
       Boolean(operatingHours.trim() || slotDuration.trim() || consultationFee.trim());
 
   const slotErrorRaw = validateSlotDuration(slotDuration);
   const feeErrorRaw = validateConsultationFee(consultationFee);
+  const maxBookingsErrorRaw = setMaxActiveBookings
+    ? validateMaxActiveBookings(effectiveMaxBookings)
+    : undefined;
+  const maxAdvanceDaysErrorRaw = setMaxAdvanceBookingDays
+    ? validateMaxAdvanceBookingDays(effectiveMaxAdvanceDays)
+    : undefined;
   const slotError =
     touchedSlot || isDirty || slotDuration.trim().length > 0 ? slotErrorRaw : undefined;
   const feeError =
     touchedFee || isDirty || consultationFee.trim().length > 0 ? feeErrorRaw : undefined;
-  const hasValidationErrors = Boolean(slotErrorRaw || feeErrorRaw);
+  const maxBookingsError =
+    touchedMaxBookings || isDirty ? maxBookingsErrorRaw : undefined;
+  const maxAdvanceDaysError =
+    touchedMaxAdvanceDays || isDirty ? maxAdvanceDaysErrorRaw : undefined;
+  const hasValidationErrors = Boolean(
+    slotErrorRaw || feeErrorRaw || maxBookingsErrorRaw || maxAdvanceDaysErrorRaw
+  );
 
   const handleSave = async () => {
     setTouchedSlot(true);
     setTouchedFee(true);
+    setTouchedMaxBookings(true);
+    setTouchedMaxAdvanceDays(true);
     if (hasValidationErrors) return;
     await onSavePreferences();
   };
@@ -177,6 +219,36 @@ export default function ScheduleConsultationCard({
             keyboardType="numeric"
           />
         </View>
+        {setMaxActiveBookings || setMaxAdvanceBookingDays ? (
+          <View style={[styles.gridRow, isCompactRow && styles.gridRowStacked]}>
+            {setMaxActiveBookings ? (
+              <Input
+                containerStyle={isCompactRow ? styles.gridCellStacked : styles.gridCell}
+                label="Max active bookings per patient"
+                value={effectiveMaxBookings}
+                onChangeText={setMaxActiveBookings}
+                onBlur={() => setTouchedMaxBookings(true)}
+                error={maxBookingsError}
+                helperText="Upcoming active bookings allowed per patient (1–20; global cap 5)"
+                placeholder="2"
+                keyboardType="numeric"
+              />
+            ) : null}
+            {setMaxAdvanceBookingDays ? (
+              <Input
+                containerStyle={isCompactRow ? styles.gridCellStacked : styles.gridCell}
+                label="Advance booking window (days)"
+                value={effectiveMaxAdvanceDays}
+                onChangeText={setMaxAdvanceBookingDays}
+                onBlur={() => setTouchedMaxAdvanceDays(true)}
+                error={maxAdvanceDaysError}
+                helperText="How far ahead patients can book (1–365 days; default 30)"
+                placeholder="30"
+                keyboardType="numeric"
+              />
+            ) : null}
+          </View>
+        ) : null}
       </View>
     </SettingsSplitCard>
   );

@@ -887,12 +887,21 @@ export function isAppointmentTerminal(status?: AppointmentStatus | string | null
 }
 
 export function isAppointmentOverdue(
-  appointment: Pick<ExtendedAppointmentItem, 'scheduledAt' | 'status'> | null | undefined,
+  appointment: Pick<ExtendedAppointmentItem, 'scheduledAt' | 'status' | 'isTimeSlotUnassigned'> | null | undefined,
   now: Date = new Date()
 ): boolean {
   if (!appointment) return false;
   if (appointment.status !== 'Pending' && appointment.status !== 'Confirmed') {
     return false;
+  }
+  if (appointment.isTimeSlotUnassigned) {
+    const scheduledLocal = getAppointmentLocalDateTime(appointment.scheduledAt);
+    const todayLocal = getAppointmentLocalDateTime(now.toISOString());
+    return (
+      Boolean(scheduledLocal.dateStr) &&
+      Boolean(todayLocal.dateStr) &&
+      scheduledLocal.dateStr < todayLocal.dateStr
+    );
   }
   const scheduledMs = parseAppointmentTimestampMs(appointment.scheduledAt);
   return Number.isFinite(scheduledMs) && scheduledMs < now.getTime();

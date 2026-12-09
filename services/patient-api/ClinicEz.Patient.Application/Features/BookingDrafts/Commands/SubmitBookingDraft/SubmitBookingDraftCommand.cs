@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Text.Json;
 using ClinicEz.Patient.Application.Common.Interfaces;
 using ClinicEz.Patient.Application.Features.Appointments;
+using ClinicEz.Patient.Application.Features.Clinics;
 using ClinicEz.Patient.Application.Features.Sharing;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
@@ -18,7 +19,12 @@ using ClinicEz.Patient.Domain.Entities;
 
 namespace ClinicEz.Patient.Application.Features.BookingDrafts.Commands.SubmitBookingDraft;
 
-public sealed record SubmitBookingDraftCommand(Guid PatientId, Guid DraftId, string? VerifiedEmail = null) : IRequest<string?>;
+public sealed record SubmitBookingDraftCommand(
+    Guid PatientId,
+    Guid DraftId,
+    string? VerifiedEmail = null,
+    bool? TermsAccepted = null,
+    string? FallbackEmail = null) : IRequest<string?>;
 
 public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBookingDraftCommand, string?>
 {
@@ -48,6 +54,9 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
     private readonly TimeProvider _timeProvider;
     private readonly IConfiguration? _configuration;
     private readonly ILogger<SubmitBookingDraftCommandHandler>? _logger;
+    private readonly IOrganizationMembershipRepository? _orgMembershipRepo;
+    private readonly ILiveClinicBookingGateway? _liveGateway;
+    private readonly IPatientBookingQuotaService? _quotaService;
 
     public SubmitBookingDraftCommandHandler(
         IBookingDraftRepository draftRepo, IClinicRepository clinicRepo, IUnitOfWork uow,
@@ -58,7 +67,10 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         IPatientEncryptionService? encryptionService = null,
         TimeProvider? timeProvider = null,
         IConfiguration? configuration = null,
-        ILogger<SubmitBookingDraftCommandHandler>? logger = null)
+        ILogger<SubmitBookingDraftCommandHandler>? logger = null,
+        IOrganizationMembershipRepository? orgMembershipRepo = null,
+        ILiveClinicBookingGateway? liveGateway = null,
+        IPatientBookingQuotaService? quotaService = null)
     {
         _draftRepo = draftRepo; _clinicRepo = clinicRepo; _uow = uow;
         _membershipRepo = membershipRepo;
@@ -73,6 +85,9 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         _timeProvider = timeProvider ?? TimeProvider.System;
         _configuration = configuration;
         _logger = logger;
+        _orgMembershipRepo = orgMembershipRepo;
+        _liveGateway = liveGateway;
+        _quotaService = quotaService;
     }
 
     public async Task<string?> Handle(SubmitBookingDraftCommand request, CancellationToken cancellationToken)
@@ -86,19 +101,59 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         if (draft.Status == BookingDraftStatus.Ready)
             throw new ConflictException("Booking has already been submitted.");
 
+        if (request.TermsAccepted == false)
+            throw new BadRequestException("You must accept the clinic booking terms and conditions before booking.");
+
+        if (request.TermsAccepted == true && !draft.TermsAccepted)
+        {
+            draft.TermsAccepted = true;
+            draft.TermsAcceptedAtUtc = _timeProvider.GetUtcNow().UtcDateTime;
+        }
+
         var clinic = await _clinicRepo.GetByIdAsync(draft.ClinicId, cancellationToken)
             ?? throw new NotFoundException($"Clinic '{draft.ClinicId}' was not found.");
+
+        var access = await ClinicAccessHelper.EvaluateAccessAsync(
+            clinic,
+            request.PatientId,
+            _membershipRepo,
+            _orgMembershipRepo,
+            cancellationToken);
+        if (!access.IsUnlocked)
+            throw new ConflictException(access.BlockReason ?? "Active clinic membership is required before booking.");
 
         if (!clinic.SupportsAppointments)
             throw new ConflictException("Online booking is currently paused for this clinic.");
 
         if (string.IsNullOrWhiteSpace(clinic.TenantId))
-            throw new ConflictException($"Clinic '{clinic.Name}' is not registered in the facility directory yet, so it cannot receive bookings.");
+            throw new ConflictException($"Online booking at {clinic.Name} is currently unavailable. Please check back later or contact the clinic directly.");
 
         BookingScheduleValidation.ValidateBookingSchedule(
             draft.PreferredDate,
             draft.PreferredTime,
             _timeProvider);
+
+        var selectedProviderPre = draft.ProviderId.HasValue
+            ? clinic.HealthcareProviders.FirstOrDefault(p => p.Id == draft.ProviderId.Value)
+                ?? clinic.HealthcareProviders.FirstOrDefault(p => p.PractitionerId == draft.ProviderId.Value)
+            : null;
+        var resolvedProviderIdPre = selectedProviderPre?.Id ?? draft.ProviderId;
+        var normalizedType = BookingRequestHelper.NormalizeAppointmentType(
+            draft.AppointmentType,
+            draft.Notes,
+            draft.Reason);
+
+        await BookingRequestHelper.ValidateLiveAndQuotaAsync(
+            _liveGateway,
+            _quotaService,
+            clinic,
+            request.PatientId,
+            resolvedProviderIdPre,
+            draft.PreferredDate,
+            draft.PreferredTime,
+            normalizedType,
+            excludeDraftId: draft.Id,
+            cancellationToken);
 
         var patient = await _patientRepo.GetWithProfileAsync(request.PatientId, cancellationToken)
             ?? throw new NotFoundException($"Patient '{request.PatientId}' was not found.");
@@ -141,8 +196,10 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             }
         }
 
-        // Only the sections the patient ticked are read, so nothing else can leave in the booking.
-        var sections = (SharingScopes)(int)draft.ShareSections & ~SharingScopes.Demographics;
+        // Only the clinical sections the patient ticked are read; personal-identity sub-scopes stay governed by shareFieldsJson.
+        const SharingScopes personalIdentityScopes =
+            SharingScopes.Demographics | SharingScopes.GovernmentIds | SharingScopes.Addresses | SharingScopes.EmergencyContacts;
+        var sections = (SharingScopes)(int)draft.ShareSections & ~personalIdentityScopes;
         var sharedContent = sections == SharingScopes.None ? null : await _snapshots.BuildAsync(patient.Id, sections, cancellationToken);
 
         var selectedProvider = draft.ProviderId.HasValue
@@ -166,8 +223,13 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             TenantId = clinic.TenantId,
             PreferredDate = draft.PreferredDate,
             PreferredTime = draft.PreferredTime,
+            RequiresClinicAssignment = !resolvedProviderId.HasValue || string.IsNullOrWhiteSpace(draft.PreferredTime),
+            AppointmentType = normalizedType,
             Reason = draft.Reason,
+            ChiefComplaint = draft.ChiefComplaint,
             Notes = draft.Notes,
+            TermsAccepted = draft.TermsAccepted,
+            TermsAcceptedAtUtc = draft.TermsAcceptedAtUtc,
             ShareFieldsJson = draft.ShareFieldsJson,
             AttachedFileIdsJson = draft.AttachedFileIdsJson,
             AttachedFiles = attachedItems,
@@ -205,18 +267,19 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         var sharedAttachmentCount = await ShareAttachmentsAsync(draft.Id, request.PatientId, clinicParty, attachedFiles, cancellationToken);
         await RecordGrantAsync(draft, request.PatientId, clinic.TenantId, clinicParty, shared, sections, sharedAttachmentCount, cancellationToken);
 
-        EnqueueBookingConfirmationEmail(draft, clinic, patient, resolvedProviderName, request.VerifiedEmail);
+        EnqueueBookingConfirmationEmail(draft, clinic, patient, resolvedProviderName, request.VerifiedEmail, request.FallbackEmail);
 
         var membership = await _membershipRepo.GetByPatientAndClinicAsync(request.PatientId, clinic.Id, cancellationToken);
         if (membership is null && clinic.IsPublic)
         {
             // Consents are never presumed: only an explicit join records them. What a booking shares is
-            // governed by the draft's sharing scope above.
+            // governed by the draft's sharing scope above. Open (non-gated) clinics auto-verify patients
+            // upon booking, so reflect Active membership immediately instead of stranding them in Pending.
             membership = new ClinicMembership
             {
                 PatientId = request.PatientId,
                 ClinicId = clinic.Id,
-                Status = ClinicMembershipStatus.Pending
+                Status = clinic.IsGated ? ClinicMembershipStatus.Pending : ClinicMembershipStatus.Active
             };
             await _membershipRepo.AddAsync(membership, cancellationToken);
         }
@@ -336,15 +399,24 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         Clinic clinic,
         Domain.Entities.Patient patient,
         string? resolvedProviderName,
-        string? verifiedEmail)
+        string? verifiedEmail,
+        string? fallbackEmail)
     {
-        var recipientEmail = ResolveValidEmail(patient.Email) ?? ResolveValidEmail(verifiedEmail);
+        var recipientEmail = ResolveValidEmail(patient.Email)
+            ?? ResolveValidEmail(verifiedEmail)
+            ?? ResolveValidEmail(fallbackEmail);
         if (recipientEmail is null)
         {
             _logger?.LogInformation(
                 "Skipping appointment confirmation email for booking draft {DraftId}: patient {PatientId} has no valid email address.",
                 draft.Id, patient.Id);
             return;
+        }
+
+        if (string.IsNullOrWhiteSpace(patient.Email))
+        {
+            patient.Email = recipientEmail;
+            _patientRepo.Update(patient);
         }
 
         var bookingReference = FormatBookingReference(draft.Id);
@@ -381,7 +453,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             ["doctorName"] = !string.IsNullOrWhiteSpace(resolvedProviderName) ? resolvedProviderName.Trim() : "To be assigned",
             ["scheduledDate"] = scheduledDate,
             ["scheduledTime"] = scheduledTime,
-            ["consultationMode"] = ResolveConsultationMode(draft.Notes, draft.Reason)
+            ["consultationMode"] = BookingRequestHelper.ResolveConsultationModeDisplay(draft.AppointmentType, draft.Notes, draft.Reason)
         };
 
         if (!string.IsNullOrWhiteSpace(clinic.Address))
@@ -400,6 +472,8 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             model["appointmentsUrl"] = appointmentsUrl;
         }
 
+        var emailSubject = $"Appointment Request Received (#{bookingReference}) — {safeClinicSubjectName}";
+
         _publisher.Enqueue(
             InteropTypes.NotificationEmailRequested,
             Party.PatientPlane,
@@ -408,7 +482,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
             new NotificationEmailRequestedPayload
             {
                 To = recipientEmail,
-                Subject = $"Appointment Confirmed (#{bookingReference}) — {safeClinicSubjectName}",
+                Subject = emailSubject,
                 TemplateKey = NotificationEmailTemplates.AppointmentBookingConfirmation,
                 Model = model,
                 FromFacilityName = clinicName
@@ -452,25 +526,7 @@ public sealed class SubmitBookingDraftCommandHandler : IRequestHandler<SubmitBoo
         return null;
     }
 
-    private static string ResolveConsultationMode(string? notes, string? reason)
-    {
-        if (!string.IsNullOrWhiteSpace(notes) &&
-            (notes.Contains("Mode: Telehealth", StringComparison.OrdinalIgnoreCase) ||
-             notes.Contains("Telehealth Video", StringComparison.OrdinalIgnoreCase)))
-        {
-            return "Telehealth Video";
-        }
-
-        if (string.Equals(reason, "Teleconsult", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(reason, "Teleconsultation", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Telehealth Video";
-        }
-
-        return "In-Person Visit";
-    }
-
-    private static string? ResolveValidEmail(string? value)
+    internal static string? ResolveValidEmail(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var trimmed = value.Trim();

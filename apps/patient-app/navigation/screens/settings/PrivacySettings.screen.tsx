@@ -4,11 +4,13 @@ import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import { AppIcon } from '@ui/Icon';
 import ThemedText from '@ui/ThemedText';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { usePrivacy } from '../../../contexts/PrivacyContext';
 import { dialog } from '../../../utils/dialog';
 
 export default function PrivacySettingsScreen() {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const {
     privacyBlurEnabled,
     setPrivacyBlurEnabled,
@@ -35,8 +37,10 @@ export default function PrivacySettingsScreen() {
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
-        padding: spacing.lg,
-        maxWidth: sizes.formMaxWidth,
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
         alignSelf: 'center',
         width: '100%',
       }}

@@ -34,7 +34,7 @@ namespace ClinicEz.Clinic.Application.Tests.Features.Teleconsult;
 /// Adversarial stress testing harness for Milestone 2:
 /// - Modality inference edge cases (casing, whitespace, enums)
 /// - Backward compatibility for callers & constructors (CreateAppointmentCommand, AppointmentDto, RecordPaymentCommand)
-/// - Boundary tests for TeleconsultStatusDto (defaults, serialization, IsYakapExempt alias)
+/// - Boundary tests for TeleconsultStatusDto (defaults, serialization, payment policy/status mapping)
 /// - Concurrency & tenant isolation (cross-clinic data leakage prevention)
 /// - Soft-deleted record rejection across all M2 query/command handlers
 /// - Emergency override boundary validation (note length, reason codes, permissions)
@@ -177,7 +177,8 @@ public sealed class AdversarialMilestone2ChallengerTests
         using var db = MessagingTestKit.CreateDbContext();
         var clinicId = Guid.NewGuid();
         var tenantId = "tenant-booked-casing";
-        MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        var settings = MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        settings.EnableTeleconsultation = true;
         await db.SaveChangesAsync();
 
         var publisher = Substitute.For<IInteropPublisher>();
@@ -228,7 +229,8 @@ public sealed class AdversarialMilestone2ChallengerTests
         using var db = MessagingTestKit.CreateDbContext();
         var clinicId = Guid.NewGuid();
         var tenantId = "tenant-booked-reason";
-        MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        var settings = MessagingTestKit.SeedClinic(db, clinicId, tenantId);
+        settings.EnableTeleconsultation = true;
         await db.SaveChangesAsync();
 
         var publisher = Substitute.For<IInteropPublisher>();
@@ -394,8 +396,8 @@ public sealed class AdversarialMilestone2ChallengerTests
             DurationMinutes = 45,
             Status = AppointmentStatus.InConsultation,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             InvoiceId = invoiceId,
             PaidAmount = 450.00m,
             CallId = callId,
@@ -408,8 +410,8 @@ public sealed class AdversarialMilestone2ChallengerTests
 
         dto.AppointmentType.Should().Be(AppointmentType.Teleconsult);
         dto.IsTeleconsult.Should().BeTrue();
-        dto.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        dto.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
+        dto.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        dto.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
         dto.InvoiceId.Should().Be(invoiceId);
         dto.PaidAmount.Should().Be(450.00m);
         dto.CallId.Should().Be(callId);
@@ -551,46 +553,27 @@ public sealed class AdversarialMilestone2ChallengerTests
     #region 3. Boundary Tests for TeleconsultStatusDto
 
     [Fact]
-    public void TeleconsultStatusDto_IsYakapExemptAlias_ReflectsHasActiveYakapEnlistment()
+    public void TeleconsultStatusDto_DirectAdmission_AllowsAdmitWithoutYakapFields()
     {
         var id = Guid.NewGuid();
         var patientId = Guid.NewGuid();
 
-        var dtoWithYakap = new TeleconsultStatusDto(
+        var dtoPrepaid = new TeleconsultStatusDto(
             AppointmentId: id,
             PatientId: patientId,
-            PatientName: "Yakap Patient",
+            PatientName: "Prepaid Patient",
             ScheduledAt: DateTime.UtcNow,
             AppointmentType: AppointmentType.Teleconsult,
             PaymentPolicy: TeleconsultPaymentPolicy.Prepaid,
             PaymentStatus: TeleconsultPaymentStatus.Pending,
-            CanAdmit: false,
-            HasActiveYakapEnlistment: true,
+            CanAdmit: true,
             CallId: Guid.NewGuid(),
             IsEmergencyOverride: false,
             EmergencyOverrideReasonCode: null
         );
 
-        dtoWithYakap.HasActiveYakapEnlistment.Should().BeTrue();
-        dtoWithYakap.IsYakapExempt.Should().BeTrue(); // Alias returns true
-
-        var dtoWithoutYakap = new TeleconsultStatusDto(
-            AppointmentId: id,
-            PatientId: patientId,
-            PatientName: "Non-Yakap Patient",
-            ScheduledAt: DateTime.UtcNow,
-            AppointmentType: AppointmentType.Teleconsult,
-            PaymentPolicy: TeleconsultPaymentPolicy.Prepaid,
-            PaymentStatus: TeleconsultPaymentStatus.Pending,
-            CanAdmit: false,
-            HasActiveYakapEnlistment: false,
-            CallId: Guid.NewGuid(),
-            IsEmergencyOverride: false,
-            EmergencyOverrideReasonCode: null
-        );
-
-        dtoWithoutYakap.HasActiveYakapEnlistment.Should().BeFalse();
-        dtoWithoutYakap.IsYakapExempt.Should().BeFalse(); // Alias returns false
+        dtoPrepaid.CanAdmit.Should().BeTrue();
+        dtoPrepaid.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Prepaid);
     }
 
     [Fact]
@@ -612,7 +595,6 @@ public sealed class AdversarialMilestone2ChallengerTests
             PaymentPolicy: TeleconsultPaymentPolicy.Postpaid,
             PaymentStatus: TeleconsultPaymentStatus.Pending,
             CanAdmit: true,
-            HasActiveYakapEnlistment: true,
             CallId: callId,
             IsEmergencyOverride: false,
             EmergencyOverrideReasonCode: null,
@@ -623,7 +605,8 @@ public sealed class AdversarialMilestone2ChallengerTests
         );
 
         var json = JsonSerializer.Serialize(dto, InteropJson.Options);
-        json.Should().Contain("\"isYakapExempt\":true");
+        json.Should().NotContain("isYakapExempt");
+        json.Should().NotContain("hasActiveYakapEnlistment");
         json.Should().Contain("\"recordingPolicy\":\"Both\"");
 
         var deserialized = JsonSerializer.Deserialize<TeleconsultStatusDto>(json, InteropJson.Options);
@@ -632,8 +615,6 @@ public sealed class AdversarialMilestone2ChallengerTests
         deserialized.PatientId.Should().Be(patientId);
         deserialized.PaymentPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
         deserialized.CanAdmit.Should().BeTrue();
-        deserialized.HasActiveYakapEnlistment.Should().BeTrue();
-        deserialized.IsYakapExempt.Should().BeTrue();
         deserialized.RecordingPolicy.Should().Be("Both");
         deserialized.RecordingConsentRequired.Should().BeFalse();
         deserialized.ActiveRecordingSessionId.Should().Be(sessionId);
@@ -698,8 +679,8 @@ public sealed class AdversarialMilestone2ChallengerTests
             ScheduledAt = DateTime.UtcNow,
             DurationMinutes = 30,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending
         };
         context.Appointments.Add(foreignAppointment);
         await context.SaveChangesAsync();
@@ -747,7 +728,7 @@ public sealed class AdversarialMilestone2ChallengerTests
             NullLogger<UpdateTeleconsultPaymentPolicyCommandHandler>.Instance);
 
         // Act & Assert
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(foreignAppointmentId, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(foreignAppointmentId, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
         await act.Should().ThrowAsync<NotFoundException>();
     }
 
@@ -877,8 +858,8 @@ public sealed class AdversarialMilestone2ChallengerTests
             ScheduledAt = DateTime.UtcNow,
             DurationMinutes = 30,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt,
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending,
             IsDeleted = true
         };
         context.Appointments.Add(deletedAppointment);
@@ -926,21 +907,16 @@ public sealed class AdversarialMilestone2ChallengerTests
             NullLogger<UpdateTeleconsultPaymentPolicyCommandHandler>.Instance);
 
         // Act & Assert
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointmentId, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointmentId, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
         await act.Should().ThrowAsync<NotFoundException>();
     }
 
     #endregion
 
-    #region 6. Emergency Override Boundary Stress
+    #region 6. Direct Admission Boundary Tests (No Payment Gating)
 
-    [Theory]
-    [InlineData("1234")]
-    [InlineData("Help")]
-    [InlineData("    abc    ")] // Trims to 3 chars
-    [InlineData("")]
-    [InlineData(null)]
-    public async Task AdmitTeleconsultPatient_ReasonNoteUnder5Characters_ThrowsBadRequestException(string? shortNote)
+    [Fact]
+    public async Task AdmitTeleconsultPatient_UnpaidPrepaid_AdmitsDirectlyWithoutPaymentBlock()
     {
         // Arrange
         var (context, uow, sieve) = TestDbHelper.CreateTestContext(_clinicContext);
@@ -956,7 +932,7 @@ public sealed class AdversarialMilestone2ChallengerTests
             TenantId = _tenantId,
             ClinicId = _clinicId,
             PatientId = Guid.NewGuid(),
-            PatientName = "Short Note Patient",
+            PatientName = "Direct Admission Patient",
             ScheduledAt = DateTime.UtcNow,
             DurationMinutes = 30,
             AppointmentType = AppointmentType.Teleconsult,
@@ -970,64 +946,16 @@ public sealed class AdversarialMilestone2ChallengerTests
             appointmentRepo, patientRepo, auditRepo, uow, _clinicContext, publisher,
             NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
 
-        var overrideDto = new EmergencyOverrideDto(
-            ReasonCode: null,
-            ReasonNote: shortNote
-        );
+        // Act
+        var result = await handler.Handle(new AdmitTeleconsultPatientCommand(appointmentId), CancellationToken.None);
 
-        // Act & Assert
-        var act = () => handler.Handle(new AdmitTeleconsultPatientCommand(appointmentId, overrideDto), CancellationToken.None);
-        await act.Should().ThrowAsync<BadRequestException>()
-            .WithMessage("*minimum 5 characters*");
-    }
-
-    [Fact]
-    public async Task AdmitTeleconsultPatient_StaffWithoutSignOrWritePermission_ThrowsForbiddenException()
-    {
-        // Arrange: Staff has AppointmentsRead but neither ConsultationsSign nor ConsultationsWrite
-        var unprivilegedContext = Substitute.For<IClinicContext>();
-        unprivilegedContext.ClinicId.Returns(_clinicId);
-        unprivilegedContext.TenantId.Returns(_tenantId);
-        unprivilegedContext.StaffId.Returns(Guid.NewGuid());
-        unprivilegedContext.HasPermission(ClinicPermissions.ConsultationsSign).Returns(false);
-        unprivilegedContext.HasPermission(ClinicPermissions.ConsultationsWrite).Returns(false);
-
-        var (context, uow, sieve) = TestDbHelper.CreateTestContext(unprivilegedContext);
-        var appointmentRepo = TestDbHelper.CreateRepository<Appointment>(context, sieve);
-        var patientRepo = TestDbHelper.CreateRepository<Patient>(context, sieve);
-        var auditRepo = TestDbHelper.CreateRepository<AuditEntry>(context, sieve);
-        var publisher = Substitute.For<IInteropPublisher>();
-
-        var appointmentId = Guid.NewGuid();
-        var appointment = new Appointment
-        {
-            Id = appointmentId,
-            TenantId = _tenantId,
-            ClinicId = _clinicId,
-            PatientId = Guid.NewGuid(),
-            PatientName = "Unprivileged Staff Patient",
-            ScheduledAt = DateTime.UtcNow,
-            DurationMinutes = 30,
-            AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
-            PaymentStatus = TeleconsultPaymentStatus.Pending
-        };
-        context.Appointments.Add(appointment);
-        await context.SaveChangesAsync();
-
-        var handler = new AdmitTeleconsultPatientCommandHandler(
-            appointmentRepo, patientRepo, auditRepo, uow, unprivilegedContext, publisher,
-            NullLogger<AdmitTeleconsultPatientCommandHandler>.Instance);
-
-        var overrideDto = new EmergencyOverrideDto(
-            ReasonCode: null,
-            ReasonNote: "Valid clinical justification note"
-        );
-
-        // Act & Assert
-        var act = () => handler.Handle(new AdmitTeleconsultPatientCommand(appointmentId, overrideDto), CancellationToken.None);
-        await act.Should().ThrowAsync<ForbiddenException>()
-            .WithMessage("*consultation authority*");
+        // Assert
+        result.Should().NotBeNull();
+        result.AppointmentId.Should().Be(appointmentId);
+        result.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        result.IsEmergencyOverride.Should().BeFalse();
+        appointment.Status.Should().Be(AppointmentStatus.InConsultation);
+        appointment.AdmittedAtUtc.Should().NotBeNull();
     }
 
     #endregion
@@ -1067,7 +995,7 @@ public sealed class AdversarialMilestone2ChallengerTests
             NullLogger<UpdateTeleconsultPaymentPolicyCommandHandler>.Instance);
 
         // Act & Assert
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointmentId, TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(appointmentId, TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
         await act.Should().ThrowAsync<BadRequestException>()
             .WithMessage("*not a teleconsultation*");
     }
@@ -1096,7 +1024,7 @@ public sealed class AdversarialMilestone2ChallengerTests
             NullLogger<UpdateTeleconsultPaymentPolicyCommandHandler>.Instance);
 
         // Act & Assert
-        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(Guid.NewGuid(), TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+        var act = () => handler.Handle(new UpdateTeleconsultPaymentPolicyCommand(Guid.NewGuid(), TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
         await act.Should().ThrowAsync<ForbiddenException>()
             .WithMessage("*appointments:manage or consultations:write*");
     }

@@ -11,6 +11,7 @@ using ClinicEz.Clinic.Application.Features.Queue.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Exceptions;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Workspace;
 using FluentValidation;
@@ -69,6 +70,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
     private readonly IRepository<Patient>? _patientRepository;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
     private readonly IInteropPublisher? _publisher;
+    private readonly Features.Queue.Services.IQueueNotificationDispatcher? _notificationDispatcher;
 
     public CheckInPatientCommandHandler(
         IRepository<QueueItem> queueRepository,
@@ -83,7 +85,8 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         IRepository<FacilitySettings>? settingsRepository = null,
         IRepository<Patient>? patientRepository = null,
         ICommsEligibilityPublisher? eligibilityPublisher = null,
-        IInteropPublisher? publisher = null)
+        IInteropPublisher? publisher = null,
+        Features.Queue.Services.IQueueNotificationDispatcher? notificationDispatcher = null)
     {
         _queueRepository = queueRepository;
         _appointmentRepository = appointmentRepository;
@@ -98,6 +101,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         _patientRepository = patientRepository;
         _eligibilityPublisher = eligibilityPublisher;
         _publisher = publisher;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<QueueItemDto> Handle(CheckInPatientCommand request, CancellationToken cancellationToken)
@@ -115,29 +119,45 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
     private async Task<QueueItemDto> HandleCoreAsync(CheckInPatientCommand request, DateOnly today, CancellationToken cancellationToken)
     {
 
-        // Enforce active queue day uniqueness: prevent duplicate active tickets today across clinical visits unless explicitly allowed by staff.
+        Patient? patient = null;
+        if (_patientRepository != null)
+        {
+            patient = await _patientRepository.Query(p =>
+                    p.Id == request.PatientId &&
+                    p.ClinicId == _clinicContext.ClinicId &&
+                    !p.IsDeleted,
+                    ignoreQueryFilters: true)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (patient != null && patient.IsArchived)
+            {
+                throw new ConflictException(
+                    $"Patient '{request.PatientName}' (chart {patient.PatientCode}) is archived. Restore the chart before checking them in.");
+            }
+
+            if (patient != null &&
+                (patient.VerificationStatus == PatientVerificationStatus.PendingVerification ||
+                 patient.VerificationStatus == PatientVerificationStatus.Rejected))
+            {
+                throw new ConflictException(
+                    $"Patient '{request.PatientName}' has verification status '{patient.VerificationStatus}'. Verify the patient's identity before checking them in.");
+            }
+        }
+
+        // Enforce active queue day uniqueness: prevent duplicate active tickets today across clinical visits
+        // (including sibling non-deleted charts in this clinic sharing CloudPatientId) unless explicitly allowed by staff.
         // Terminal tickets (Completed, Cancelled, NoShow, DischargedNonDoctor, Diverted) do not conflict.
         if (!request.AllowDuplicateActive)
         {
-            QueueStatus[] activeStatuses =
-            [
-                QueueStatus.Waiting,
-                QueueStatus.Triaged,
-                QueueStatus.InConsultation,
-                QueueStatus.PendingProcedure,
-                QueueStatus.ReEvaluation,
-                QueueStatus.OnHold
-            ];
-
-            var activeCandidates = await _queueRepository.Query(q =>
-                q.ClinicId == _clinicContext.ClinicId &&
-                q.QueueDate == today &&
-                q.PatientId == request.PatientId &&
-                activeStatuses.Contains(q.Status))
-                .OrderByDescending(q => q.CheckInTime)
-                .ToListAsync(cancellationToken);
-
-            var activeTicket = activeCandidates.FirstOrDefault(q => Enum.IsDefined(q.VisitType));
+            var activeTicket = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+                _queueRepository.Query(),
+                _patientRepository?.Query(),
+                _clinicContext.ClinicId,
+                today,
+                request.PatientId,
+                patient?.CloudPatientId,
+                cancellationToken);
 
             if (activeTicket != null)
             {
@@ -158,20 +178,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         }
         else
         {
-            var isSeniorOrPwd = false;
-            if (_patientRepository != null)
-            {
-                var patient = await _patientRepository.Query(p =>
-                    p.Id == request.PatientId &&
-                    p.ClinicId == _clinicContext.ClinicId)
-                    .FirstOrDefaultAsync(cancellationToken);
-
-                if (patient != null)
-                {
-                    isSeniorOrPwd = PatientPriorityHelper.IsSeniorOrPwd(patient, today);
-                }
-            }
-
+            var isSeniorOrPwd = patient != null && PatientPriorityHelper.IsSeniorOrPwd(patient, today);
             seriesPrefix = isSeniorOrPwd ? "SQ" : "Q";
         }
 
@@ -271,6 +278,7 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
             SequenceNumber = nextSequence,
             QueueDate = today,
             PatientId = request.PatientId,
+            CloudPatientId = patient?.CloudPatientId,
             PatientName = request.PatientName.Trim(),
             AppointmentId = request.AppointmentId,
             DoctorId = resolvedDoctorId,
@@ -287,6 +295,11 @@ public sealed class CheckInPatientCommandHandler : IRequestHandler<CheckInPatien
         };
 
         await _queueRepository.AddAsync(queueItem, cancellationToken);
+
+        if (_notificationDispatcher != null)
+        {
+            await _notificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, cancellationToken);
+        }
 
         // Notify the patient app through the interop outbox, committed together with the check-in. A clinic that has
         // not been provisioned yet has no identity to announce, so there is nothing to notify.

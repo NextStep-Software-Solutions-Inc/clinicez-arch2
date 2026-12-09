@@ -119,9 +119,13 @@ public class PatientJoinRequestedHandlerTests
         patient.MiddleName.Should().Be("Protacio");
         patient.Suffix.Should().Be("Jr");
         patient.VerificationStatus.Should().Be(PatientVerificationStatus.PendingVerification);
+        patient.CloudPatientId.Should().BeNull("unclaimed self-registrations must not overload CloudPatientId with JoinRequestId");
+        patient.ClinicEzId.Should().BeNull();
         patient.PatientCode.Should().MatchRegex(@"^PAT-\d{4}-\d{5}$");
         patient.CustomFields.Should().ContainKey("join_tracking_id");
         patient.CustomFields["join_tracking_id"]!.ToString().Should().Be(correlationId.ToString());
+        patient.CustomFields.Should().ContainKey("join_request_id");
+        patient.CustomFields["join_request_id"]!.ToString().Should().Be(payload.JoinRequestId!.Value.ToString());
         patient.CustomFields.Should().ContainKey("student_id");
 
         // Verify structured allergies persisted

@@ -19,6 +19,7 @@ import RenameModal from '../../../components/ui/RenameModal';
 import BottomTabsHeaderRight from '../../../components/BottomTabsHeaderRight';
 import { usePatientId } from 'hooks/usePatientId';
 import { useContentInsets } from '../../../hooks/useContentInsets';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import {
   FileBrowserFile,
   deleteItem,
@@ -43,6 +44,8 @@ import {
 } from '../../../services/records/categories';
 import { dialog } from '@utils/dialog';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isPatientTourSampleId, SAMPLE_FILES_LIST } from '../../../components/tour';
 
 export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScreen'>) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
@@ -50,6 +53,13 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
   const contentInsets = useContentInsets();
+  const layout = useScreenLayout();
+  const centeredItemStyle = {
+    paddingHorizontal: layout.horizontalPadding,
+    maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.content),
+    width: '100%' as const,
+    alignSelf: 'center' as const,
+  };
   const { runWithAutoLockPaused } = useAppAuth();
 
   const [renameTarget, setRenameTarget] = useState<{ id: string; initialName: string } | null>(null);
@@ -60,6 +70,12 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
 
   // Browser state
   const { contents, isLoading, isRefreshing, error, refresh, mutate } = useFilesBrowser(patientId, null, '');
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const effectiveFiles = useMemo(
+    () => (isTourSample && (!contents?.files || contents.files.length === 0) ? SAMPLE_FILES_LIST : (contents?.files ?? [])),
+    [isTourSample, contents?.files],
+  );
 
   const headerTitleText = 'Health Records & Documents';
   const hasActiveSearch = query.trim().length > 0;
@@ -96,7 +112,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
 
   // Derive counts per category pill
   const categoryCounts = useMemo(() => {
-    const allFiles = contents?.files ?? [];
+    const allFiles = effectiveFiles;
     const counts: Partial<Record<CategoryFilterId, number>> = {
       all: allFiles.length,
     };
@@ -108,17 +124,17 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
       }
     }
     return counts;
-  }, [contents?.files]);
+  }, [effectiveFiles]);
 
   // Client-side multi-field filter and search
   const filteredRecords = useMemo(() => {
-    return filterAndSearchRecords(contents?.files ?? [], activeCategory, query);
-  }, [contents?.files, activeCategory, query]);
+    return filterAndSearchRecords(effectiveFiles, activeCategory, query);
+  }, [effectiveFiles, activeCategory, query]);
 
   // Count failed uploads for retry alert
   const failedCount = useMemo(() => {
-    return (contents?.files ?? []).filter((f) => f.syncStatus === 'failed').length;
-  }, [contents?.files]);
+    return effectiveFiles.filter((f) => f.syncStatus === 'failed').length;
+  }, [effectiveFiles]);
 
   const handleDelete = async (id: string) => {
     const confirmed = await dialog.confirm({
@@ -233,20 +249,22 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
         contentContainerStyle={[
           styles.listContent,
           {
-            paddingTop: spacing.md,
-            paddingBottom: contentInsets.bottom + spacing['3xl'],
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.getTabBottomPadding(contentInsets.bottom),
           },
         ]}
         ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
         ListHeaderComponent={
           <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
-            <CategoryPillBar
-              selectedCategory={activeCategory}
-              onSelectCategory={setActiveCategory}
-              counts={categoryCounts}
-            />
+            <TourTarget id="patient.records.list">
+              <CategoryPillBar
+                selectedCategory={activeCategory}
+                onSelectCategory={setActiveCategory}
+                counts={categoryCounts}
+              />
+            </TourTarget>
             {hasActiveSearch ? (
-              <View style={{ paddingHorizontal: spacing.lg }}>
+              <View style={centeredItemStyle}>
                 <ActiveSearchBanner
                   query={query}
                   onEdit={openSearchDialog}
@@ -254,18 +272,20 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
                 />
               </View>
             ) : null}
-            <FilesHeader
-              contents={contents ?? null}
-              failedCount={failedCount}
-              isSyncing={isSyncing}
-              onSync={handleSync}
-              onRetryFailed={handleRetryFailed}
-              patientId={patientId}
-            />
+            <View style={{ maxWidth: SCREEN_MAX_WIDTH.content, width: '100%', alignSelf: 'center' }}>
+              <FilesHeader
+                contents={contents ?? null}
+                failedCount={failedCount}
+                isSyncing={isSyncing}
+                onSync={handleSync}
+                onRetryFailed={handleRetryFailed}
+                patientId={patientId}
+              />
+            </View>
           </View>
         }
         ListEmptyComponent={
-          <View style={{ paddingHorizontal: spacing.lg }}>
+          <View style={centeredItemStyle}>
             <EmptyState
               title={hasActiveSearch || activeCategory !== 'all' ? 'No matching records' : 'No health records yet'}
               message={
@@ -286,10 +306,11 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
           </View>
         }
         renderItem={({ item }) => (
-          <View style={{ paddingHorizontal: spacing.lg }}>
+          <View style={centeredItemStyle}>
             <FileRow
               item={item}
               onPress={() => {
+                if (isPatientTourSampleId(item.id)) return;
                 navigation.navigate('FileViewerScreen', { fileId: item.id });
               }}
               onErrorPress={() => {
@@ -299,13 +320,20 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
                 );
               }}
               onRename={() => {
+                if (isPatientTourSampleId(item.id)) return;
                 setRenameTarget({
                   id: item.id,
                   initialName: formatRecordFileName(item),
                 });
               }}
-              onDelete={() => handleDelete(item.id)}
-              onShare={() => shareFile(item.id)}
+              onDelete={() => {
+                if (isPatientTourSampleId(item.id)) return;
+                handleDelete(item.id);
+              }}
+              onShare={() => {
+                if (isPatientTourSampleId(item.id)) return;
+                shareFile(item.id);
+              }}
             />
           </View>
         )}
@@ -313,7 +341,7 @@ export default function FilesScreen({ route }: FilesScreenProps<'FilesBrowserScr
 
       {/* Floating Action Button */}
       <View
-        style={[styles.fabWrap, { right: spacing.lg, bottom: contentInsets.fabBottom + spacing.lg }]}
+        style={[styles.fabWrap, { right: layout.horizontalPadding, bottom: contentInsets.fabBottom + spacing.lg }]}
         pointerEvents="box-none"
       >
         <Pressable

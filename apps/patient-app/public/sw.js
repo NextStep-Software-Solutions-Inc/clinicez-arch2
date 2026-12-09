@@ -69,13 +69,15 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 3. STRICT PHI & AUTH BYPASS:
-  // Never intercept or cache API calls, SSE streams, Clerk auth, or backend servers
-  const isApiRoute = url.pathname.startsWith('/api/') || 
-                     url.pathname.includes('/api/v1/') || 
-                     url.pathname.includes('/stream') ||
-                     url.hostname.includes('clerk') ||
-                     url.hostname.includes('patient-api') ||
-                     url.hostname.includes('clinic-api');
+  // Never intercept or cache cross-origin calls, API routes, SSE streams, Clerk auth, or backend servers
+  const isApiRoute =
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('/api/v1/') ||
+    url.pathname.includes('/stream') ||
+    url.hostname.includes('clerk') ||
+    url.hostname.includes('patient-api') ||
+    url.hostname.includes('clinic-api');
 
   if (isApiRoute) {
     return;
@@ -125,6 +127,62 @@ self.addEventListener('fetch', (event) => {
       }).catch(() => cached);
 
       return cached || fetchPromise;
+    })
+  );
+});
+
+// ─── Web Push & Notification Click Handling (Zero-PHI) ─────────────────────────
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = {
+      title: 'Clinic EZ',
+      body: event.data ? event.data.text() : 'You have a new health update in Clinic EZ.',
+    };
+  }
+
+  const title = payload.title || 'Clinic EZ';
+  const body = payload.body || 'You have a new update in Clinic EZ.';
+  const data = {
+    ...(payload.data || {}),
+    action: payload.action || (payload.data && payload.data.action) || '',
+    url: payload.url || (payload.data && payload.data.url) || '/notifications',
+  };
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/favicon.ico',
+      badge: '/favicon.ico',
+      tag: payload.tag || 'clinicez-alert',
+      data,
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const notifData = (event.notification && event.notification.data) || {};
+  const targetUrl = notifData.url || '/notifications';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({
+            type: 'CLINICEZ_NOTIFICATION_CLICK',
+            data: notifData,
+          });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
     })
   );
 });

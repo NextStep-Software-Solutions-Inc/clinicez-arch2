@@ -151,6 +151,7 @@ public sealed class AppointmentReminderBackgroundService : BackgroundService
                     .IgnoreQueryFilters()
                     .Where(a => a.ClinicId == clinic.ClinicId &&
                                 !a.IsDeleted &&
+                                !a.IsTimeSlotUnassigned &&
                                 a.Status == AppointmentStatus.Confirmed &&
                                 !a.Reminder24hSent &&
                                 a.ScheduledAt >= window24hStart &&
@@ -184,6 +185,7 @@ public sealed class AppointmentReminderBackgroundService : BackgroundService
                     .IgnoreQueryFilters()
                     .Where(a => a.ClinicId == clinic.ClinicId &&
                                 !a.IsDeleted &&
+                                !a.IsTimeSlotUnassigned &&
                                 a.Status == AppointmentStatus.Confirmed &&
                                 !a.Reminder2hSent &&
                                 a.ScheduledAt >= window2hStart &&
@@ -246,6 +248,7 @@ public sealed class AppointmentReminderBackgroundService : BackgroundService
                         .IgnoreQueryFilters()
                         .Where(a => a.ClinicId == clinic.ClinicId &&
                                     !a.IsDeleted &&
+                                    !a.IsTimeSlotUnassigned &&
                                     a.DoctorId.HasValue &&
                                     a.DoctorId.Value != Guid.Empty &&
                                     a.Status != AppointmentStatus.Cancelled &&
@@ -315,6 +318,7 @@ public sealed class AppointmentReminderBackgroundService : BackgroundService
                     .IgnoreQueryFilters()
                     .Where(a => a.ClinicId == clinic.ClinicId &&
                                 !a.IsDeleted &&
+                                !a.IsTimeSlotUnassigned &&
                                 (a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed) &&
                                 a.DoctorId.HasValue &&
                                 a.DoctorId.Value != Guid.Empty &&
@@ -350,6 +354,7 @@ public sealed class AppointmentReminderBackgroundService : BackgroundService
                     .IgnoreQueryFilters()
                     .Where(a => a.ClinicId == clinic.ClinicId &&
                                 !a.IsDeleted &&
+                                !a.IsTimeSlotUnassigned &&
                                 (a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed) &&
                                 a.DoctorId.HasValue &&
                                 a.DoctorId.Value != Guid.Empty &&

@@ -40,8 +40,8 @@ const { eq } = await import('drizzle-orm');
 const schema = await import('../db/schema/index');
 const { computePendingSyncScope, hydrateFullRecord } = await import('../db/hydrate');
 const { api } = await import('../services/api/apiClient');
-const { pullAndHydrateProfile, syncFullProfile } = await import('../services/api/syncService');
-const { computeIsSessionExpired, resolveNavAccess } = await import('../utils/sessionExpiry');
+const { pullAndHydrateProfile, recoverOrphanedSyncingQueueItems, syncFullProfile } = await import('../services/api/syncService');
+const { canStartProfileBackgroundFetch, computeIsSessionExpired, resolveNavAccess } = await import('../utils/sessionExpiry');
 const { pluralizeCount, pluralizeNoun } = await import('../utils/pluralize');
 
 function buildTestDb() {
@@ -646,6 +646,122 @@ describe('Issue #247: Session Expiry, Hydration Queue Scoping, Profile Sync & Pl
         postSpy.mockRestore();
       }
     });
+
+    test('conflict sync_queue rows do not block hydrateFullRecord from applying server updates', async () => {
+      const now = new Date();
+      await rawDb.insert(schema.patients).values({
+        id: PATIENT_ID,
+        firstName: 'OldName',
+        lastName: 'Real',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await rawDb.insert(schema.syncQueue).values({
+        id: 'sq-conflict-patient',
+        entityType: 'patient',
+        entityId: PATIENT_ID,
+        operation: 'update',
+        payloadJson: JSON.stringify({ id: PATIENT_ID, clientId: PATIENT_ID, firstName: 'StaleConflict' }),
+        status: 'conflict',
+        errorMessage: 'Sync conflict resolved on server',
+        retryCount: 0,
+        createdAt: now,
+      });
+
+      const scope = computePendingSyncScope(
+        await rawDb.select().from(schema.syncQueue),
+        PATIENT_ID,
+      );
+      expect(scope.pendingEntityTypesForPatient.has('patient')).toBe(false);
+      expect(scope.pendingEntityIds.has(PATIENT_ID)).toBe(false);
+
+      await hydrateFullRecord(
+        makeFullRecordPayload(PATIENT_ID, {
+          demographics: { firstName: 'ServerCanonical' },
+        }),
+      );
+
+      const [updated] = await rawDb
+        .select()
+        .from(schema.patients)
+        .where(eq(schema.patients.id, PATIENT_ID));
+      expect(updated.firstName).toBe('ServerCanonical');
+    });
+
+    test('orphaned syncing rows left after reload are recovered to pending, pushed on next sync, and do not block hydration', async () => {
+      const now = new Date();
+      await rawDb.insert(schema.patients).values({
+        id: PATIENT_ID,
+        firstName: 'BeforeSync',
+        lastName: 'Real',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await rawDb.insert(schema.syncQueue).values({
+        id: 'sq-orphaned-syncing',
+        entityType: 'patient',
+        entityId: PATIENT_ID,
+        operation: 'update',
+        payloadJson: JSON.stringify({ id: PATIENT_ID, clientId: PATIENT_ID, firstName: 'EditedBeforeReload' }),
+        status: 'syncing',
+        retryCount: 0,
+        createdAt: now,
+      });
+
+      const recovered = await recoverOrphanedSyncingQueueItems();
+      expect(recovered).toBe(1);
+      const [recoveredRow] = await rawDb.select().from(schema.syncQueue);
+      expect(recoveredRow.status).toBe('pending');
+
+      // Simulate a second orphaned row before syncFullProfile runs
+      await rawDb
+        .update(schema.syncQueue)
+        .set({ status: 'syncing' })
+        .where(eq(schema.syncQueue.id, 'sq-orphaned-syncing'));
+
+      const postSpy = spyOn(api, 'post').mockResolvedValue({
+        accepted: 1,
+        alreadyProcessed: 0,
+        applied: 1,
+        acknowledgedAt: now.toISOString(),
+        items: [
+          {
+            idempotencyKey: 'sq-orphaned-syncing',
+            entityType: 'patient',
+            operation: 'update',
+            clientId: PATIENT_ID,
+            serverId: PATIENT_ID,
+            status: 'Applied',
+          },
+        ],
+      });
+      const getSpy = spyOn(api, 'get').mockResolvedValue(
+        makeFullRecordPayload(PATIENT_ID, {
+          demographics: { firstName: 'ServerHydratedAfterPush' },
+        }),
+      );
+
+      try {
+        const result = await syncFullProfile(PATIENT_ID, async () => 'valid-jwt');
+        expect(result.success).toBe(true);
+        expect(postSpy).toHaveBeenCalledTimes(1);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+
+        const remainingQueue = await rawDb.select().from(schema.syncQueue);
+        expect(remainingQueue.length).toBe(0);
+
+        const [patientRow] = await rawDb
+          .select()
+          .from(schema.patients)
+          .where(eq(schema.patients.id, PATIENT_ID));
+        expect(patientRow.firstName).toBe('ServerHydratedAfterPush');
+      } finally {
+        postSpy.mockRestore();
+        getSpy.mockRestore();
+      }
+    });
   });
 
   describe('3. Irregular pluralization & UI reactivity invariants', () => {
@@ -709,11 +825,72 @@ describe('Issue #247: Session Expiry, Hydration Queue Scoping, Profile Sync & Pl
 
       const filesWeb = readApp('services/files/filesService.web.ts');
       const filesNative = readApp('services/files/filesService.ts');
-      const blobStorageSrc = readApp('services/storage/blobStorage.ts');
+      const blobStorageSrc = readApp('services/storage/blobStorageShared.ts');
       expect(filesWeb).toContain('downloadBlobWithAuthRetry');
       expect(filesNative).toContain('downloadBlobWithAuthRetry');
       expect(blobStorageSrc).toContain('!token || !token.trim()');
       expect(blobStorageSrc).toContain('Your session has expired');
+    });
+
+    test('canStartProfileBackgroundFetch prevents cold-boot latch before Clerk loads and AuthContext emits profile-synced on re-auth', () => {
+      // Cold boot: Clerk not yet loaded -> must NOT allow background fetch (avoids premature latch)
+      expect(
+        canStartProfileBackgroundFetch({
+          internalPatientId: PATIENT_ID,
+          isClerkLoaded: false,
+          isClerkSignedIn: false,
+          isSessionExpired: false,
+          hasBackgroundFetched: false,
+          inFlight: false,
+        }),
+      ).toBe(false);
+
+      // Clerk loaded and signed in -> ready to run background fetch
+      expect(
+        canStartProfileBackgroundFetch({
+          internalPatientId: PATIENT_ID,
+          isClerkLoaded: true,
+          isClerkSignedIn: true,
+          isSessionExpired: false,
+          hasBackgroundFetched: false,
+          inFlight: false,
+        }),
+      ).toBe(true);
+
+      // Already fetched or in flight -> gated
+      expect(
+        canStartProfileBackgroundFetch({
+          internalPatientId: PATIENT_ID,
+          isClerkLoaded: true,
+          isClerkSignedIn: true,
+          isSessionExpired: false,
+          hasBackgroundFetched: true,
+          inFlight: false,
+        }),
+      ).toBe(false);
+      expect(
+        canStartProfileBackgroundFetch({
+          internalPatientId: PATIENT_ID,
+          isClerkLoaded: true,
+          isClerkSignedIn: true,
+          isSessionExpired: false,
+          hasBackgroundFetched: false,
+          inFlight: true,
+        }),
+      ).toBe(false);
+
+      const readApp = (relPath: string) =>
+        fs.readFileSync(path.resolve(import.meta.dir, '..', relPath), 'utf8').replace(/\r\n/g, '\n');
+
+      const profileWeb = readApp('navigation/screens/profile/Profile.screen.web.tsx');
+      expect(profileWeb).toContain('canStartProfileBackgroundFetch');
+      expect(profileWeb).toContain('if (ok) {');
+      expect(profileWeb).toContain('hasBackgroundFetchedRef.current = true');
+
+      const authContext = readApp('contexts/AuthContext.tsx');
+      expect(authContext).toContain('await upsertPatientSummary(reauthPatient, userId)');
+      const emittedCount = (authContext.match(/DeviceEventEmitter\.emit\('profile-synced'/g) ?? []).length;
+      expect(emittedCount).toBeGreaterThanOrEqual(2);
     });
   });
 });

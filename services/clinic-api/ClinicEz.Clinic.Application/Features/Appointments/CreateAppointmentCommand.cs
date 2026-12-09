@@ -181,14 +181,14 @@ public sealed class CreateAppointmentCommandHandler : IRequestHandler<CreateAppo
         }
 
         var defaultPolicyStr = settings?.TeleconsultPaymentPolicy ?? "Prepaid";
-        var defaultPolicy = Enum.TryParse<TeleconsultPaymentPolicy>(defaultPolicyStr, true, out var pol)
-            ? pol
-            : TeleconsultPaymentPolicy.Prepaid;
+        var defaultPolicy = string.Equals(defaultPolicyStr, "Exempt", StringComparison.OrdinalIgnoreCase)
+            ? TeleconsultPaymentPolicy.Postpaid
+            : (Enum.TryParse<TeleconsultPaymentPolicy>(defaultPolicyStr, true, out var pol)
+                ? pol
+                : TeleconsultPaymentPolicy.Prepaid);
 
         var paymentPolicy = request.PaymentPolicy ?? defaultPolicy;
-        var paymentStatus = isTeleconsult
-            ? (paymentPolicy == TeleconsultPaymentPolicy.Exempt ? TeleconsultPaymentStatus.Exempt : TeleconsultPaymentStatus.Pending)
-            : TeleconsultPaymentStatus.Pending;
+        var paymentStatus = TeleconsultPaymentStatus.Pending;
 
         Guid? invoiceId = null;
         Guid? invoiceRequestId = null;

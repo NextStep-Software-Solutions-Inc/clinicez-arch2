@@ -1,15 +1,30 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { ScrollView, StyleSheet, View, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
+import * as RN from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  View,
+  Pressable,
+  KeyboardAvoidingView,
+  Platform,
+  type Animated as AnimatedType,
+  type ViewStyle,
+} from 'react-native';
+import * as SafeAreaContext from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { db } from '@db/index';
 import { patientNcdQuestionnaire } from '@db/schema/patientNcdQuestionnaire';
 import { eq } from 'drizzle-orm';
 import ThemedText from '@ui/ThemedText';
 import { AppIcon } from '@ui/Icon';
-import Screen from 'components/layout/Screen';
+import { ProgressBar } from '@ui/Primitives';
+import type CollapsibleHeaderType from 'components/ui/CollapsibleHeader';
+import type { DetailAmbientBackdrop as DetailAmbientBackdropType } from 'components/discovery/DetailUiParts';
 import ProfileFormGrid from 'components/profile/ProfileFormGrid';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
-import ProfileSectionHeader from 'components/profile/ProfileSectionHeader';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import ProfileFormField from 'components/profile/ProfileFormField';
 import ProfileDatePicker from 'components/profile/ProfileDatePicker';
 import ProfileSelectModal from 'components/profile/ProfileSelectModal';
@@ -23,13 +38,46 @@ import { useEhrOptions } from 'hooks/useEhrOptions';
 import { randomUUID } from 'expo-crypto';
 import { dialog } from '@utils/dialog';
 
+const Animated = (RN as unknown as { Animated?: typeof AnimatedType }).Animated;
+
 export default function NcdQuestionnaireScreen() {
   const { selectOptions: q17Options } = useEhrOptions('cvd_risk_level');
   const patientId = usePatientId();
   const { getToken } = useAuth();
-  const navigation = useNavigation();
+  const navigation = useNavigation<any>();
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
+  const { isDesktop } = layout;
   const headerHeight = useSafeHeaderHeight();
+  const insets =
+    (SafeAreaContext as unknown as { useSafeAreaInsets?: typeof useSafeAreaInsets }).useSafeAreaInsets?.() ?? {
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+    };
+  const SafeAnimatedValue = Animated?.Value;
+  const scrollY = useRef(
+    SafeAnimatedValue
+      ? new SafeAnimatedValue(0)
+      : ({ interpolate: () => 0 } as unknown as AnimatedType.Value),
+  ).current;
+  const hasNativeAnimated = Boolean(
+    (Animated as unknown as { View?: unknown } | undefined)?.View &&
+      (Animated as unknown as { ScrollView?: unknown } | undefined)?.ScrollView &&
+      typeof (scrollY as unknown as { interpolate?: unknown })?.interpolate === 'function',
+  );
+  const isWeb = Platform.OS === 'web';
+  const maxWidth = isDesktop ? SCREEN_MAX_WIDTH.content : SCREEN_MAX_WIDTH.detail;
+  const horizontalPadding = layout.horizontalPadding;
+
+  const handleBack = useCallback(() => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate('BottomTabs', { screen: 'ProfileScreen' });
+    }
+  }, [navigation]);
 
   const [recordId, setRecordId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -274,41 +322,78 @@ export default function NcdQuestionnaireScreen() {
     }
   };
 
-  // Reusable Binary Yes/No Choice Control
+  const cardWidthStyle = isDesktop ? styles.cardDesktop : styles.cardCompact;
+
+  const renderSectionHeader = (eyebrow: string, title: string, description: string) => (
+    <View style={[styles.sectionHeader, { gap: spacing.xxs, marginTop: spacing.sm }]}>
+      <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+        {eyebrow}
+      </ThemedText>
+      <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
+        {title}
+      </ThemedText>
+      <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+        {description}
+      </ThemedText>
+    </View>
+  );
+
+  // Reusable Binary Choice Control (Yes/No or Tested/Not Tested)
   const renderYnQuestion = (
     qNumber: number,
     label: string,
     key: keyof typeof form,
-    helper?: string
+    helper?: string,
+    positiveLabel = 'Yes',
+    negativeLabel = 'No',
+    subFields?: React.ReactNode,
   ) => {
     const currentVal = form[key];
     return (
-      <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-        <View style={[styles.qHeader, { gap: spacing.sm }]}>
-          <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-            <ThemedText variant="captionBold" color="onPrimary">Q{qNumber}</ThemedText>
-          </View>
-          <ThemedText variant="bodyBold" style={{ flex: 1 }}>{label}</ThemedText>
-        </View>
-        {helper && <ThemedText variant="small" color="textMuted" style={{ marginTop: -spacing.xs }}>{helper}</ThemedText>}
-        <View style={[styles.ynButtonGroup, { gap: spacing.md }]}>
+      <View
+        style={[
+          styles.questionCard,
+          cardWidthStyle,
+          {
+            backgroundColor: colors.surfaceSubtle,
+            borderRadius: radii.xl,
+            padding: spacing.lg,
+            gap: spacing.sm,
+          },
+        ]}
+      >
+        <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+          QUESTION {qNumber}
+        </ThemedText>
+        <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+          {label}
+        </ThemedText>
+        {helper ? (
+          <ThemedText variant="small" color="textMuted" style={editorialType.metricLabel}>
+            {helper}
+          </ThemedText>
+        ) : null}
+        <View style={[styles.ynButtonGroup, { gap: spacing.sm }]}>
           <Pressable
             style={[
               styles.ynButton,
               {
-                borderRadius: radii.md,
+                borderRadius: radii.full,
                 paddingVertical: spacing.sm,
-                borderColor: currentVal === 'Y' ? colors.success : colors.border,
-                backgroundColor: currentVal === 'Y' ? colors.successBg : colors.surfaceSubtle,
+                backgroundColor: currentVal === 'Y' ? colors.successBg : colors.card,
               },
             ]}
             onPress={() => updateField(key, currentVal === 'Y' ? null : 'Y')}
+            accessibilityRole="button"
           >
             <ThemedText
-              variant="bodyBold"
-              style={{ color: currentVal === 'Y' ? colors.successText : colors.text }}
+              variant="body"
+              style={[
+                editorialType.actionLabel,
+                { color: currentVal === 'Y' ? colors.successText : colors.textSecondary },
+              ]}
             >
-              Yes
+              {positiveLabel}
             </ThemedText>
           </Pressable>
 
@@ -316,473 +401,495 @@ export default function NcdQuestionnaireScreen() {
             style={[
               styles.ynButton,
               {
-                borderRadius: radii.md,
+                borderRadius: radii.full,
                 paddingVertical: spacing.sm,
-                borderColor: currentVal === 'N' ? colors.emergency : colors.border,
-                backgroundColor: currentVal === 'N' ? colors.emergencyBg : colors.surfaceSubtle,
+                backgroundColor: currentVal === 'N' ? colors.emergencyBg : colors.card,
               },
             ]}
             onPress={() => updateField(key, currentVal === 'N' ? null : 'N')}
+            accessibilityRole="button"
           >
             <ThemedText
-              variant="bodyBold"
-              style={{ color: currentVal === 'N' ? colors.emergencyText : colors.text }}
+              variant="body"
+              style={[
+                editorialType.actionLabel,
+                { color: currentVal === 'N' ? colors.emergencyText : colors.textSecondary },
+              ]}
             >
-              No
+              {negativeLabel}
             </ThemedText>
           </Pressable>
         </View>
+        {subFields}
       </View>
     );
   };
 
+  const answeredCount = [
+    form.qid1Yn,
+    form.qid2Yn,
+    form.qid3Yn,
+    form.qid4Yn,
+    form.qid5Ynx,
+    form.qid6Yn,
+    form.qid7Yn,
+    form.qid8Yn,
+    form.qid9Yn,
+    form.qid10Yn,
+    form.qid11Yn,
+    form.qid12Yn,
+    form.qid13Yn,
+    form.qid14Yn,
+    form.qid15Yn,
+    form.qid16Yn,
+    form.qid17Abcde,
+    form.qid18Yn,
+    form.qid19Yn,
+    form.qid20Yn,
+    form.qid21Yn,
+    form.qid22Yn,
+    form.qid23Yn,
+    form.qid24Yn,
+  ].filter(Boolean).length;
+
+  const ScrollContainer: any =
+    hasNativeAnimated && Animated?.ScrollView ? Animated.ScrollView : ScrollView;
+
+  const ambientBackdropNode = hasNativeAnimated
+    ? (() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { DetailAmbientBackdrop } = require('components/discovery/DetailUiParts') as {
+          DetailAmbientBackdrop: typeof DetailAmbientBackdropType;
+        };
+        return <DetailAmbientBackdrop height={insets.top + 260} />;
+      })()
+    : null;
+
+  const collapsibleHeaderNode = hasNativeAnimated
+    ? (() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const CollapsibleHeader = require('components/ui/CollapsibleHeader').default as typeof CollapsibleHeaderType;
+        return (
+          <CollapsibleHeader
+            scrollY={scrollY}
+            title="NCD Risk Profile"
+            overlay
+            revealRange={[12, 48]}
+            maxContentWidth={maxWidth}
+            horizontalPadding={horizontalPadding}
+            onBackPress={handleBack}
+          />
+        );
+      })()
+    : null;
+
   return (
-    <Screen width="form" scroll={false} padded={false}>
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      {collapsibleHeaderNode}
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}
       >
-        <ScrollView
+        <ScrollContainer
+          style={[
+            styles.flex,
+            isWeb ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle) : null,
+          ]}
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          contentContainerStyle={[styles.content, { padding: spacing.lg, paddingBottom: spacing['4xl'] }]}
+          onScroll={
+            hasNativeAnimated && Animated?.event
+              ? Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+                  useNativeDriver: !isWeb,
+                })
+              : undefined
+          }
+          scrollEventThrottle={16}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingHorizontal: horizontalPadding,
+              paddingTop: layout.overlayHeaderTopPadding,
+              paddingBottom: layout.stickyFooterScrollBottomPadding,
+            },
+          ]}
         >
-          {/* Banner */}
-          <View style={[styles.headerBanner, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder, borderRadius: radii.xl, padding: spacing.lg, gap: spacing.xs, marginBottom: spacing.lg }]}>
-            <ThemedText variant="captionBold" color="primary">PHILHEALTH YAKAP • EKONSULTA</ThemedText>
-            <ThemedText variant="h2">Non-Communicable Disease (NCD) Risk Assessment</ThemedText>
-            <ThemedText variant="body" color="textSecondary">
-              Standardized 24-item survey aligned with DOH PhilPEN and PhilHealth YAKAP 2.0 (PCAPI) specification. Your answers establish clinical risk stratification and streamline preventive care consultations.
-            </ThemedText>
-          </View>
-
-          {/* Section 1: Tobacco Use (Q1–Q4) */}
-          <ProfileSectionHeader
-            title="Section 1: Tobacco & Smoking"
-            description="Assessing current, past, and secondhand tobacco exposure."
-          />
-          {renderYnQuestion(1, 'Do you currently smoke tobacco products (cigarettes, cigars, pipe)?', 'qid1Yn')}
-          {renderYnQuestion(2, 'Did you use tobacco products in the past? (Former smoker)', 'qid2Yn')}
-          {renderYnQuestion(3, 'Are you regularly exposed to secondhand smoke at home or work?', 'qid3Yn')}
-          {renderYnQuestion(4, 'Have you tried quitting smoking in the past 12 months?', 'qid4Yn')}
-
-          {/* Section 2: Alcohol Consumption (Q5–Q8) */}
-          <ProfileSectionHeader
-            title="Section 2: Alcohol Consumption"
-            description="Frequency and patterns of alcohol use (AUDIT-aligned)."
-          />
-          {/* Q5: 3-Way Choice (Y/N/X) */}
-          <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-            <View style={[styles.qHeader, { gap: spacing.sm }]}>
-              <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-                <ThemedText variant="captionBold" color="onPrimary">Q5</ThemedText>
-              </View>
-              <ThemedText variant="bodyBold" style={{ flex: 1 }}>
-                How often do you consume alcoholic beverages?
+          {ambientBackdropNode}
+          <View style={[styles.maxContainer, { maxWidth, gap: spacing.xl }]}>
+            {/* Open-Canvas Editorial Hero */}
+            <View style={{ gap: spacing.xs }}>
+              <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+                PHILHEALTH YAKAP · EKONSULTA
+              </ThemedText>
+              <ThemedText variant="h1" color="text" style={editorialType.hero}>
+                NCD Risk Profile
+              </ThemedText>
+              <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+                Standardized 24-item survey aligned with DOH PhilPEN and PhilHealth YAKAP 2.0 (PCAPI) specification for preventive care risk stratification.
               </ThemedText>
             </View>
-            <ThemedText variant="small" color="textMuted" style={{ marginTop: -spacing.xs }}>
-              Regular = 2+ times/week • Occasionally = Monthly or less • Never
-            </ThemedText>
-            <View style={[styles.ynButtonGroup, { gap: spacing.sm }]}>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid5Ynx === 'Y' ? colors.warning : colors.border,
-                    backgroundColor: form.qid5Ynx === 'Y' ? colors.warningBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid5Ynx', form.qid5Ynx === 'Y' ? null : 'Y')}
-              >
-                <ThemedText
-                  variant="bodyBold"
-                  style={{ color: form.qid5Ynx === 'Y' ? colors.warningText : colors.text }}
-                >
-                  Regular (2+/wk)
+
+            {/* Completion Progress Strip */}
+            <View
+              style={[
+                styles.progressStrip,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderRadius: radii.xl,
+                  padding: spacing.lg,
+                  gap: spacing.sm,
+                },
+              ]}
+            >
+              <View style={styles.progressHeader}>
+                <ThemedText variant="small" color="text" style={editorialType.rowTitle}>
+                  Survey Completion
                 </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid5Ynx === 'N' ? colors.info : colors.border,
-                    backgroundColor: form.qid5Ynx === 'N' ? colors.infoBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid5Ynx', form.qid5Ynx === 'N' ? null : 'N')}
-              >
-                <ThemedText
-                  variant="bodyBold"
-                  style={{ color: form.qid5Ynx === 'N' ? colors.infoText : colors.text }}
-                >
-                  Occasionally
+                <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                  {answeredCount} of 24 answered
                 </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid5Ynx === 'X' ? colors.success : colors.border,
-                    backgroundColor: form.qid5Ynx === 'X' ? colors.successBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid5Ynx', form.qid5Ynx === 'X' ? null : 'X')}
-              >
-                <ThemedText
-                  variant="bodyBold"
-                  style={{ color: form.qid5Ynx === 'X' ? colors.successText : colors.text }}
-                >
-                  Never
-                </ThemedText>
-              </Pressable>
-            </View>
-          </View>
-
-          {renderYnQuestion(6, 'Do you consume 5 or more standard alcoholic drinks on a single occasion?', 'qid6Yn', 'Binge drinking screening')}
-          {renderYnQuestion(7, 'Has a relative, friend, or healthcare worker expressed concern about your drinking?', 'qid7Yn')}
-          {renderYnQuestion(8, 'Have you failed to do what was normally expected of you because of drinking?', 'qid8Yn')}
-
-          {/* Section 3: Nutrition & Diet (Q9–Q12) */}
-          <ProfileSectionHeader
-            title="Section 3: Diet & Nutrition"
-            description="Evaluation of dietary habits, salt, sugar, and fat intake."
-          />
-          {renderYnQuestion(9, 'Do you eat at least 3 to 5 servings of vegetables and fruits daily?', 'qid9Yn')}
-          {renderYnQuestion(10, 'Do you regularly eat high-fat, deep-fried foods, or processed meats?', 'qid10Yn')}
-          {renderYnQuestion(11, 'Do you frequently add table salt, soy sauce, or patis to meals?', 'qid11Yn')}
-          {renderYnQuestion(12, 'Do you drink sugary beverages (soda, sweet tea, energy drinks) daily?', 'qid12Yn')}
-
-          {/* Section 4: Physical Activity (Q13–Q16) */}
-          <ProfileSectionHeader
-            title="Section 4: Physical Activity"
-            description="Assessment of aerobic activity and sedentary lifestyle."
-          />
-          {renderYnQuestion(13, 'Do you engage in at least 150 minutes of moderate-intensity activity weekly?', 'qid13Yn', 'e.g. brisk walking, cycling, jogging')}
-          {renderYnQuestion(14, 'Do you spend 3 or more continuous hours sitting or reclining each day?', 'qid14Yn')}
-          {renderYnQuestion(15, 'Does your work or daily routine involve vigorous physical labor?', 'qid15Yn')}
-          {renderYnQuestion(16, 'Do you walk or bicycle for at least 10 minutes continuously to travel?', 'qid16Yn')}
-
-          {/* Section 5: Cardiovascular Risk Score (Q17) */}
-          <ProfileSectionHeader
-            title="Section 5: WHO/ISH Cardiovascular Risk"
-            description="10-year risk prediction of fatal or non-fatal CVD events."
-          />
-          <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-            <View style={[styles.qHeader, { gap: spacing.sm }]}>
-              <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-                <ThemedText variant="captionBold" color="onPrimary">Q17</ThemedText>
               </View>
-              <ThemedText variant="bodyBold" style={{ flex: 1 }}>
+              <ProgressBar
+                value={answeredCount / 24}
+                tone={answeredCount === 24 ? 'success' : 'primary'}
+                label={`${answeredCount} of 24 items answered`}
+                trackColor={colors.surfaceMuted}
+              />
+            </View>
+
+            {/* Section 1: Tobacco Use (Q1–Q4) */}
+            {renderSectionHeader(
+              'SECTION 1',
+              'Tobacco & Smoking',
+              'Assessing current, past, and secondhand tobacco exposure.',
+            )}
+            <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+              {renderYnQuestion(1, 'Do you currently smoke tobacco products (cigarettes, cigars, pipe)?', 'qid1Yn')}
+              {renderYnQuestion(2, 'Did you use tobacco products in the past? (Former smoker)', 'qid2Yn')}
+              {renderYnQuestion(3, 'Are you regularly exposed to secondhand smoke at home or work?', 'qid3Yn')}
+              {renderYnQuestion(4, 'Have you tried quitting smoking in the past 12 months?', 'qid4Yn')}
+            </View>
+
+            {/* Section 2: Alcohol Consumption (Q5–Q8) */}
+            {renderSectionHeader(
+              'SECTION 2',
+              'Alcohol Consumption',
+              'Frequency and patterns of alcohol use (AUDIT-aligned).',
+            )}
+            <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+              {/* Q5: 3-Way Choice (Y/N/X) */}
+              <View
+                style={[
+                  styles.questionCard,
+                  cardWidthStyle,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderRadius: radii.xl,
+                    padding: spacing.lg,
+                    gap: spacing.sm,
+                  },
+                ]}
+              >
+                <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+                  QUESTION 5
+                </ThemedText>
+                <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+                  How often do you consume alcoholic beverages?
+                </ThemedText>
+                <ThemedText variant="small" color="textMuted" style={editorialType.metricLabel}>
+                  Regular = 2+ times/week · Occasionally = Monthly or less · Never
+                </ThemedText>
+                <View style={[styles.ynButtonGroup, { gap: spacing.xs }]}>
+                  <Pressable
+                    style={[
+                      styles.ynButton,
+                      {
+                        borderRadius: radii.full,
+                        paddingVertical: spacing.sm,
+                        backgroundColor: form.qid5Ynx === 'Y' ? colors.warningBg : colors.card,
+                      },
+                    ]}
+                    onPress={() => updateField('qid5Ynx', form.qid5Ynx === 'Y' ? null : 'Y')}
+                    accessibilityRole="button"
+                  >
+                    <ThemedText
+                      variant="small"
+                      style={[
+                        editorialType.actionLabel,
+                        { color: form.qid5Ynx === 'Y' ? colors.warningText : colors.textSecondary },
+                      ]}
+                    >
+                      Regular (2+/wk)
+                    </ThemedText>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.ynButton,
+                      {
+                        borderRadius: radii.full,
+                        paddingVertical: spacing.sm,
+                        backgroundColor: form.qid5Ynx === 'N' ? colors.infoBg : colors.card,
+                      },
+                    ]}
+                    onPress={() => updateField('qid5Ynx', form.qid5Ynx === 'N' ? null : 'N')}
+                    accessibilityRole="button"
+                  >
+                    <ThemedText
+                      variant="small"
+                      style={[
+                        editorialType.actionLabel,
+                        { color: form.qid5Ynx === 'N' ? colors.infoText : colors.textSecondary },
+                      ]}
+                    >
+                      Occasionally
+                    </ThemedText>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.ynButton,
+                      {
+                        borderRadius: radii.full,
+                        paddingVertical: spacing.sm,
+                        backgroundColor: form.qid5Ynx === 'X' ? colors.successBg : colors.card,
+                      },
+                    ]}
+                    onPress={() => updateField('qid5Ynx', form.qid5Ynx === 'X' ? null : 'X')}
+                    accessibilityRole="button"
+                  >
+                    <ThemedText
+                      variant="small"
+                      style={[
+                        editorialType.actionLabel,
+                        { color: form.qid5Ynx === 'X' ? colors.successText : colors.textSecondary },
+                      ]}
+                    >
+                      Never
+                    </ThemedText>
+                  </Pressable>
+                </View>
+              </View>
+
+              {renderYnQuestion(6, 'Do you consume 5 or more standard alcoholic drinks on a single occasion?', 'qid6Yn', 'Binge drinking screening')}
+              {renderYnQuestion(7, 'Has a relative, friend, or healthcare worker expressed concern about your drinking?', 'qid7Yn')}
+              {renderYnQuestion(8, 'Have you failed to do what was normally expected of you because of drinking?', 'qid8Yn')}
+            </View>
+
+            {/* Section 3: Nutrition & Diet (Q9–Q12) */}
+            {renderSectionHeader(
+              'SECTION 3',
+              'Diet & Nutrition',
+              'Evaluation of dietary habits, salt, sugar, and fat intake.',
+            )}
+            <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+              {renderYnQuestion(9, 'Do you eat at least 3 to 5 servings of vegetables and fruits daily?', 'qid9Yn')}
+              {renderYnQuestion(10, 'Do you regularly eat high-fat, deep-fried foods, or processed meats?', 'qid10Yn')}
+              {renderYnQuestion(11, 'Do you frequently add table salt, soy sauce, or patis to meals?', 'qid11Yn')}
+              {renderYnQuestion(12, 'Do you drink sugary beverages (soda, sweet tea, energy drinks) daily?', 'qid12Yn')}
+            </View>
+
+            {/* Section 4: Physical Activity (Q13–Q16) */}
+            {renderSectionHeader(
+              'SECTION 4',
+              'Physical Activity',
+              'Assessment of aerobic activity and sedentary lifestyle.',
+            )}
+            <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+              {renderYnQuestion(13, 'Do you engage in at least 150 minutes of moderate-intensity activity weekly?', 'qid13Yn', 'e.g. brisk walking, cycling, jogging')}
+              {renderYnQuestion(14, 'Do you spend 3 or more continuous hours sitting or reclining each day?', 'qid14Yn')}
+              {renderYnQuestion(15, 'Does your work or daily routine involve vigorous physical labor?', 'qid15Yn')}
+              {renderYnQuestion(16, 'Do you walk or bicycle for at least 10 minutes continuously to travel?', 'qid16Yn')}
+            </View>
+
+            {/* Section 5: Cardiovascular Risk Score (Q17) */}
+            {renderSectionHeader(
+              'SECTION 5',
+              'WHO/ISH Cardiovascular Risk',
+              '10-year risk prediction of fatal or non-fatal CVD events.',
+            )}
+            <View
+              style={[
+                styles.questionCard,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderRadius: radii.xl,
+                  padding: spacing.lg,
+                  gap: spacing.sm,
+                },
+              ]}
+            >
+              <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+                QUESTION 17
+              </ThemedText>
+              <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
                 WHO/ISH 10-Year CVD Risk Prediction Score
               </ThemedText>
-            </View>
-            <ThemedText variant="small" color="textMuted" style={{ marginTop: -spacing.xs }}>
-              Computed by your clinic provider based on age, gender, blood pressure, smoking, and blood sugar.
-            </ThemedText>
-
-            <Pressable
-              style={[styles.pickerTrigger, { borderColor: colors.border, backgroundColor: colors.background, borderRadius: radii.md, paddingHorizontal: spacing.md, paddingVertical: spacing.md }]}
-              onPress={() => setShowQ17Modal(true)}
-            >
-              <ThemedText variant="body" color={form.qid17Abcde ? 'text' : 'textMuted'}>
-                {q17Options.find((o) => o.value === form.qid17Abcde)?.label ?? 'Select Risk Category (A – E)'}
+              <ThemedText variant="small" color="textMuted" style={editorialType.metricLabel}>
+                Computed by your clinic provider based on age, gender, blood pressure, smoking, and blood sugar.
               </ThemedText>
-              <AppIcon name="chevronDown" size={sizes.iconSm} color="textMuted" />
-            </Pressable>
-          </View>
 
-          {/* Section 6: Medical History & Symptoms (Q18, Q23, Q24) */}
-          <ProfileSectionHeader
-            title="Section 6: Medical & Family History"
-            description="Pre-existing diagnoses and genetic pre-dispositions."
-          />
-          {renderYnQuestion(18, 'Have you been diagnosed with hypertension or taking blood pressure medication?', 'qid18Yn')}
-          {renderYnQuestion(23, 'Have you been diagnosed with diabetes or taking diabetes medication?', 'qid23Yn')}
-          {renderYnQuestion(24, 'Do you have a family history of premature cardiovascular disease, stroke, or diabetes?', 'qid24Yn')}
-
-          {/* Section 7: Clinical Measurements & Lab Monitoring (Q19–Q22) */}
-          <ProfileSectionHeader
-            title="Section 7: Laboratory Checks & Biomarkers"
-            description="Diagnostic lab results recorded under PhilHealth YAKAP benefits."
-          />
-
-          {/* Q19: Fasting Blood Sugar */}
-          <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-            <View style={[styles.qHeader, { gap: spacing.sm }]}>
-              <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-                <ThemedText variant="captionBold" color="onPrimary">Q19</ThemedText>
-              </View>
-              <ThemedText variant="bodyBold" style={{ flex: 1 }}>
-                Has Fasting Blood Sugar (FBS) been tested?
-              </ThemedText>
-            </View>
-            <View style={[styles.ynButtonGroup, { gap: spacing.md }]}>
               <Pressable
                 style={[
-                  styles.ynButton,
+                  styles.pickerTrigger,
                   {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid19Yn === 'Y' ? colors.success : colors.border,
-                    backgroundColor: form.qid19Yn === 'Y' ? colors.successBg : colors.surfaceSubtle,
+                    backgroundColor: colors.card,
+                    borderRadius: radii.lg,
+                    paddingHorizontal: spacing.md,
+                    paddingVertical: spacing.md,
                   },
                 ]}
-                onPress={() => updateField('qid19Yn', form.qid19Yn === 'Y' ? null : 'Y')}
+                onPress={() => setShowQ17Modal(true)}
+                accessibilityRole="button"
               >
-                <ThemedText variant="bodyBold" style={{ color: form.qid19Yn === 'Y' ? colors.successText : colors.text }}>
-                  Tested
+                <ThemedText
+                  variant="body"
+                  color={form.qid17Abcde ? 'text' : 'textMuted'}
+                  style={editorialType.subtitle}
+                >
+                  {q17Options.find((o) => o.value === form.qid17Abcde)?.label ?? 'Select Risk Category (A – E)'}
                 </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid19Yn === 'N' ? colors.emergency : colors.border,
-                    backgroundColor: form.qid19Yn === 'N' ? colors.emergencyBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid19Yn', form.qid19Yn === 'N' ? null : 'N')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid19Yn === 'N' ? colors.emergencyText : colors.text }}>
-                  Not Tested
-                </ThemedText>
+                <AppIcon name="chevronDown" size={sizes.iconSm} color="textMuted" />
               </Pressable>
             </View>
 
-            {form.qid19Yn === 'Y' && (
-              <View style={[styles.labSubFields, { marginTop: spacing.sm, gap: spacing.sm }]}>
-                <ProfileFormGrid>
-                  <ProfileFormField
-                    label="FBS Value (mg/dL)"
-                    value={form.qid19FbsMgdl}
-                    onChangeText={handleFbsMgdlChange}
-                    keyboardType="numeric"
-                    placeholder="e.g. 95.0"
-                  />
-                  <ProfileFormField
-                    label="FBS Value (mmol/L) (Auto-computed)"
-                    value={form.qid19FbsMmol}
-                    onChangeText={(val) => updateField('qid19FbsMmol', val)}
-                    keyboardType="numeric"
-                    placeholder="e.g. 5.27"
-                  />
-                </ProfileFormGrid>
-                <ProfileDatePicker
-                  label="FBS Test Date"
-                  value={form.qid19FbsDate}
-                  onChange={(val) => updateField('qid19FbsDate', val)}
-                />
-              </View>
+            {/* Section 6: Medical History & Symptoms (Q18, Q23, Q24) */}
+            {renderSectionHeader(
+              'SECTION 6',
+              'Medical & Family History',
+              'Pre-existing diagnoses and genetic predispositions.',
             )}
-          </View>
-
-          {/* Q20: Total Cholesterol */}
-          <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-            <View style={[styles.qHeader, { gap: spacing.sm }]}>
-              <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-                <ThemedText variant="captionBold" color="onPrimary">Q20</ThemedText>
-              </View>
-              <ThemedText variant="bodyBold" style={{ flex: 1 }}>
-                Has Total Cholesterol been tested?
-              </ThemedText>
-            </View>
-            <View style={[styles.ynButtonGroup, { gap: spacing.md }]}>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid20Yn === 'Y' ? colors.success : colors.border,
-                    backgroundColor: form.qid20Yn === 'Y' ? colors.successBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid20Yn', form.qid20Yn === 'Y' ? null : 'Y')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid20Yn === 'Y' ? colors.successText : colors.text }}>
-                  Tested
-                </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid20Yn === 'N' ? colors.emergency : colors.border,
-                    backgroundColor: form.qid20Yn === 'N' ? colors.emergencyBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid20Yn', form.qid20Yn === 'N' ? null : 'N')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid20Yn === 'N' ? colors.emergencyText : colors.text }}>
-                  Not Tested
-                </ThemedText>
-              </Pressable>
+            <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+              {renderYnQuestion(18, 'Have you been diagnosed with hypertension or taking blood pressure medication?', 'qid18Yn')}
+              {renderYnQuestion(23, 'Have you been diagnosed with diabetes or taking diabetes medication?', 'qid23Yn')}
+              {renderYnQuestion(24, 'Do you have a family history of premature cardiovascular disease, stroke, or diabetes?', 'qid24Yn')}
             </View>
 
-            {form.qid20Yn === 'Y' && (
-              <View style={[styles.labSubFields, { marginTop: spacing.sm, gap: spacing.sm }]}>
-                <ProfileFormGrid>
-                  <ProfileFormField
-                    label="Cholesterol Value (mg/dL)"
-                    value={form.qid20CholeVal}
-                    onChangeText={(val) => updateField('qid20CholeVal', val)}
-                    keyboardType="numeric"
-                    placeholder="e.g. 185.0"
-                  />
-                  <ProfileDatePicker
-                    label="Cholesterol Test Date"
-                    value={form.qid20CholeDate}
-                    onChange={(val) => updateField('qid20CholeDate', val)}
-                  />
-                </ProfileFormGrid>
-              </View>
+            {/* Section 7: Clinical Measurements & Lab Monitoring (Q19–Q22) */}
+            {renderSectionHeader(
+              'SECTION 7',
+              'Laboratory Checks & Biomarkers',
+              'Diagnostic lab results recorded under PhilHealth YAKAP benefits.',
             )}
+            <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+              {renderYnQuestion(
+                19,
+                'Has Fasting Blood Sugar (FBS) been tested?',
+                'qid19Yn',
+                undefined,
+                'Tested',
+                'Not Tested',
+                form.qid19Yn === 'Y' ? (
+                  <View style={[styles.labSubFields, { marginTop: spacing.xs, gap: spacing.sm }]}>
+                    <ProfileFormGrid>
+                      <ProfileFormField
+                        label="FBS Value (mg/dL)"
+                        value={form.qid19FbsMgdl}
+                        onChangeText={handleFbsMgdlChange}
+                        keyboardType="numeric"
+                        placeholder="e.g. 95.0"
+                      />
+                      <ProfileFormField
+                        label="FBS Value (mmol/L) (Auto-computed)"
+                        value={form.qid19FbsMmol}
+                        onChangeText={(val) => updateField('qid19FbsMmol', val)}
+                        keyboardType="numeric"
+                        placeholder="e.g. 5.27"
+                      />
+                    </ProfileFormGrid>
+                    <ProfileDatePicker
+                      label="FBS Test Date"
+                      value={form.qid19FbsDate}
+                      onChange={(val) => updateField('qid19FbsDate', val)}
+                    />
+                  </View>
+                ) : null,
+              )}
+
+              {renderYnQuestion(
+                20,
+                'Has Total Cholesterol been tested?',
+                'qid20Yn',
+                undefined,
+                'Tested',
+                'Not Tested',
+                form.qid20Yn === 'Y' ? (
+                  <View style={[styles.labSubFields, { marginTop: spacing.xs, gap: spacing.sm }]}>
+                    <ProfileFormGrid>
+                      <ProfileFormField
+                        label="Cholesterol Value (mg/dL)"
+                        value={form.qid20CholeVal}
+                        onChangeText={(val) => updateField('qid20CholeVal', val)}
+                        keyboardType="numeric"
+                        placeholder="e.g. 185.0"
+                      />
+                      <ProfileDatePicker
+                        label="Cholesterol Test Date"
+                        value={form.qid20CholeDate}
+                        onChange={(val) => updateField('qid20CholeDate', val)}
+                      />
+                    </ProfileFormGrid>
+                  </View>
+                ) : null,
+              )}
+
+              {renderYnQuestion(
+                21,
+                'Has Urine Ketones test been performed?',
+                'qid21Yn',
+                undefined,
+                'Tested',
+                'Not Tested',
+                form.qid21Yn === 'Y' ? (
+                  <View style={[styles.labSubFields, { marginTop: spacing.xs, gap: spacing.sm }]}>
+                    <ProfileFormGrid>
+                      <ProfileFormField
+                        label="Ketones Value (mg/dL or Scale 0–4)"
+                        value={form.qid21KetonVal}
+                        onChangeText={(val) => updateField('qid21KetonVal', val)}
+                        keyboardType="numeric"
+                        placeholder="e.g. 0 (Negative)"
+                      />
+                      <ProfileDatePicker
+                        label="Ketones Test Date"
+                        value={form.qid21KetonDate}
+                        onChange={(val) => updateField('qid21KetonDate', val)}
+                      />
+                    </ProfileFormGrid>
+                  </View>
+                ) : null,
+              )}
+
+              {renderYnQuestion(
+                22,
+                'Has Urine Protein (Albumin) test been performed?',
+                'qid22Yn',
+                undefined,
+                'Tested',
+                'Not Tested',
+                form.qid22Yn === 'Y' ? (
+                  <View style={[styles.labSubFields, { marginTop: spacing.xs, gap: spacing.sm }]}>
+                    <ProfileFormGrid>
+                      <ProfileFormField
+                        label="Protein Value (mg/dL or Scale 0–4)"
+                        value={form.qid22ProteinVal}
+                        onChangeText={(val) => updateField('qid22ProteinVal', val)}
+                        keyboardType="numeric"
+                        placeholder="e.g. 0 (Negative)"
+                      />
+                      <ProfileDatePicker
+                        label="Protein Test Date"
+                        value={form.qid22ProteinDate}
+                        onChange={(val) => updateField('qid22ProteinDate', val)}
+                      />
+                    </ProfileFormGrid>
+                  </View>
+                ) : null,
+              )}
+            </View>
           </View>
-
-          {/* Q21: Urine Ketones */}
-          <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-            <View style={[styles.qHeader, { gap: spacing.sm }]}>
-              <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-                <ThemedText variant="captionBold" color="onPrimary">Q21</ThemedText>
-              </View>
-              <ThemedText variant="bodyBold" style={{ flex: 1 }}>
-                Has Urine Ketones test been performed?
-              </ThemedText>
-            </View>
-            <View style={[styles.ynButtonGroup, { gap: spacing.md }]}>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid21Yn === 'Y' ? colors.success : colors.border,
-                    backgroundColor: form.qid21Yn === 'Y' ? colors.successBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid21Yn', form.qid21Yn === 'Y' ? null : 'Y')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid21Yn === 'Y' ? colors.successText : colors.text }}>
-                  Tested
-                </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid21Yn === 'N' ? colors.emergency : colors.border,
-                    backgroundColor: form.qid21Yn === 'N' ? colors.emergencyBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid21Yn', form.qid21Yn === 'N' ? null : 'N')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid21Yn === 'N' ? colors.emergencyText : colors.text }}>
-                  Not Tested
-                </ThemedText>
-              </Pressable>
-            </View>
-
-            {form.qid21Yn === 'Y' && (
-              <View style={[styles.labSubFields, { marginTop: spacing.sm, gap: spacing.sm }]}>
-                <ProfileFormGrid>
-                  <ProfileFormField
-                    label="Ketones Value (mg/dL or Scale 0–4)"
-                    value={form.qid21KetonVal}
-                    onChangeText={(val) => updateField('qid21KetonVal', val)}
-                    keyboardType="numeric"
-                    placeholder="e.g. 0 (Negative)"
-                  />
-                  <ProfileDatePicker
-                    label="Ketones Test Date"
-                    value={form.qid21KetonDate}
-                    onChange={(val) => updateField('qid21KetonDate', val)}
-                  />
-                </ProfileFormGrid>
-              </View>
-            )}
-          </View>
-
-          {/* Q22: Urine Protein */}
-          <View style={[styles.questionCard, { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm }]}>
-            <View style={[styles.qHeader, { gap: spacing.sm }]}>
-              <View style={[styles.qBadge, { backgroundColor: colors.primary, borderRadius: radii.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 }]}>
-                <ThemedText variant="captionBold" color="onPrimary">Q22</ThemedText>
-              </View>
-              <ThemedText variant="bodyBold" style={{ flex: 1 }}>
-                Has Urine Protein (Albumin) test been performed?
-              </ThemedText>
-            </View>
-            <View style={[styles.ynButtonGroup, { gap: spacing.md }]}>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid22Yn === 'Y' ? colors.success : colors.border,
-                    backgroundColor: form.qid22Yn === 'Y' ? colors.successBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid22Yn', form.qid22Yn === 'Y' ? null : 'Y')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid22Yn === 'Y' ? colors.successText : colors.text }}>
-                  Tested
-                </ThemedText>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.ynButton,
-                  {
-                    borderRadius: radii.md,
-                    paddingVertical: spacing.sm,
-                    borderColor: form.qid22Yn === 'N' ? colors.emergency : colors.border,
-                    backgroundColor: form.qid22Yn === 'N' ? colors.emergencyBg : colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => updateField('qid22Yn', form.qid22Yn === 'N' ? null : 'N')}
-              >
-                <ThemedText variant="bodyBold" style={{ color: form.qid22Yn === 'N' ? colors.emergencyText : colors.text }}>
-                  Not Tested
-                </ThemedText>
-              </Pressable>
-            </View>
-
-            {form.qid22Yn === 'Y' && (
-              <View style={[styles.labSubFields, { marginTop: spacing.sm, gap: spacing.sm }]}>
-                <ProfileFormGrid>
-                  <ProfileFormField
-                    label="Protein Value (mg/dL or Scale 0–4)"
-                    value={form.qid22ProteinVal}
-                    onChangeText={(val) => updateField('qid22ProteinVal', val)}
-                    keyboardType="numeric"
-                    placeholder="e.g. 0 (Negative)"
-                  />
-                  <ProfileDatePicker
-                    label="Protein Test Date"
-                    value={form.qid22ProteinDate}
-                    onChange={(val) => updateField('qid22ProteinDate', val)}
-                  />
-                </ProfileFormGrid>
-              </View>
-            )}
-          </View>
-        </ScrollView>
+        </ScrollContainer>
 
         {/* Save Bar */}
         <ProfileSaveBar
@@ -805,35 +912,51 @@ export default function NcdQuestionnaireScreen() {
           onClose={() => setShowQ17Modal(false)}
         />
       </KeyboardAvoidingView>
-    </Screen>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    width: '100%',
+    position: 'relative',
+  },
   flex: { flex: 1 },
-  content: {},
-  headerBanner: {
-    borderWidth: StyleSheet.hairlineWidth,
+  scrollContent: {
+    width: '100%',
+    alignItems: 'center',
   },
-  questionCard: {
-    borderWidth: StyleSheet.hairlineWidth,
+  maxContainer: {
+    width: '100%',
   },
-  qHeader: {
+  progressStrip: {},
+  progressHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
-  qBadge: {},
+  sectionHeader: {},
+  cardsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  cardDesktop: {
+    width: '48.8%',
+  },
+  cardCompact: {
+    width: '100%',
+  },
+  questionCard: {},
   ynButtonGroup: {
     flexDirection: 'row',
   },
   ynButton: {
     flex: 1,
-    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pickerTrigger: {
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',

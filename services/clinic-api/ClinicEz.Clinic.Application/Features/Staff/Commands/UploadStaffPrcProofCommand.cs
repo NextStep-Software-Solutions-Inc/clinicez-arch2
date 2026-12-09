@@ -65,7 +65,7 @@ public sealed class UploadStaffPrcProofCommandHandler : IRequestHandler<UploadSt
 
     public async Task<EvidenceProofUploadResultDto> Handle(UploadStaffPrcProofCommand request, CancellationToken ct)
     {
-        var ext = VerificationEvidenceHelper.ValidateAndResolveExtension(
+        _ = VerificationEvidenceHelper.ValidateAndResolveExtension(
             request.FileName,
             request.ContentType,
             request.FileBytes?.LongLength ?? request.FileSizeBytes);
@@ -88,7 +88,7 @@ public sealed class UploadStaffPrcProofCommandHandler : IRequestHandler<UploadSt
             throw new ValidationException("PRC proof documents can only be uploaded for Doctors and Nurses.");
         }
 
-        var rawKey = $"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/verification/prc/{staff.Id:D}/{Guid.NewGuid():N}{ext}";
+        var rawKey = $"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/verification/prc/{staff.Id:D}/{Guid.NewGuid():N}.cez";
         var storedKey = await VerificationEvidenceHelper.StoreEncryptedEvidenceAsync(
             _storageService,
             _encryptionService,

@@ -1,4 +1,4 @@
-import { describe, test, expect, mock } from "bun:test";
+import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 import React from "react";
 import * as fs from "fs";
 import * as path from "path";
@@ -15,6 +15,19 @@ import { verifyGuestTeleconsult } from "../src/services/guestTeleconsult.service
 import { renderToString } from "react-dom/server";
 
 describe("Milestone M7 Challenger 2: Adversarial Portal Web Guest Teleconsult Checks", () => {
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
+
+  afterEach(() => {
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
+  });
   describe("Adversarial Check 1: 5-Attempt Protection & HTTP 423 Lockout", () => {
     test("relays HTTP 423 from portal-api with client IP forwarding", async () => {
       const originalFetch = globalThis.fetch;

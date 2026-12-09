@@ -89,13 +89,9 @@ export interface WebCallWaitingRoomProps {
   clinicianName: string;
   clinicName?: string;
   scheduledTime: string;
-  paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt';
-  paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
-  hasActiveYakapEnlistment?: boolean;
-  isYakapExempt?: boolean;
-  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => Promise<void>;
-  onStaffPaymentOverride?: (reasonNote: string) => Promise<void>;
-  onEmergencyPaymentOverride?: (reason: string) => Promise<void>;
+  paymentPolicy: 'Prepaid' | 'Postpaid';
+  paymentStatus: 'Unpaid' | 'Paid' | 'Overridden';
+  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid') => Promise<void>;
   isReadyToAdmit: boolean;
   recordingConsentStatus: 'Pending' | 'Approved' | 'Rejected' | 'Disabled';
   onAdmitPatient?: () => Promise<void>;
@@ -111,6 +107,11 @@ export interface WebCallWaitingRoomProps {
   micBands?: readonly number[];
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
+  renderOrientationIcon?: (props?: {
+    color?: string;
+    size?: number;
+    orientation?: 'portrait' | 'landscape';
+  }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   /** Optional custom header slot rendered by the host app using its canonical branding & UI primitives. */
   renderHeader?: () => React.ReactNode;
@@ -118,7 +119,6 @@ export interface WebCallWaitingRoomProps {
   renderPatientVisitCard?: (context: {
     clinicianName: string;
     scheduledTime: string;
-    isPrepaidBlocked: boolean;
     isReadyToAdmit: boolean;
     videoServerUnavailable: boolean;
     isRetryingVideoServer: boolean;
@@ -181,6 +181,11 @@ export interface WebCallStageProps {
   renderCustomVideoSurface?: (trackType: 'remote' | 'local') => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderParticipantsIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  renderOrientationIcon?: (props?: {
+    color?: string;
+    size?: number;
+    orientation?: 'portrait' | 'landscape';
+  }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   isParticipantsOpen?: boolean;
   onToggleParticipants?: () => void;

@@ -22,6 +22,13 @@ export function clinicApiUrl(path: string): string {
   return joinApiUrl(base, path);
 }
 
+/** Absolute `/api/v1/...` URL for a versioned clinic API endpoint (e.g. map tile proxy). Throws until configured. */
+export function clinicApiV1Url(path: string): string {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiError('Connect this device to your clinic server first.', 0);
+  return joinApiUrl(ensureApiPrefix(base), path);
+}
+
 export type ClinicRequestConfig = AxiosRequestConfig & { skipAuth?: boolean };
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean; skipAuth?: boolean };

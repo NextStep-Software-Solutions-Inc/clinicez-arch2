@@ -1,8 +1,11 @@
 import React, { memo, useMemo } from 'react';
-import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import ClinicEzMark from '../ui/ClinicEzMark';
+import BackButton from '../ui/BackButton';
 import { AppIcon } from '../ui/Icon';
+import { buildWebTooltipProps } from '../ui/textUtils';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { useScreenLayout } from '../../hooks/useScreenLayout';
 import {
   extractInitials,
   HEADER_REVEAL_SCROLL_END,
@@ -29,6 +32,8 @@ export interface HomeHeaderProps {
   maxContentWidth?: number;
   /** Optional horizontal padding override for responsive web viewports. */
   horizontalPadding?: number;
+  /** Defaults to true. Set false on >= 768px web where WebSidebar shows Notifications + Profile. */
+  showAccountActions?: boolean;
   onBackPress?: () => void;
   onBrandPress?: () => void;
   onNotificationsPress: () => void;
@@ -45,6 +50,7 @@ function HomeHeaderComponent({
   showBackButton = false,
   showBrand = true,
   alwaysShowTitle = false,
+  showAccountActions = true,
   centerSlot,
   maxContentWidth,
   horizontalPadding,
@@ -54,6 +60,7 @@ function HomeHeaderComponent({
   onAvatarPress,
 }: HomeHeaderProps) {
   const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
+  const layout = useScreenLayout();
 
   const titleOpacity = useMemo(
     () =>
@@ -75,16 +82,6 @@ function HomeHeaderComponent({
     [scrollY],
   );
 
-  const borderOpacity = useMemo(
-    () =>
-      scrollY.interpolate({
-        inputRange: [0, HEADER_REVEAL_SCROLL_START],
-        outputRange: [0, 1],
-        extrapolate: 'clamp',
-      }),
-    [scrollY],
-  );
-
   const initials = useMemo(() => extractInitials(fullName), [fullName]);
   const hasCenterSlot = Boolean(centerSlot);
 
@@ -94,8 +91,8 @@ function HomeHeaderComponent({
         styles.wrapper,
         {
           backgroundColor: colors.canvas,
-          paddingHorizontal: horizontalPadding ?? spacing.lg,
-          paddingVertical: alwaysShowTitle ? spacing.md : spacing.sm,
+          paddingHorizontal: horizontalPadding ?? layout.horizontalPadding,
+          paddingVertical: alwaysShowTitle ? spacing.sm + spacing.xxs : spacing.sm,
         },
       ]}
     >
@@ -109,27 +106,11 @@ function HomeHeaderComponent({
           <View
             style={[
               hasCenterSlot ? styles.leftClusterWithCenter : styles.leftCluster,
-              { gap: spacing.sm },
+              { gap: showBackButton && !showBrand ? spacing.md : spacing.sm },
             ]}
           >
             {showBackButton && onBackPress ? (
-              <Pressable
-                onPress={onBackPress}
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.backBtn,
-                  {
-                    borderRadius: radii.full,
-                    backgroundColor: colors.surface,
-                    borderColor: colors.borderSubtle,
-                    opacity: pressed ? 0.72 : 1,
-                  },
-                ]}
-              >
-                <AppIcon name="chevronLeft" size={18} color={colors.navyText} />
-              </Pressable>
+              <BackButton onPress={onBackPress} />
             ) : null}
 
             {showBrand ? (
@@ -186,78 +167,110 @@ function HomeHeaderComponent({
           >
             {centerSlot ? <View style={styles.centerSlotWrap}>{centerSlot}</View> : null}
 
-            <View style={[styles.rightCluster, { gap: spacing.md }]}>
-              <Pressable
-                onPress={onNotificationsPress}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'
-                }
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.bellButton,
-                  {
-                    borderRadius: radii.full,
-                    opacity: pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <AppIcon name="notifications" size={22} color={colors.navyText} />
-                {unreadCount > 0 ? (
-                  <View
-                    style={[
-                      styles.unreadDot,
-                      {
-                        backgroundColor: colors.primary,
-                        borderColor: colors.canvas,
-                        borderRadius: radii.full,
-                      },
-                    ]}
-                  />
-                ) : null}
-              </Pressable>
+            {showAccountActions ? (
+              <View style={[styles.rightCluster, { gap: spacing.md }]}>
+                <Pressable
+                  onPress={onNotificationsPress}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'
+                  }
+                  hitSlop={8}
+                  {...buildWebTooltipProps({
+                    slot: 'icon-button',
+                    tooltipText: unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications',
+                    triggerMode: 'always',
+                    placement: 'bottom',
+                  })}
+                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => [
+                    styles.bellButton,
+                    {
+                      borderRadius: radii.full,
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                    hovered ? { backgroundColor: colors.surfaceTint } : null,
+                    Platform.OS === 'web'
+                      ? ({
+                          cursor: 'pointer',
+                          transition: 'background-color 120ms ease, opacity 120ms ease',
+                        } as unknown as ViewStyle)
+                      : null,
+                    Platform.OS === 'web' && focused
+                      ? ({
+                          outlineColor: colors.borderFocus,
+                          outlineWidth: 2,
+                          outlineOffset: 2,
+                          outlineStyle: 'solid',
+                        } as unknown as ViewStyle)
+                      : null,
+                  ]}
+                >
+                  <AppIcon name="notifications" size={22} color={colors.navyText} />
+                  {unreadCount > 0 ? (
+                    <View
+                      style={[
+                        styles.unreadDot,
+                        {
+                          backgroundColor: colors.primary,
+                          borderColor: colors.canvas,
+                          borderRadius: radii.full,
+                        },
+                      ]}
+                    />
+                  ) : null}
+                </Pressable>
 
-              <Pressable
-                onPress={onAvatarPress}
-                accessibilityRole="button"
-                accessibilityLabel="Open profile"
-                hitSlop={6}
-                style={({ pressed }) => [
-                  styles.avatarButton,
-                  {
-                    borderRadius: radii.full,
-                    backgroundColor: colors.mintAvatarBg,
-                    borderColor: colors.borderSubtle,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}
-              >
-                {avatarUrl ? (
-                  <Image
-                    source={{ uri: avatarUrl }}
-                    style={[styles.avatarImage, { borderRadius: radii.full }]}
-                  />
-                ) : (
-                  <Text style={[typography.labelMd, { color: colors.mintAvatarText }]}>
-                    {initials}
-                  </Text>
-                )}
-              </Pressable>
-            </View>
+                <Pressable
+                  onPress={onAvatarPress}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open profile"
+                  hitSlop={6}
+                  {...buildWebTooltipProps({
+                    slot: 'icon-button',
+                    tooltipText: 'Open profile',
+                    triggerMode: 'always',
+                    placement: 'bottom',
+                  })}
+                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => [
+                    styles.avatarButton,
+                    {
+                      borderRadius: radii.full,
+                      backgroundColor: colors.mintAvatarBg,
+                      borderColor: hovered || focused ? colors.borderFocus : colors.borderSubtle,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                    Platform.OS === 'web'
+                      ? ({
+                          cursor: 'pointer',
+                          transition: 'border-color 120ms ease, opacity 120ms ease',
+                        } as unknown as ViewStyle)
+                      : null,
+                    Platform.OS === 'web' && focused
+                      ? ({
+                          outlineColor: colors.borderFocus,
+                          outlineWidth: 2,
+                          outlineOffset: 2,
+                          outlineStyle: 'solid',
+                        } as unknown as ViewStyle)
+                      : null,
+                  ]}
+                >
+                  {avatarUrl ? (
+                    <Image
+                      source={{ uri: avatarUrl }}
+                      style={[styles.avatarImage, { borderRadius: radii.full }]}
+                    />
+                  ) : (
+                    <Text style={[typography.labelMd, { color: colors.mintAvatarText }]}>
+                      {initials}
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         </View>
       </View>
-
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.bottomHairline,
-          {
-            backgroundColor: colors.border,
-            opacity: alwaysShowTitle ? 1 : borderOpacity,
-          },
-        ]}
-      />
     </View>
   );
 }
@@ -290,13 +303,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minWidth: 140,
     maxWidth: 300,
-  },
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   animatedTitleWrap: {
     flexShrink: 1,
@@ -346,13 +352,6 @@ const styles = StyleSheet.create({
   avatarImage: {
     width: 36,
     height: 36,
-  },
-  bottomHairline: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: StyleSheet.hairlineWidth,
   },
 });
 

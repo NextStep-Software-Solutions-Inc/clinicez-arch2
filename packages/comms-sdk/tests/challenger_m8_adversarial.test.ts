@@ -354,8 +354,8 @@ describe('Challenger M8.2: Comms SDK Adversarial Verification Suite', () => {
           scheduledTime: '10:00 AM',
           paymentPolicy: 'Prepaid',
           paymentStatus: 'Unpaid',
-          canAdmit: false,
           isLoading: true,
+          onAdmitPatient: async () => {},
           onEnterCall: () => {},
           onCancelCall: () => {}
         })
@@ -375,7 +375,7 @@ describe('Challenger M8.2: Comms SDK Adversarial Verification Suite', () => {
           scheduledTime: '10:00 AM',
           paymentPolicy: 'Prepaid',
           paymentStatus: 'Unpaid',
-          canAdmit: false,
+          onAdmitPatient: async () => {},
           onEnterCall: () => {},
           onCancelCall: () => {}
         })
@@ -384,7 +384,8 @@ describe('Challenger M8.2: Comms SDK Adversarial Verification Suite', () => {
       expect(contentText).not.toContain('Attending Clinician:');
       expect(contentText).not.toContain('Doctor / Clinician:');
       expect(contentText).toContain('Patient Maria');
-      expect(contentText).toContain('Payment Required Before Consultation');
+      expect(contentText).not.toContain('Payment Required Before Consultation');
+      expect(contentText).toContain('Admit Patient to Call');
       harnessContent.unmount();
     });
 
@@ -396,8 +397,8 @@ describe('Challenger M8.2: Comms SDK Adversarial Verification Suite', () => {
           patientName: 'Patient Maria',
           clinicianName: 'Dr. Clinician',
           scheduledTime: '10:00 AM',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           onEnterCall: () => {},
           onCancelCall: () => {}
         })
@@ -416,8 +417,8 @@ describe('Challenger M8.2: Comms SDK Adversarial Verification Suite', () => {
           patientName: 'Patient Maria',
           clinicianName: 'Dr. Clinician',
           scheduledTime: '10:00 AM',
-          paymentPolicy: 'Exempt',
-          paymentStatus: 'Exempt',
+          paymentPolicy: 'Postpaid',
+          paymentStatus: 'Unpaid',
           videoOrientation: 'landscape',
           onEnterCall: () => {},
           onCancelCall: () => {}

@@ -28,11 +28,9 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
         useCallSession('call-rapid-lifecycle-001', {
           isDoctor: true,
           initialPaymentState: {
-            policy: 'Exempt',
-            status: 'Exempt',
-            canAdmit: true,
-            isYakapExempt: true,
-            hasActiveYakapEnlistment: false
+            policy: 'Postpaid',
+            status: 'Unpaid',
+            canAdmit: true
           },
           onAdmitPatient: async () => {
             admitCallCount++;
@@ -82,7 +80,7 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
       expect(harness.result.current.callId).toBe('call-standalone-inmem');
       expect(harness.result.current.isWaitingRoom).toBe(true);
       expect(harness.result.current.isAdmitted).toBe(false);
-      expect(harness.result.current.paymentState.policy).toBe('Exempt');
+      expect(harness.result.current.paymentState.policy).toBe('Prepaid');
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
       // Admit patient in in-memory mode
@@ -128,11 +126,9 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
         useCallSession('call-unmount-cleanup', {
           isDoctor: true,
           initialPaymentState: {
-            policy: 'Exempt',
-            status: 'Exempt',
-            canAdmit: true,
-            isYakapExempt: true,
-            hasActiveYakapEnlistment: false
+            policy: 'Postpaid',
+            status: 'Unpaid',
+            canAdmit: true
           },
           onSegmentUploaded: async () => {
             segmentUploadCount++;
@@ -172,11 +168,9 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
           useCallSession('call-net-drop-123', {
             isDoctor: true,
             initialPaymentState: {
-              policy: 'Exempt',
-              status: 'Exempt',
-              canAdmit: true,
-              isYakapExempt: true,
-              hasActiveYakapEnlistment: false
+              policy: 'Postpaid',
+              status: 'Unpaid',
+              canAdmit: true
             }
           }),
         { contextValues }
@@ -374,10 +368,10 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
   });
 
   // =========================================================================
-  // ATTACK SURFACE 4: YAKAP STATUS IMMUTABILITY
+  // ATTACK SURFACE 4: NO PAYMENT GATING & NO YAKAP COUPLING
   // =========================================================================
-  describe('Attack Surface 4: YAKAP Status Immutability & Prepayment Gate Invariant', () => {
-    it('4.1 HasActiveYakapEnlistment=true with Prepaid Unpaid STRICTLY BLOCKS admission without auto-mutating policy', async () => {
+  describe('Attack Surface 4: Non-Gated Admission & Policy Consistency', () => {
+    it('4.1 Prepaid Unpaid allows direct admission without auto-mutating policy or YAKAP fields', async () => {
       let admitInvoked = false;
       const harness = createHookHarness(() =>
         useCallSession('call-yakap-block-001', {
@@ -385,9 +379,7 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false,
-            hasActiveYakapEnlistment: true // Active YAKAP enlistment present
+            canAdmit: true
           },
           onAdmitPatient: async () => {
             admitInvoked = true;
@@ -395,25 +387,20 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
         })
       );
 
-      // 1. Initial invariant verification
-      expect(harness.result.current.paymentState.hasActiveYakapEnlistment).toBe(true);
+      expect((harness.result.current.paymentState as Record<string, unknown>).hasActiveYakapEnlistment).toBeUndefined();
+      expect((harness.result.current.paymentState as Record<string, unknown>).isYakapExempt).toBeUndefined();
       expect(harness.result.current.paymentState.policy).toBe('Prepaid');
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
-      // 2. Admission WITHOUT emergency override MUST throw
-      expect(harness.result.current.admitPatient()).rejects.toThrow(
-        'Cannot admit patient: Prepaid consultation is unpaid.'
-      );
-      expect(admitInvoked).toBe(false);
-
-      // 3. Policy remains strictly Prepaid (never mutated automatically to Exempt)
+      await harness.result.current.admitPatient();
+      expect(admitInvoked).toBe(true);
+      expect(harness.result.current.isAdmitted).toBe(true);
       expect(harness.result.current.paymentState.policy).toBe('Prepaid');
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
 
       harness.unmount();
     });
 
-    it('4.2 YAKAP Patient Admission Unlocks ONLY via explicit staff policy switch or valid plain-note override', async () => {
+    it('4.2 Staff policy switch between Prepaid and Postpaid updates state cleanly while preserving direct admission', async () => {
       let policySwitchedTo: TeleconsultPaymentPolicy | undefined;
       let admittedOverride: EmergencyOverrideInput | undefined;
 
@@ -423,9 +410,7 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
           initialPaymentState: {
             policy: 'Prepaid',
             status: 'Unpaid',
-            canAdmit: false,
-            isYakapExempt: false,
-            hasActiveYakapEnlistment: true
+            canAdmit: true
           },
           onUpdatePaymentPolicy: async (policy) => {
             policySwitchedTo = policy;
@@ -436,25 +421,12 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
         })
       );
 
-      // 1. Invalid plain-note override (< 5 characters) MUST be rejected
-      expect(
-        harness.result.current.admitPatient({ reasonNote: 'bad' })
-      ).rejects.toThrow('Override reason note must be at least 5 characters.');
+      await harness.result.current.updatePaymentPolicy('Postpaid');
+      expect(policySwitchedTo).toBe('Postpaid');
+      expect(harness.result.current.paymentState.policy).toBe('Postpaid');
 
-      expect(
-        harness.result.current.admitPatient({ reasonNote: '   ' })
-      ).rejects.toThrow('Override reason note must be at least 5 characters.');
-
-      // 2. Valid plain-note override (>= 5 characters) succeeds
-      await harness.result.current.admitPatient({
-        reasonCode: 'STAFF_OVERRIDE',
-        reasonNote: 'Patient in acute distress, enrolled in YAKAP program'
-      });
-
-      expect(admittedOverride?.reasonNote).toBe(
-        'Patient in acute distress, enrolled in YAKAP program'
-      );
-      expect(harness.result.current.paymentState.status).toBe('Overridden');
+      await harness.result.current.admitPatient();
+      expect(admittedOverride).toBeUndefined();
       expect(harness.result.current.paymentState.canAdmit).toBe(true);
       expect(harness.result.current.isAdmitted).toBe(true);
 
@@ -488,15 +460,13 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
             initialPaymentState: {
               policy: 'Prepaid',
               status: 'Unpaid',
-              canAdmit: false,
-              isYakapExempt: false,
-              hasActiveYakapEnlistment: false
+              canAdmit: true
             }
           }),
         { contextValues }
       );
 
-      expect(harness.result.current.paymentState.canAdmit).toBe(false);
+      expect(harness.result.current.paymentState.canAdmit).toBe(true);
 
       // Concurrently update policy to Postpaid and receive SignalR payment cleared
       await Promise.all([
@@ -522,9 +492,7 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
           initialPaymentState: {
             policy: 'Postpaid',
             status: 'Paid',
-            canAdmit: true,
-            isYakapExempt: false,
-            hasActiveYakapEnlistment: false
+            canAdmit: true
           }
         })
       );
@@ -563,9 +531,7 @@ describe('Challenger M6.2: Comms SDK White-Box Adversarial Stress Suite', () => 
             initialPaymentState: {
               policy: 'Prepaid',
               status: 'Unpaid',
-              canAdmit: false,
-              isYakapExempt: false,
-              hasActiveYakapEnlistment: false
+              canAdmit: true
             }
           }),
         { contextValues }

@@ -16,6 +16,9 @@ import { mock } from 'bun:test';
 if (typeof (globalThis as Record<string, unknown>).__DEV__ === 'undefined') {
   (globalThis as Record<string, unknown>).__DEV__ = false;
 }
+if (!process.env.EXPO_PUBLIC_CLINIC_APP_SCHEME) {
+  process.env.EXPO_PUBLIC_CLINIC_APP_SCHEME = 'clinicez';
+}
 
 mock.module('react-native', () => ({
   Platform: {
@@ -31,6 +34,18 @@ mock.module('react-native', () => ({
     currentState: 'active',
     addEventListener: () => ({ remove: () => {} }),
   },
+  AccessibilityInfo: {
+    isReduceMotionEnabled: async () => false,
+    addEventListener: () => ({ remove: () => {} }),
+  },
+  Easing: {
+    out: (fn: unknown) => fn,
+    in: (fn: unknown) => fn,
+    inOut: (fn: unknown) => fn,
+    cubic: (t: number) => t,
+    quad: (t: number) => t,
+    linear: (t: number) => t,
+  },
   DeviceEventEmitter: {
     emit: () => {},
     addListener: () => ({ remove: () => {} }),
@@ -44,6 +59,20 @@ mock.module('react-native', () => ({
     addEventListener: () => ({ remove: () => {} }),
   },
   useWindowDimensions: () => ({ width: 1280, height: 800, scale: 1, fontScale: 1 }),
+  useColorScheme: () => 'light',
+  Animated: {
+    Value: class {
+      constructor(public _v = 0) {}
+      setValue(v: number) { this._v = v; }
+      stopAnimation() {}
+      interpolate() { return this._v; }
+    },
+    View: 'Animated.View',
+    loop: () => ({ start: () => {}, stop: () => {} }),
+    sequence: () => ({ start: () => {}, stop: () => {} }),
+    timing: () => ({ start: (cb?: () => void) => cb?.(), stop: () => {} }),
+    parallel: () => ({ start: (cb?: () => void) => cb?.(), stop: () => {} }),
+  },
   View: 'View',
   Text: 'Text',
   TouchableOpacity: 'TouchableOpacity',
@@ -64,6 +93,7 @@ mock.module('react-native', () => ({
     }
     removeAllListeners() {}
   },
+  processColor: (color: unknown) => color,
 }));
 
 await import('react-native');
@@ -73,11 +103,17 @@ mock.module('expo-sqlite', () => ({
 }));
 
 mock.module('expo-constants', () => ({
-  default: { expoConfig: { extra: {} } },
+  default: { expoConfig: { scheme: 'clinicez-patient', extra: {} } },
 }));
 
 mock.module('drizzle-orm/expo-sqlite', () => ({
   drizzle: () => ({}),
+}));
+
+mock.module('react-native-safe-area-context', () => ({
+  SafeAreaProvider: 'SafeAreaProvider',
+  SafeAreaView: 'SafeAreaView',
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
 mock.module('@react-native-community/netinfo', () => ({
@@ -138,4 +174,12 @@ mock.module('expo-secure-store', () => ({
     if (typeof store.delete === 'function') store.delete(key);
     else delete (store as Record<string, unknown>)[key];
   },
+}));
+
+mock.module('@clinicez/guided-tour', () => ({
+  TourProvider: ({ children }: { children?: unknown }) => children ?? null,
+  TourTarget: ({ children }: { children?: unknown }) => children ?? null,
+  SpotlightTourOverlay: () => null,
+  useOptionalTour: () => null,
+  useTour: () => null,
 }));

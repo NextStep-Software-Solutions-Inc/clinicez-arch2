@@ -1,5 +1,7 @@
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
+using ClinicEz.Shared.Interop;
+using ClinicEz.Shared.Interop.Contracts;
 using FluentValidation;
 using ValidationException = ClinicEz.Shared.Exceptions.ValidationException;
 using MediatR;
@@ -26,7 +28,8 @@ public sealed record UnlockClinicResultDto(
     bool Success,
     bool IsUnlocked,
     Guid? MembershipId = null,
-    string? Message = null);
+    string? Message = null,
+    string? MembershipStatus = null);
 
 public sealed class UnlockClinicAccessCommandValidator : AbstractValidator<UnlockClinicAccessCommand>
 {
@@ -58,19 +61,22 @@ public sealed class UnlockClinicAccessCommandHandler
     private readonly IClinicMembershipRepository _membershipRepo;
     private readonly IOrganizationMembershipRepository _orgMembershipRepo;
     private readonly IUnitOfWork _uow;
+    private readonly IInteropPublisher? _interopPublisher;
 
     public UnlockClinicAccessCommandHandler(
         IPatientRepository patientRepo,
         IClinicRepository clinicRepo,
         IClinicMembershipRepository membershipRepo,
         IOrganizationMembershipRepository orgMembershipRepo,
-        IUnitOfWork uow)
+        IUnitOfWork uow,
+        IInteropPublisher? interopPublisher = null)
     {
         _patientRepo = patientRepo;
         _clinicRepo = clinicRepo;
         _membershipRepo = membershipRepo;
         _orgMembershipRepo = orgMembershipRepo;
         _uow = uow;
+        _interopPublisher = interopPublisher;
     }
 
     public async Task<UnlockClinicResultDto> Handle(
@@ -136,16 +142,115 @@ public sealed class UnlockClinicAccessCommandHandler
             throw new ValidationException("Could not verify authorization to unlock this clinic.");
         }
 
-        // Create or Reactivate ClinicMembership as Active
+        // Handle Join Code vs. Partner Organization membership transition
         var existing = await _membershipRepo.GetByPatientAndClinicWithDeletedAsync(
             patient.Id, clinic.Id, cancellationToken);
 
         Guid membershipId;
         var now = DateTime.UtcNow;
 
+        if (unlockMethod == "join_code")
+        {
+            if (existing is { IsDeleted: false, Status: ClinicMembershipStatus.Active })
+            {
+                return new UnlockClinicResultDto(
+                    Success: true,
+                    IsUnlocked: true,
+                    MembershipId: existing.Id,
+                    Message: "You are already an active member of this clinic.",
+                    MembershipStatus: nameof(ClinicMembershipStatus.Active));
+            }
+
+            if (existing is { IsDeleted: false, Status: ClinicMembershipStatus.Pending })
+            {
+                return new UnlockClinicResultDto(
+                    Success: true,
+                    IsUnlocked: true,
+                    MembershipId: existing.Id,
+                    Message: "Your join request is pending clinic verification. You can view services and request an appointment while staff verify your membership.",
+                    MembershipStatus: nameof(ClinicMembershipStatus.Pending));
+            }
+
+            if (existing is not null)
+            {
+                existing.IsDeleted = false;
+                existing.DeletedAt = null;
+                existing.DeletedBy = null;
+                existing.Status = ClinicMembershipStatus.Pending;
+                existing.ConsentPrivacyPolicy = request.ConsentPrivacyPolicy;
+                existing.ConsentTermsAndConditions = request.ConsentTermsAndConditions;
+                existing.ConsentDataSharing = request.ConsentDataSharing;
+                existing.ConsentedAt = now;
+                existing.UpdatedAt = now;
+
+                _membershipRepo.Update(existing);
+                membershipId = existing.Id;
+            }
+            else
+            {
+                var membership = new ClinicMembership
+                {
+                    Id = Guid.NewGuid(),
+                    ClientId = Guid.NewGuid(),
+                    PatientId = patient.Id,
+                    ClinicId = clinic.Id,
+                    Status = ClinicMembershipStatus.Pending,
+                    ConsentPrivacyPolicy = request.ConsentPrivacyPolicy,
+                    ConsentTermsAndConditions = request.ConsentTermsAndConditions,
+                    ConsentDataSharing = request.ConsentDataSharing,
+                    ConsentedAt = now,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+
+                await _membershipRepo.AddAsync(membership, cancellationToken);
+                membershipId = membership.Id;
+            }
+
+            if (_interopPublisher is not null && !string.IsNullOrWhiteSpace(clinic.TenantId))
+            {
+                _interopPublisher.Enqueue(
+                    InteropTypes.PatientLinkRequested,
+                    Party.ForPatient(patient.Id.ToString()),
+                    Party.ForFacility(clinic.TenantId, clinic.Id.ToString(), FacilityType.Clinic),
+                    membershipId,
+                    new PatientLinkRequestedPayload
+                    {
+                        LinkRequestId = membershipId,
+                        PatientId = patient.Id,
+                        ClinicEzId = patient.ClinicEzId,
+                        TenantId = clinic.TenantId,
+                        ClinicId = clinic.Id,
+                        FirstName = patient.FirstName,
+                        MiddleName = patient.MiddleName,
+                        LastName = patient.LastName,
+                        Suffix = patient.Suffix,
+                        DateOfBirth = patient.DateOfBirth,
+                        VerifiedEmail = patient.Email,
+                        ContactNumber = patient.Mobile ?? patient.AltPhone,
+                        ConsentPrivacyPolicy = request.ConsentPrivacyPolicy,
+                        ConsentTermsAndConditions = request.ConsentTermsAndConditions,
+                        ConsentDataSharing = request.ConsentDataSharing,
+                        RequestedAtUtc = now
+                    });
+            }
+
+            await _uow.SaveChangesAsync(cancellationToken);
+
+            return new UnlockClinicResultDto(
+                Success: true,
+                IsUnlocked: true,
+                MembershipId: membershipId,
+                Message: "Join request sent for clinic verification. You can now view services and request an appointment while staff verify your membership.",
+                MembershipStatus: nameof(ClinicMembershipStatus.Pending));
+        }
+
         if (existing is not null)
         {
+            var wasInactive = existing.IsDeleted || existing.Status != ClinicMembershipStatus.Active;
             existing.IsDeleted = false;
+            existing.DeletedAt = null;
+            existing.DeletedBy = null;
             existing.Status = ClinicMembershipStatus.Active;
             existing.ConsentPrivacyPolicy = request.ConsentPrivacyPolicy;
             existing.ConsentTermsAndConditions = request.ConsentTermsAndConditions;
@@ -155,11 +260,17 @@ public sealed class UnlockClinicAccessCommandHandler
 
             _membershipRepo.Update(existing);
             membershipId = existing.Id;
+            if (wasInactive)
+            {
+                clinic.ActiveMemberCount++;
+                _clinicRepo.Update(clinic);
+            }
         }
         else
         {
             var membership = new ClinicMembership
             {
+                Id = Guid.NewGuid(),
                 ClientId = Guid.NewGuid(),
                 PatientId = patient.Id,
                 ClinicId = clinic.Id,
@@ -184,8 +295,7 @@ public sealed class UnlockClinicAccessCommandHandler
             Success: true,
             IsUnlocked: true,
             MembershipId: membershipId,
-            Message: unlockMethod == "join_code"
-                ? "Clinic unlocked successfully via join code."
-                : "Clinic unlocked successfully via partner organization membership.");
+            Message: "Clinic unlocked successfully via partner organization membership.",
+            MembershipStatus: nameof(ClinicMembershipStatus.Active));
     }
 }

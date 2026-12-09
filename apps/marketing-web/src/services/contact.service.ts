@@ -1,5 +1,5 @@
 import { siteEmails } from "@/config/site";
-import { getPortalApiUrl } from "@/utils/urls";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/urls";
 
 export interface ContactMessageDto {
   name: string;
@@ -43,7 +43,10 @@ export const getPublicContactInfo = async (): Promise<PublicContactInfo> => {
       };
     }
     return DEFAULT_CONTACT_INFO;
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof MissingEnvironmentVariableError) {
+      console.error("[contactService.getPublicContactInfo] Configuration error:", err.message);
+    }
     return DEFAULT_CONTACT_INFO;
   }
 };

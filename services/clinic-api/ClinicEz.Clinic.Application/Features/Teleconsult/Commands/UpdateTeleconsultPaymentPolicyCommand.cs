@@ -28,7 +28,6 @@ public sealed class UpdateTeleconsultPaymentPolicyCommandHandler : IRequestHandl
     private readonly IRepository<Appointment> _appointmentRepo;
     private readonly IRepository<Invoice> _invoiceRepo;
     private readonly IRepository<FacilitySettings> _settingsRepo;
-    private readonly IRepository<Patient> _patientRepo;
     private readonly IRepository<AuditEntry> _auditRepo;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClinicContext _clinicContext;
@@ -51,7 +50,7 @@ public sealed class UpdateTeleconsultPaymentPolicyCommandHandler : IRequestHandl
         _appointmentRepo = appointmentRepo;
         _invoiceRepo = invoiceRepo;
         _settingsRepo = settingsRepo;
-        _patientRepo = patientRepo;
+        _ = patientRepo;
         _auditRepo = auditRepo;
         _unitOfWork = unitOfWork;
         _clinicContext = clinicContext;
@@ -89,28 +88,6 @@ public sealed class UpdateTeleconsultPaymentPolicyCommandHandler : IRequestHandl
         // 3. State transition logic
         switch (request.PaymentPolicy)
         {
-            case TeleconsultPaymentPolicy.Exempt:
-                appointment.PaymentPolicy = TeleconsultPaymentPolicy.Exempt;
-                appointment.PaymentStatus = TeleconsultPaymentStatus.Exempt;
-
-                // Emit CommsCallPaymentCleared event
-                _publisher.Enqueue(
-                    InteropTypes.CommsCallPaymentCleared,
-                    Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic),
-                    Party.ForFacility(_clinicContext.TenantId, _clinicContext.ClinicId.ToString(), FacilityType.Clinic, InteropServices.Comms),
-                    callId,
-                    new CommsCallPaymentClearedPayload(
-                        callId,
-                        _clinicContext.TenantId,
-                        _clinicContext.ClinicId.ToString(),
-                        appointment.InvoiceId,
-                        "PolicyExempt",
-                        now,
-                        IsEmergencyOverride: false,
-                        OverrideReason: null
-                    ));
-                break;
-
             case TeleconsultPaymentPolicy.Postpaid:
                 appointment.PaymentPolicy = TeleconsultPaymentPolicy.Postpaid;
                 if (appointment.PaymentStatus != TeleconsultPaymentStatus.Paid)
@@ -214,14 +191,8 @@ public sealed class UpdateTeleconsultPaymentPolicyCommandHandler : IRequestHandl
             "[TeleconsultPolicy] Appointment {AppointmentId} policy changed from {OldPolicy} to {NewPolicy}. Status: {Status}.",
             appointment.Id, previousPolicy, appointment.PaymentPolicy, appointment.PaymentStatus);
 
-        // 6. Project and return updated TeleconsultStatusDto
-        var patient = await _patientRepo.Query()
-            .FirstOrDefaultAsync(p => p.Id == appointment.PatientId && p.ClinicId == _clinicContext.ClinicId, ct);
-        var activeEnlistment = patient?.GetActiveYakapEnlistment(appointment.ScheduledAt);
-        var hasActiveYakapEnlistment = activeEnlistment != null;
-
-        var canAdmit = appointment.PaymentPolicy != TeleconsultPaymentPolicy.Prepaid
-            || appointment.PaymentStatus is TeleconsultPaymentStatus.Paid or TeleconsultPaymentStatus.Exempt or TeleconsultPaymentStatus.Overridden;
+        // 6. Project and return updated TeleconsultStatusDto (teleconsultations are never payment-gated)
+        const bool canAdmit = true;
 
         var currentSettings = await _settingsRepo.Query(s => s.ClinicId == _clinicContext.ClinicId).FirstOrDefaultAsync(ct);
         var recordingPolicy = currentSettings?.TeleconsultRecordingPolicy ?? "Disabled";
@@ -249,7 +220,6 @@ public sealed class UpdateTeleconsultPaymentPolicyCommandHandler : IRequestHandl
             appointment.PaymentPolicy,
             appointment.PaymentStatus,
             canAdmit,
-            hasActiveYakapEnlistment,
             appointment.CallId,
             appointment.IsEmergencyOverride,
             appointment.EmergencyOverrideReasonCode,

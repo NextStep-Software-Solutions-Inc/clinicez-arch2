@@ -93,7 +93,7 @@ public class ClinicDirectoryVerificationTests
             CancellationToken.None);
 
         result.ObjectKey.Should().StartWith($"tenants/{TenantId}/clinics/{_clinicId:D}/verification/lto/");
-        result.ObjectKey.Should().EndWith(".pdf");
+        result.ObjectKey.Should().EndWith(".cez");
 
         var savedSettings = await context.Settings.IgnoreQueryFilters().SingleAsync(s => s.ClinicId == _clinicId);
         savedSettings.LtoEvidenceObjectKey.Should().Be(result.ObjectKey);
@@ -1256,7 +1256,7 @@ public class ClinicDirectoryVerificationTests
             Arg.Is<FacilityCreatedEvent>(e => e.OperatingHours == "Mon-Sat 9AM-6PM" && e.IsPublic == true));
 
         // Join gating change -> enqueues live directory sync with gating info
-        await handler.Handle(new UpdateClinicSettingsCommand(IsJoinEnabled: true, JoinCode: "JOIN2026"), CancellationToken.None);
+        await handler.Handle(new UpdateClinicSettingsCommand(IsJoinEnabled: true, IsMembersOnly: true, JoinCode: "JOIN2026"), CancellationToken.None);
         publisher.Received(1).Enqueue(
             InteropTypes.FacilityDirectoryUpdated,
             Arg.Any<Party>(),

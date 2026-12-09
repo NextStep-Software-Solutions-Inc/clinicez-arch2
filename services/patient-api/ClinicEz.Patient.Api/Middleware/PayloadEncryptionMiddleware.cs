@@ -53,7 +53,12 @@ public sealed class PayloadEncryptionMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!_enabled)
+        var path = context.Request.Path.Value ?? string.Empty;
+        if (!_enabled
+            || context.Request.Path.StartsWithSegments("/hubs/sync", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith("/pdf", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith("/stream", StringComparison.OrdinalIgnoreCase)
+            || context.WebSockets.IsWebSocketRequest)
         {
             await _next(context);
             return;

@@ -3,6 +3,7 @@ import { View, StyleSheet, Image } from 'react-native';
 import { useUser } from '@clerk/expo';
 import { eq } from 'drizzle-orm';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { useResolvedAvatarUri } from '../../hooks/useResolvedAvatarUri';
 import { db } from '@db/index';
@@ -19,6 +20,7 @@ interface LockScreenProps {
 
 export default function LockScreen({ onUnlockPress }: LockScreenProps) {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const { user } = useUser();
   const { logout, internalPatientId, getToken } = useAuth();
   const [patientRecord, setPatientRecord] = useState<{
@@ -80,8 +82,8 @@ export default function LockScreen({ onUnlockPress }: LockScreenProps) {
   };
 
   return (
-    <View style={[styles.page, { backgroundColor: colors.background, paddingHorizontal: spacing.xl }]}>
-      <View style={[styles.container, { maxWidth: sizes.dialogWidth, gap: spacing['3xl'] }]}>
+    <View style={[styles.page, { backgroundColor: colors.background, paddingHorizontal: layout.horizontalPadding }]}>
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.dialog, gap: spacing['3xl'] }]}>
         <View style={[styles.content, { gap: spacing.md }]}>
           <AppIcon name="lock" size={sizes.iconXl * 1.5} color="primary" />
           <ThemedText variant="h1" style={{ textAlign: 'center' }}>

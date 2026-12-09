@@ -18,15 +18,18 @@ public sealed class PutQueueItemOnHoldCommandHandler : IRequestHandler<PutQueueI
     private readonly IRepository<QueueItem> _queueRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClinicContext _clinicContext;
+    private readonly Features.Queue.Services.IQueueNotificationDispatcher? _notificationDispatcher;
 
     public PutQueueItemOnHoldCommandHandler(
         IRepository<QueueItem> queueRepository,
         IUnitOfWork unitOfWork,
-        IClinicContext clinicContext)
+        IClinicContext clinicContext,
+        Features.Queue.Services.IQueueNotificationDispatcher? notificationDispatcher = null)
     {
         _queueRepository = queueRepository;
         _unitOfWork = unitOfWork;
         _clinicContext = clinicContext;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<QueueItemDto> Handle(PutQueueItemOnHoldCommand request, CancellationToken cancellationToken)
@@ -40,9 +43,21 @@ public sealed class PutQueueItemOnHoldCommandHandler : IRequestHandler<PutQueueI
             throw new NotFoundException($"Queue item '{request.Id}' was not found in this clinic.");
         }
 
+        var wasAlreadyOnHold = item.Status == QueueStatus.OnHold;
+
         item.Status = QueueStatus.OnHold;
         item.UpdatedAt = DateTime.UtcNow;
         item.UpdatedBy = _clinicContext.StaffId?.ToString() ?? "Staff";
+
+        if (_notificationDispatcher != null)
+        {
+            if (!wasAlreadyOnHold)
+            {
+                await _notificationDispatcher.DispatchOnHoldAlertAsync(item, cancellationToken);
+            }
+
+            await _notificationDispatcher.EvaluateAndDispatchApproachingAlertsAsync(item.ClinicId, item.QueueDate, cancellationToken);
+        }
 
         _queueRepository.Update(item);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

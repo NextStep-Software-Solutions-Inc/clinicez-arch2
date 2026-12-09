@@ -1,4 +1,7 @@
+using System.IO;
 using System.Text.RegularExpressions;
+using ClinicEz.Patient.Application.Common.Helpers;
+using ClinicEz.Patient.Application.Common.Interfaces;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
@@ -19,15 +22,18 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<FacilityDirectoryUpdatedInteropHandler> _logger;
     private readonly IConfiguration? _configuration;
+    private readonly IStorageService? _storageService;
 
     public FacilityDirectoryUpdatedInteropHandler(
         ApplicationDbContext dbContext,
         ILogger<FacilityDirectoryUpdatedInteropHandler> logger,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        IStorageService? storageService = null)
     {
         _dbContext = dbContext;
         _logger = logger;
         _configuration = configuration;
+        _storageService = storageService;
     }
 
     public async Task HandleAsync(FacilityCreatedEvent message, InteropMessageContext context, CancellationToken ct)
@@ -83,6 +89,7 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
             var resolvedDescription = BuildClinicDescription(message);
             var specialtiesJson = BuildSpecialtiesJson(message);
             var resolvedPlatformVerified = ResolvePlatformVerification(message);
+            var resolvedClinicLogoUrl = await ResolveClinicLogoAsync(message, existingClinic?.LogoUrl, isClinicSender, isAuthorizedPortal, ct);
 
             if (existingClinic is null)
             {
@@ -90,10 +97,26 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                 {
                     Id = message.ResourceId,
                     Name = message.Name,
+                    Slug = slug,
                     TenantId = message.TenantId,
                     Address = resolvedAddress,
+                    Latitude = message.Latitude,
+                    Longitude = message.Longitude,
                     Description = resolvedDescription,
+                    LogoUrl = resolvedClinicLogoUrl,
                     SupportsAppointments = !(message.IsBookingPaused ?? false),
+                    SupportsTeleconsult = message.SupportsTeleconsult ?? false,
+                    MaxActiveBookingsPerPatient = message.MaxActiveBookingsPerPatient is >= 1 and <= 20
+                        ? message.MaxActiveBookingsPerPatient.Value
+                        : 2,
+                    MaxAdvanceBookingDays = message.MaxAdvanceBookingDays is >= 1 and <= 365
+                        ? message.MaxAdvanceBookingDays.Value
+                        : 30,
+                    DeploymentMode = !string.IsNullOrWhiteSpace(message.DeploymentMode)
+                        ? message.DeploymentMode.Trim()
+                        : "SharedCloud",
+                    LastHeartbeatAtUtc = message.LastHeartbeatAtUtc ?? (isClinicSender ? DateTime.UtcNow : null),
+                    IsClinicOnline = message.IsClinicOnline ?? true,
                     OperatingHours = message.OperatingHours?.Trim(),
                     IsGated = message.IsJoinGated ?? false,
                     JoinCode = string.IsNullOrWhiteSpace(message.JoinCode)
@@ -128,9 +151,20 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
             else
             {
                 existingClinic.Name = message.Name;
+                existingClinic.Slug = slug;
                 existingClinic.TenantId = message.TenantId;
                 if (!string.IsNullOrWhiteSpace(resolvedAddress))
                     existingClinic.Address = resolvedAddress;
+                if (message.Latitude.HasValue && message.Longitude.HasValue)
+                {
+                    existingClinic.Latitude = message.Latitude.Value;
+                    existingClinic.Longitude = message.Longitude.Value;
+                }
+                else if (isClinicSender && !message.Latitude.HasValue && !message.Longitude.HasValue)
+                {
+                    existingClinic.Latitude = null;
+                    existingClinic.Longitude = null;
+                }
                 if (!string.IsNullOrWhiteSpace(resolvedDescription))
                     existingClinic.Description = resolvedDescription;
 
@@ -143,6 +177,13 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
 
                     if (resolvedPlatformVerified.HasValue)
                         existingClinic.SetPlatformVerified(resolvedPlatformVerified.Value);
+
+                    if (!string.IsNullOrWhiteSpace(message.DeploymentMode))
+                        existingClinic.DeploymentMode = message.DeploymentMode.Trim();
+                    if (message.LastHeartbeatAtUtc.HasValue)
+                        existingClinic.LastHeartbeatAtUtc = message.LastHeartbeatAtUtc.Value;
+                    if (message.IsClinicOnline.HasValue)
+                        existingClinic.IsClinicOnline = message.IsClinicOnline.Value;
                 }
                 else if (isClinicSender)
                 {
@@ -153,6 +194,8 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
 
                     if (message.IsBookingPaused.HasValue)
                         existingClinic.SupportsAppointments = !message.IsBookingPaused.Value;
+                    existingClinic.LastHeartbeatAtUtc = DateTime.UtcNow;
+                    existingClinic.IsClinicOnline = true;
                     if (message.OperatingHours != null)
                         existingClinic.OperatingHours = string.IsNullOrWhiteSpace(message.OperatingHours) ? null : message.OperatingHours.Trim();
                     if (message.IsJoinGated.HasValue)
@@ -176,10 +219,18 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
 
                 existingClinic.SyncPublicStatus();
 
+                if (message.SupportsTeleconsult.HasValue)
+                    existingClinic.SupportsTeleconsult = message.SupportsTeleconsult.Value;
+                if (message.MaxActiveBookingsPerPatient is >= 1 and <= 20)
+                    existingClinic.MaxActiveBookingsPerPatient = message.MaxActiveBookingsPerPatient.Value;
+                if (message.MaxAdvanceBookingDays is >= 1 and <= 365)
+                    existingClinic.MaxAdvanceBookingDays = message.MaxAdvanceBookingDays.Value;
+
                 if (existingClinic.FeaturedScore == 0)
                     existingClinic.FeaturedScore = 1000;
                 if (!string.IsNullOrWhiteSpace(message.Classification) || (message.Providers is { Count: > 0 }))
                     existingClinic.SpecialtiesJson = specialtiesJson;
+                existingClinic.LogoUrl = resolvedClinicLogoUrl;
                 existingClinic.PrivacyPolicyUrl = privacyUrl;
                 existingClinic.TermsAndConditionsUrl = termsUrl;
                 existingClinic.UpdatedAt = DateTime.UtcNow;
@@ -209,6 +260,7 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
             var orgDescription = !string.IsNullOrWhiteSpace(message.Classification)
                 ? $"{message.Classification} • {message.Name}"
                 : $"{message.Name} Healthcare Network";
+            var resolvedOrgLogoUrl = await ResolveOrganizationLogoAsync(message, existingOrg?.LogoUrl, ct);
 
             if (existingOrg is null)
             {
@@ -218,7 +270,10 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                     Name = message.Name,
                     Slug = slug,
                     Description = orgDescription,
+                    LogoUrl = resolvedOrgLogoUrl,
                     AddressHint = FirstNonEmpty(message.City, message.Province, message.Region),
+                    Latitude = message.Latitude,
+                    Longitude = message.Longitude,
                     IsPublic = message.IsPublic ?? true,
                     PrivacyPolicyUrl = privacyUrl,
                     TermsAndConditionsUrl = termsUrl,
@@ -233,8 +288,14 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                 existingOrg.Description = orgDescription;
                 if (!string.IsNullOrWhiteSpace(message.City) || !string.IsNullOrWhiteSpace(message.Province))
                     existingOrg.AddressHint = FirstNonEmpty(message.City, message.Province, message.Region);
+                if (message.Latitude.HasValue && message.Longitude.HasValue)
+                {
+                    existingOrg.Latitude = message.Latitude.Value;
+                    existingOrg.Longitude = message.Longitude.Value;
+                }
                 if (message.IsPublic.HasValue)
                     existingOrg.IsPublic = message.IsPublic.Value;
+                existingOrg.LogoUrl = resolvedOrgLogoUrl;
                 existingOrg.PrivacyPolicyUrl = privacyUrl;
                 existingOrg.TermsAndConditionsUrl = termsUrl;
                 existingOrg.UpdatedAt = DateTime.UtcNow;
@@ -284,17 +345,20 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                     : null)
                 ?? existingProviders.FirstOrDefault(p => string.Equals(p.Name, dto.Name, StringComparison.OrdinalIgnoreCase));
 
+            var targetProviderId = existingProvider?.Id ?? providerId;
+            var (resolvedAvatarUrl, clearedAvatar) = await ResolveProviderAvatarAsync(targetProviderId, dto, ct);
+
             if (existingProvider is null)
             {
                 var newProvider = new ClinicHealthcareProvider
                 {
-                    Id = providerId,
+                    Id = targetProviderId,
                     ClinicId = message.ResourceId,
                     PractitionerId = resolvedPractitionerId,
                     Name = dto.Name,
                     Specialty = string.IsNullOrWhiteSpace(dto.Specialty) ? "General Practice" : dto.Specialty,
                     Role = effectiveRole,
-                    AvatarUrl = dto.AvatarUrl,
+                    AvatarUrl = resolvedAvatarUrl,
                     ProfessionalLicenseNo = dto.ProfessionalLicenseNo,
                     NormalizedLicenseNo = normalizedLicense,
                     IsDirectoryOptIn = dto.IsDirectoryOptIn,
@@ -321,7 +385,10 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
                     existingProvider.PractitionerId = resolvedPractitionerId.Value;
                 existingProvider.ProfessionalLicenseNo = dto.ProfessionalLicenseNo ?? existingProvider.ProfessionalLicenseNo;
                 existingProvider.NormalizedLicenseNo = normalizedLicense ?? existingProvider.NormalizedLicenseNo;
-                existingProvider.AvatarUrl = dto.AvatarUrl ?? existingProvider.AvatarUrl;
+                if (resolvedAvatarUrl is not null)
+                    existingProvider.AvatarUrl = resolvedAvatarUrl;
+                else if (clearedAvatar)
+                    existingProvider.AvatarUrl = null;
                 existingProvider.IsDirectoryOptIn = dto.IsDirectoryOptIn;
                 existingProvider.IsActive = dto.IsActive;
                 existingProvider.DisplayOrder = dto.DisplayOrder > 0 ? dto.DisplayOrder : i;
@@ -329,6 +396,26 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
 
                 await PractitionerAvailabilitySyncHelper.SyncExistingProviderAvailabilitiesAsync(
                     _dbContext, existingProvider, dto.Availabilities, ct);
+            }
+
+            if (resolvedPractitionerId.HasValue && (resolvedAvatarUrl is not null || clearedAvatar))
+            {
+                var linkedPractitioner = await _dbContext.Practitioners
+                    .FirstOrDefaultAsync(p => p.Id == resolvedPractitionerId.Value, ct);
+                if (linkedPractitioner is not null)
+                {
+                    if (resolvedAvatarUrl is not null)
+                    {
+                        linkedPractitioner.AvatarUrl = resolvedAvatarUrl;
+                        linkedPractitioner.UpdatedAt = utcNow;
+                    }
+                    else if (clearedAvatar &&
+                             PublicDirectoryMediaHelper.IsManagedProviderAvatarPath(linkedPractitioner.AvatarUrl))
+                    {
+                        linkedPractitioner.AvatarUrl = null;
+                        linkedPractitioner.UpdatedAt = utcNow;
+                    }
+                }
             }
         }
 
@@ -526,5 +613,129 @@ public sealed class FacilityDirectoryUpdatedInteropHandler : IInteropHandler<Fac
         }
 
         return ($"/{facilitySlug}/privacy", $"/{facilitySlug}/terms");
+    }
+
+    private async Task<string?> ResolveClinicLogoAsync(
+        FacilityCreatedEvent message,
+        string? existingLogoUrl,
+        bool isClinicSender,
+        bool isAuthorizedPortal,
+        CancellationToken ct)
+    {
+        if (message.LogoImage is not null && _storageService is not null)
+        {
+            var decoded = PublicDirectoryMediaHelper.TryDecodeAndValidate(message.LogoImage);
+            if (decoded is not null)
+            {
+                var key = PublicDirectoryMediaHelper.ClinicLogoKey(message.ResourceId);
+                using var stream = new MemoryStream(decoded.Bytes, writable: false);
+                await _storageService.UploadAsync(stream, key, decoded.ContentType, ct);
+                return PublicDirectoryMediaHelper.ClinicLogoUrl(message.ResourceId, decoded.Version);
+            }
+        }
+
+        if (PublicDirectoryMediaHelper.IsValidPublicHttpUrl(message.LogoUrl))
+        {
+            if (isClinicSender)
+            {
+                return message.LogoUrl!.Trim();
+            }
+
+            if (isAuthorizedPortal &&
+                (string.IsNullOrWhiteSpace(existingLogoUrl) ||
+                 !PublicDirectoryMediaHelper.IsManagedClinicLogoPath(existingLogoUrl)))
+            {
+                return message.LogoUrl!.Trim();
+            }
+
+            return existingLogoUrl;
+        }
+
+        if (message.ClearLogo && isClinicSender)
+        {
+            await TryDeletePublicMediaAsync(PublicDirectoryMediaHelper.ClinicLogoKey(message.ResourceId), ct);
+            return null;
+        }
+
+        return existingLogoUrl;
+    }
+
+    private async Task<string?> ResolveOrganizationLogoAsync(
+        FacilityCreatedEvent message,
+        string? existingLogoUrl,
+        CancellationToken ct)
+    {
+        if (message.LogoImage is not null && _storageService is not null)
+        {
+            var decoded = PublicDirectoryMediaHelper.TryDecodeAndValidate(message.LogoImage);
+            if (decoded is not null)
+            {
+                var key = PublicDirectoryMediaHelper.OrganizationLogoKey(message.ResourceId);
+                using var stream = new MemoryStream(decoded.Bytes, writable: false);
+                await _storageService.UploadAsync(stream, key, decoded.ContentType, ct);
+                return PublicDirectoryMediaHelper.OrganizationLogoUrl(message.ResourceId, decoded.Version);
+            }
+        }
+
+        if (PublicDirectoryMediaHelper.IsValidPublicHttpUrl(message.LogoUrl))
+        {
+            return message.LogoUrl!.Trim();
+        }
+
+        if (message.ClearLogo)
+        {
+            await TryDeletePublicMediaAsync(PublicDirectoryMediaHelper.OrganizationLogoKey(message.ResourceId), ct);
+            return null;
+        }
+
+        return existingLogoUrl;
+    }
+
+    private async Task<(string? AvatarUrl, bool Cleared)> ResolveProviderAvatarAsync(
+        Guid providerId,
+        FacilityProviderDto dto,
+        CancellationToken ct)
+    {
+        if (dto.AvatarImage is not null && _storageService is not null)
+        {
+            var decoded = PublicDirectoryMediaHelper.TryDecodeAndValidate(dto.AvatarImage);
+            if (decoded is not null)
+            {
+                var key = PublicDirectoryMediaHelper.ProviderAvatarKey(providerId);
+                using var stream = new MemoryStream(decoded.Bytes, writable: false);
+                await _storageService.UploadAsync(stream, key, decoded.ContentType, ct);
+                return (PublicDirectoryMediaHelper.ProviderAvatarUrl(providerId, decoded.Version), false);
+            }
+        }
+
+        if (PublicDirectoryMediaHelper.IsValidPublicHttpUrl(dto.AvatarUrl))
+        {
+            return (dto.AvatarUrl!.Trim(), false);
+        }
+
+        if (dto.ClearAvatar)
+        {
+            await TryDeletePublicMediaAsync(PublicDirectoryMediaHelper.ProviderAvatarKey(providerId), ct);
+            return (null, true);
+        }
+
+        return (null, false);
+    }
+
+    private async Task TryDeletePublicMediaAsync(string key, CancellationToken ct)
+    {
+        if (_storageService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _storageService.DeleteAsync(key, ct);
+        }
+        catch
+        {
+            // Best-effort cleanup; ignore missing keys or transient storage errors.
+        }
     }
 }

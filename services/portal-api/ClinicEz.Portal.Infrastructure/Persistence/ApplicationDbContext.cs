@@ -245,6 +245,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .IsUnique();
 
             entity.Property(e => e.IsJoinEnabled).HasDefaultValue(true);
+            entity.Property(e => e.IsMembersOnly).HasDefaultValue(false);
             entity.Property(e => e.JoinCode).HasMaxLength(64);
             entity.HasIndex(e => e.JoinCode)
                 .HasFilter("\"IsDeleted\" = false AND \"JoinCode\" IS NOT NULL");

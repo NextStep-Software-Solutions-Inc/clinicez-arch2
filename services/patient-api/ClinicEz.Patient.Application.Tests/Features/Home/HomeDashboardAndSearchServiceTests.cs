@@ -623,4 +623,154 @@ public sealed class HomeDashboardAndSearchServiceTests
         byPractitionerId.Affiliations.Should().HaveCount(2);
         byPractitionerId.IsVerified.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task DirectoryCatalogSearch_MarksUnconnectedAndOfflineClinicsAsClinicOfflineBeforeSelection()
+    {
+        using var db = CreateInMemoryContext();
+        var now = new DateTimeOffset(2026, 11, 3, 9, 0, 0, TimeSpan.Zero); // Tuesday
+        var search = new DirectoryCatalogSearchService(db, new FixedTimeProvider(now));
+
+        var onlineClinic = new Clinic
+        {
+            Id = Guid.NewGuid(),
+            Name = "Zeta Connected Clinic",
+            TenantId = "tenant-zeta",
+            FeaturedScore = 10,
+            SupportsAppointments = true,
+            IsClinicOnline = true,
+            IsWorkspaceEligible = true,
+            IsDirectoryPublished = true,
+            IsPlatformVerified = true,
+            IsPublic = true,
+            OperatingHours = "Mon-Sat 8:00 AM - 5:00 PM",
+        };
+        var unconnectedClinic = new Clinic
+        {
+            Id = Guid.NewGuid(),
+            Name = "Alpha Seeded Clinic",
+            TenantId = null,
+            FeaturedScore = 999,
+            SupportsAppointments = true,
+            IsClinicOnline = true,
+            IsWorkspaceEligible = true,
+            IsDirectoryPublished = true,
+            IsPlatformVerified = true,
+            IsPublic = true,
+            OperatingHours = "Mon-Sat 8:00 AM - 5:00 PM",
+        };
+
+        var onlinePractitioner = new Practitioner
+        {
+            Id = Guid.NewGuid(),
+            ProfessionKind = "Doctor",
+            NormalizedPrcLicenseNo = "0111222",
+            DisplayPrcLicenseNo = "PRC-0111222",
+            VerificationLevel = PractitionerVerificationLevel.Verified,
+            Name = "Dr. Online Doc",
+            FirstName = "Online",
+            LastName = "Doc",
+            PrimarySpecialty = "Family Medicine",
+        };
+        var offlinePractitioner = new Practitioner
+        {
+            Id = Guid.NewGuid(),
+            ProfessionKind = "Doctor",
+            NormalizedPrcLicenseNo = "0333444",
+            DisplayPrcLicenseNo = "PRC-0333444",
+            VerificationLevel = PractitionerVerificationLevel.Verified,
+            Name = "Dr. Offline Doc",
+            FirstName = "Offline",
+            LastName = "Doc",
+            PrimarySpecialty = "Family Medicine",
+        };
+
+        var onlineDoc = new ClinicHealthcareProvider
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = onlineClinic.Id,
+            PractitionerId = onlinePractitioner.Id,
+            Name = onlinePractitioner.Name,
+            Specialty = onlinePractitioner.PrimarySpecialty,
+            Role = "Doctor",
+            IsDirectoryOptIn = true,
+            AffiliationStatus = "Active",
+            IsActive = true,
+            ProviderAvailabilities =
+            [
+                new ProviderAvailability
+                {
+                    Id = Guid.NewGuid(),
+                    DayOfWeek = DayOfWeek.Tuesday,
+                    StartTime = new TimeSpan(9, 0, 0),
+                    EndTime = new TimeSpan(17, 0, 0),
+                    IsActive = true,
+                }
+            ],
+        };
+        var offlineDoc = new ClinicHealthcareProvider
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = unconnectedClinic.Id,
+            PractitionerId = offlinePractitioner.Id,
+            Name = offlinePractitioner.Name,
+            Specialty = offlinePractitioner.PrimarySpecialty,
+            Role = "Doctor",
+            IsDirectoryOptIn = true,
+            AffiliationStatus = "Active",
+            IsActive = true,
+            ProviderAvailabilities =
+            [
+                new ProviderAvailability
+                {
+                    Id = Guid.NewGuid(),
+                    DayOfWeek = DayOfWeek.Tuesday,
+                    StartTime = new TimeSpan(9, 0, 0),
+                    EndTime = new TimeSpan(17, 0, 0),
+                    IsActive = true,
+                }
+            ],
+        };
+
+        onlineClinic.Services.Add(new ClinicService
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = onlineClinic.Id,
+            Name = "Online Consult",
+            IsActive = true,
+        });
+        unconnectedClinic.Services.Add(new ClinicService
+        {
+            Id = Guid.NewGuid(),
+            ClinicId = unconnectedClinic.Id,
+            Name = "Offline Consult",
+            IsActive = true,
+        });
+
+        db.Practitioners.AddRange(onlinePractitioner, offlinePractitioner);
+        db.Clinics.AddRange(unconnectedClinic, onlineClinic);
+        db.ClinicHealthcareProviders.AddRange(offlineDoc, onlineDoc);
+        await db.SaveChangesAsync();
+
+        var res = await search.SearchAsync(null, null, "all");
+
+        res.Clinics.Select(c => c.Name).Should().ContainInOrder("Zeta Connected Clinic", "Alpha Seeded Clinic");
+        var offlineClinicDto = res.Clinics.Single(c => c.Id == unconnectedClinic.Id);
+        offlineClinicDto.IsClinicOnline.Should().BeFalse();
+        offlineClinicDto.IsOpenNow.Should().BeFalse();
+        offlineClinicDto.OpenStatusLabel.Should().Be("Clinic Offline");
+        offlineClinicDto.NextAvailableAt.Should().BeNull();
+        offlineClinicDto.NextAvailableLabel.Should().Be("Clinic Offline");
+
+        res.Doctors.Select(d => d.Name).Should().ContainInOrder("Dr. Online Doc", "Dr. Offline Doc");
+        var offlineDocDto = res.Doctors.Single(d => d.Id == offlineDoc.Id);
+        offlineDocDto.ClinicIsOnline.Should().BeFalse();
+        offlineDocDto.NextAvailableAt.Should().BeNull();
+        offlineDocDto.NextAvailableLabel.Should().Be("Clinic Offline");
+        offlineDocDto.Affiliations![0].IsClinicOnline.Should().BeFalse();
+
+        var offlineSvcDto = res.Services.Single(s => s.ClinicId == unconnectedClinic.Id);
+        offlineSvcDto.IsClinicOnline.Should().BeFalse();
+        offlineSvcDto.ClinicSupportsAppointments.Should().BeTrue();
+    }
 }

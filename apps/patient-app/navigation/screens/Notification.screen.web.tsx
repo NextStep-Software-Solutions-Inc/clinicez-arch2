@@ -1,17 +1,41 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { formatDistanceToNowStrict, isToday, isYesterday, format } from 'date-fns';
-import ThemedText from '../../components/ui/ThemedText';
 import Button from '../../components/ui/Button';
-import { AppIcon, type IconName } from '../../components/ui/Icon';
+import CollapsibleHeader from '../../components/ui/CollapsibleHeader';
 import EmptyState from '../../components/ui/EmptyState';
 import { FilterChipBar, type FilterChipItem } from '../../components/ui/FilterChipBar';
-import Screen from '../../components/layout/Screen';
+import { AppIcon, type IconName } from '../../components/ui/Icon';
+import IconButton from '../../components/ui/IconButton';
+import { MotionCardEnter, MotionTransitionStage } from '../../components/ui/Motion';
+import SearchBar from '../../components/ui/SearchBar';
+import {
+  getSwipeStripWidth,
+  SwipeActionStrip,
+  type SwipeActionItem,
+} from '../../components/ui/SwipeActionStrip';
+import ThemedText from '../../components/ui/ThemedText';
+import {
+  DetailAmbientBackdrop,
+  DetailHeroTitle,
+} from '../../components/discovery/DetailUiParts';
+import { WebSwipeableRow } from '../../components/files/WebSwipeableRow.web';
+import { LiveHomeOfflinePillBanner } from '../../components/home/HomeOfflinePillBanner';
+import { RecordSkeletonList } from '../../components/records/RecordSkeletonList';
+import { editorialType } from '../../constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNotificationContext } from '../../contexts/NotificationContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { OVERLAY_HEADER_OFFSET, SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { usePersistedTab } from '../../hooks/usePersistedTab';
 import { usePatientId } from '../../hooks/usePatientId';
 import {
@@ -21,6 +45,7 @@ import {
   deleteNotificationWithSync,
   type NotificationFilter,
 } from '../../services/notifications/notificationService';
+import { inferNotificationCategoryFromType } from '../../services/notifications/wireMapping';
 import { dialog } from '../../utils/dialog';
 
 type NotificationRow = Awaited<ReturnType<typeof getNotifications>>[number];
@@ -29,15 +54,14 @@ interface CategoryStyle {
   icon: IconName;
   color: 'primary' | 'warning' | 'success' | 'purple' | 'textSecondary';
   bg: 'primaryLight' | 'warningBg' | 'successBg' | 'purpleBg' | 'surfaceSubtle';
-  border: 'primaryBorder' | 'warningBorder' | 'successBorder' | 'purpleBorder' | 'border';
 }
 
 const CATEGORY_MAP: Record<string, CategoryStyle> = {
-  appointments: { icon: 'calendar', color: 'primary', bg: 'primaryLight', border: 'primaryBorder' },
-  reminders: { icon: 'clock', color: 'warning', bg: 'warningBg', border: 'warningBorder' },
-  clinic: { icon: 'hospital', color: 'success', bg: 'successBg', border: 'successBorder' },
-  messages: { icon: 'chat', color: 'purple', bg: 'purpleBg', border: 'purpleBorder' },
-  system: { icon: 'info', color: 'textSecondary', bg: 'surfaceSubtle', border: 'border' },
+  appointments: { icon: 'calendar', color: 'primary', bg: 'primaryLight' },
+  reminders: { icon: 'clock', color: 'warning', bg: 'warningBg' },
+  clinic: { icon: 'hospital', color: 'success', bg: 'successBg' },
+  messages: { icon: 'chat', color: 'purple', bg: 'purpleBg' },
+  system: { icon: 'info', color: 'textSecondary', bg: 'surfaceSubtle' },
 };
 
 const FILTERS: Array<{ key: NotificationFilter; label: string }> = [
@@ -66,21 +90,32 @@ function relativeTime(date: Date): string {
 
 export default function NotificationScreenWeb() {
   const { colors, spacing, radii, sizes } = useAppTheme();
-  const { isCompact } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isCompact, isDesktop, insets } = layout;
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useAuth();
-  const { unreadCount, refreshNotifications } = useNotificationContext();
+  const {
+    unreadCount,
+    permissionStatus,
+    requestPermissions,
+    refreshNotifications,
+  } = useNotificationContext();
 
   const [activeFilter, setActiveFilter] = usePersistedTab<NotificationFilter>({
     key: 'notifications.filter',
     defaultValue: 'all',
     queryParam: 'filter',
   });
+  const [searchQuery, setSearchQuery] = useState('');
   const [items, setItems] = useState<NotificationRow[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isMarkingAll, setIsMarkingAll] = useState(false);
+  const scrollY = useRef(new Animated.Value(0)).current;
+
+  const browserSupportsAlerts =
+    typeof window !== 'undefined' && typeof (window as any).Notification !== 'undefined';
 
   const loadData = useCallback(
     async (showRefresh = false) => {
@@ -94,20 +129,20 @@ export default function NotificationScreenWeb() {
         setIsRefreshing(false);
       }
     },
-    [patientId, activeFilter]
+    [patientId, activeFilter],
   );
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
-    }, [loadData])
+      void loadData();
+    }, [loadData]),
   );
 
   const handleMarkAllRead = useCallback(async () => {
     if (isMarkingAll) return;
     setIsMarkingAll(true);
     setItems((prev) =>
-      activeFilter === 'unread' ? [] : prev.map((n) => ({ ...n, isRead: true }))
+      activeFilter === 'unread' ? [] : prev.map((n) => ({ ...n, isRead: true })),
     );
     try {
       await markAllAsReadWithSync(getToken, patientId);
@@ -123,18 +158,18 @@ export default function NotificationScreenWeb() {
         setItems((prev) =>
           activeFilter === 'unread'
             ? prev.filter((n) => n.id !== item.id)
-            : prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
+            : prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)),
         );
         void markAsReadWithSync(getToken, patientId, item.id).then(() =>
-          refreshNotifications()
+          refreshNotifications(),
         );
       }
       navigation.navigate('Main', {
         screen: 'NotificationDetailScreen',
-        params: { notification: item.isRead ? item : { ...item, isRead: true } },
+        params: { id: item.id },
       });
     },
-    [activeFilter, getToken, navigation, patientId, refreshNotifications]
+    [activeFilter, getToken, navigation, patientId, refreshNotifications],
   );
 
   const handleMarkReadSingle = useCallback(
@@ -143,12 +178,12 @@ export default function NotificationScreenWeb() {
       setItems((prev) =>
         activeFilter === 'unread'
           ? prev.filter((n) => n.id !== id)
-          : prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+          : prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
       );
       await markAsReadWithSync(getToken, patientId, id);
       refreshNotifications();
     },
-    [activeFilter, getToken, patientId, refreshNotifications]
+    [activeFilter, getToken, patientId, refreshNotifications],
   );
 
   const handleDelete = useCallback(
@@ -167,8 +202,29 @@ export default function NotificationScreenWeb() {
         },
       ]);
     },
-    [getToken, patientId, refreshNotifications]
+    [getToken, patientId, refreshNotifications],
   );
+
+  const handleBack = useCallback(() => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.navigate('Main', {
+        screen: 'BottomTabs',
+        params: { screen: 'HomeScreen' },
+      });
+    }
+  }, [navigation]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredItems = useMemo(() => {
+    if (!normalizedQuery) return items;
+    return items.filter(
+      (n) =>
+        n.title.toLowerCase().includes(normalizedQuery) ||
+        n.body.toLowerCase().includes(normalizedQuery),
+    );
+  }, [items, normalizedQuery]);
 
   const filterItems: ReadonlyArray<FilterChipItem<NotificationFilter>> = useMemo(
     () =>
@@ -177,227 +233,682 @@ export default function NotificationScreenWeb() {
         label: f.label,
         count: f.key === 'unread' ? unreadCount : undefined,
       })),
-    [unreadCount]
+    [unreadCount],
   );
 
   // Group items by date
   const grouped: Array<{ title: string; data: NotificationRow[] }> = useMemo(() => {
     const groups = new Map<string, NotificationRow[]>();
-    for (const item of items) {
-      const d = item.createdAt instanceof Date ? item.createdAt : new Date(item.createdAt as number);
+    for (const item of filteredItems) {
+      const d =
+        item.createdAt instanceof Date ? item.createdAt : new Date(item.createdAt as number);
       const key = getGroupTitle(d);
       const existing = groups.get(key);
       if (existing) existing.push(item);
       else groups.set(key, [item]);
     }
     return Array.from(groups.entries()).map(([title, data]) => ({ title, data }));
+  }, [filteredItems]);
+
+  const categoryBreakdown = useMemo(() => {
+    const counts = { appointments: 0, reminders: 0, clinic: 0, messages: 0 };
+    for (const item of items) {
+      const eff =
+        item.category && item.category !== 'system'
+          ? item.category
+          : inferNotificationCategoryFromType(item.type);
+      if (eff in counts) {
+        counts[eff as keyof typeof counts] += 1;
+      }
+    }
+    return [
+      { key: 'appointments' as const, label: 'Appointments', count: counts.appointments },
+      { key: 'reminders' as const, label: 'Reminders', count: counts.reminders },
+      { key: 'clinic' as const, label: 'Clinic Updates', count: counts.clinic },
+      { key: 'messages' as const, label: 'Messages', count: counts.messages },
+    ];
   }, [items]);
 
   const verticalRhythm = isCompact ? spacing.md : spacing.lg;
+  const horizontalPadding = layout.horizontalPadding;
 
-  return (
-    <Screen
-      width="form"
-      padded={false}
-      refreshing={isRefreshing}
-      onRefresh={() => loadData(true)}
-      contentContainerStyle={{
-        paddingHorizontal: verticalRhythm,
-        paddingTop: verticalRhythm,
-        gap: verticalRhythm,
-      }}
-    >
-      {/* Filter chips (symmetrical top === bottom spacing via verticalRhythm) */}
-      <FilterChipBar
-        items={filterItems}
-        selectedKey={activeFilter}
-        onSelect={setActiveFilter}
+  const headerRightNode = (
+    <View style={styles.headerActionsRow}>
+      <IconButton
+        icon="settings"
+        accessibilityLabel="Notification settings"
+        tone="outline"
+        tooltipPlacement="bottom"
+        onPress={() => navigation.navigate('Main', { screen: 'NotificationsSettingsScreen' })}
       />
+    </View>
+  );
 
-      {unreadCount > 0 && (
-        <View style={styles.markAllRow}>
-          <Button
-            label="Mark all as read"
-            variant="ghost"
-            size="sm"
-            icon="check"
-            disabled={isMarkingAll}
-            onPress={handleMarkAllRead}
-          />
+  let cardRenderIndex = 0;
+
+  const browserAlertBanner =
+    browserSupportsAlerts && permissionStatus === 'undetermined' ? (
+      <View
+        style={[
+          styles.permBanner,
+          {
+            backgroundColor: colors.primaryLight,
+            borderRadius: radii.xl,
+            padding: spacing.lg,
+            gap: spacing.md,
+          },
+        ]}
+      >
+        <View style={styles.flex}>
+          <ThemedText variant="bodyMedium" color="primaryText" style={editorialType.rowTitle}>
+            Enable Browser Alerts
+          </ThemedText>
+          <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+            Receive real-time reminders for appointments, test results, and replies even in background tabs.
+          </ThemedText>
         </View>
-      )}
-
-      {/* Notification items */}
-      {grouped.length === 0 && !isLoading ? (
-        <EmptyState
-          icon="notifications"
-          title={activeFilter === 'all' ? 'No notifications yet' : `No ${activeFilter} notifications`}
-          message={
-            activeFilter === 'all'
-              ? 'Notifications from your clinics and reminders will appear here.'
-              : `You don't have any ${activeFilter} notifications right now.`
-          }
+        <Button
+          label="Enable"
+          variant="primary"
+          size="sm"
+          shape="pill"
+          onPress={() => void requestPermissions()}
         />
-      ) : (
-        <View style={{ gap: spacing.lg }}>
-          {grouped.map(({ title, data }) => (
-            <View key={title} style={{ gap: spacing.sm }}>
-              <ThemedText variant="captionBold" color="textMuted" style={styles.sectionHeader}>
-                {title}
+      </View>
+    ) : null;
+
+  const summaryRailNode = isDesktop ? (
+    <View style={[styles.desktopSideCol, { gap: spacing.lg }]}>
+      <View
+        style={{
+          backgroundColor: colors.surfaceSubtle,
+          borderRadius: radii.xl,
+          padding: spacing.lg,
+          gap: spacing.md,
+        }}
+      >
+        <ThemedText variant="captionMedium" color="textMuted" style={editorialType.eyebrow}>
+          ALERT SUMMARY
+        </ThemedText>
+        <View style={[styles.summaryStatsRow, { gap: spacing.lg }]}>
+          <View>
+            <ThemedText variant="h2" color="text" style={editorialType.metricValue}>
+              {unreadCount}
+            </ThemedText>
+            <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+              Unread
+            </ThemedText>
+          </View>
+          <View>
+            <ThemedText variant="h2" color="text" style={editorialType.metricValue}>
+              {items.length}
+            </ThemedText>
+            <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+              Showing
+            </ThemedText>
+          </View>
+        </View>
+
+        <View
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: colors.borderLight,
+            paddingTop: spacing.sm,
+            gap: spacing.xs,
+          }}
+        >
+          {categoryBreakdown.map((entry) => (
+            <Pressable
+              key={entry.key}
+              accessibilityRole="button"
+              accessibilityLabel={`Filter ${entry.label}`}
+              onPress={() => setActiveFilter(entry.key)}
+              style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+                styles.railBreakdownRow,
+                {
+                  paddingVertical: spacing.xs + 2,
+                  paddingHorizontal: spacing.xs,
+                  borderRadius: radii.sm,
+                  backgroundColor: hovered ? colors.card : colors.transparent,
+                  opacity: pressed ? 0.78 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+              ]}
+            >
+              <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+                {entry.label}
               </ThemedText>
-              {data.map((item) => {
-                const meta = CATEGORY_MAP[item.category] ?? CATEGORY_MAP.system;
-                const d = item.createdAt instanceof Date ? item.createdAt : new Date(item.createdAt as number);
-
-                return (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.itemCard,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: !item.isRead ? colors[meta.border] : colors.border,
-                        borderLeftColor: !item.isRead ? colors[meta.color] : colors.border,
-                        borderLeftWidth: !item.isRead ? 4 : 1,
-                        borderRadius: radii.lg,
-                      },
-                    ]}
-                  >
-                    <View style={[styles.itemMainRow, { gap: spacing.sm }]}>
-                      <Pressable
-                        onPress={() => handleItemPress(item)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${item.title}, ${item.body}`}
-                        style={(state: any) => [
-                          styles.itemMainPressable,
-                          {
-                            backgroundColor: state.hovered ? colors.surfaceSubtle : colors.transparent,
-                            padding: spacing.md,
-                            gap: spacing.md,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.categoryIconCircle,
-                            {
-                              backgroundColor: colors[meta.bg],
-                              borderRadius: radii.full,
-                              width: sizes.controlMd,
-                              height: sizes.controlMd,
-                            },
-                          ]}
-                        >
-                          <AppIcon name={meta.icon} size={sizes.iconMd} color={meta.color} />
-                        </View>
-
-                        <View style={[styles.itemContent, { gap: spacing.xxs }]}>
-                          <View style={[styles.itemTitleRow, { gap: spacing.sm }]}>
-                            <ThemedText
-                              variant={item.isRead ? 'body' : 'bodyBold'}
-                              color="text"
-                              numberOfLines={1}
-                              style={styles.flex}
-                            >
-                              {item.title}
-                            </ThemedText>
-                            {!item.isRead && (
-                              <View
-                                style={[
-                                  styles.unreadIndicator,
-                                  { backgroundColor: colors[meta.color], borderRadius: radii.full },
-                                ]}
-                              />
-                            )}
-                          </View>
-                          <ThemedText variant="small" color="textSecondary" numberOfLines={2}>
-                            {item.body}
-                          </ThemedText>
-                          <ThemedText variant="caption" color="textMuted">
-                            {relativeTime(d)}
-                          </ThemedText>
-                        </View>
-                      </Pressable>
-
-                      {/* Web inline actions (siblings of main pressable to prevent nested buttons) */}
-                      <View
-                        style={[
-                          styles.itemActions,
-                          {
-                            gap: spacing.xxs,
-                            paddingTop: spacing.md,
-                            paddingRight: spacing.md,
-                          },
-                        ]}
-                      >
-                        {!item.isRead && (
-                          <Pressable
-                            onPress={(e) => handleMarkReadSingle(item.id, e)}
-                            accessibilityRole="button"
-                            accessibilityLabel="Mark as read"
-                            style={(s: any) => [
-                              styles.actionBtn,
-                              {
-                                backgroundColor: s.hovered ? colors.primaryLight : colors.transparent,
-                                borderRadius: radii.md,
-                                padding: spacing.xs,
-                              },
-                            ]}
-                          >
-                            <AppIcon name="check" size={sizes.iconSm} color="primary" />
-                          </Pressable>
-                        )}
-                        <Pressable
-                          onPress={(e) => handleDelete(item.id, e)}
-                          accessibilityRole="button"
-                          accessibilityLabel="Delete notification"
-                          style={(s: any) => [
-                            styles.actionBtn,
-                            {
-                              backgroundColor: s.hovered ? colors.emergencyBg : colors.transparent,
-                              borderRadius: radii.md,
-                              padding: spacing.xs,
-                            },
-                          ]}
-                        >
-                          <AppIcon
-                            name="trash"
-                            size={sizes.iconSm}
-                            color="emergency"
-                          />
-                        </Pressable>
-                      </View>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
+              <ThemedText variant="smallMedium" color="text">
+                {entry.count}
+              </ThemedText>
+            </Pressable>
           ))}
         </View>
-      )}
-    </Screen>
+      </View>
+
+      {browserAlertBanner}
+    </View>
+  ) : null;
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <CollapsibleHeader
+        scrollY={scrollY}
+        title="Notifications"
+        subtitle={unreadCount > 0 ? `${unreadCount} unread` : 'Care alerts'}
+        overlay
+        revealRange={[48, 112]}
+        maxContentWidth={SCREEN_MAX_WIDTH.content}
+        horizontalPadding={horizontalPadding}
+        onBackPress={handleBack}
+        right={isCompact ? headerRightNode : undefined}
+      />
+
+      <Animated.ScrollView
+        style={[
+          styles.flex,
+          Platform.OS === 'web'
+            ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle)
+            : null,
+        ]}
+        overScrollMode="never"
+        bounces={false}
+        showsVerticalScrollIndicator={false}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+          useNativeDriver: false,
+        })}
+        scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => void loadData(true)}
+            tintColor={colors.primary}
+          />
+        }
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: insets.top + OVERLAY_HEADER_OFFSET },
+        ]}
+      >
+        <DetailAmbientBackdrop height={insets.top + 260} />
+
+        <View
+          style={[
+            styles.maxContainer,
+            {
+              paddingHorizontal: horizontalPadding,
+              paddingTop: verticalRhythm,
+              paddingBottom: layout.pageBottomPadding,
+              gap: verticalRhythm,
+            },
+          ]}
+        >
+          {/* Hero Row */}
+          <View style={styles.heroRow}>
+            <View style={styles.heroTitleCol}>
+              <DetailHeroTitle style={editorialType.hero}>Notifications</DetailHeroTitle>
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                numberOfLines={2}
+                style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
+              >
+                Appointments, test results, and care team alerts
+              </ThemedText>
+            </View>
+
+            {!isCompact ? (
+              <View style={[styles.heroActions, { gap: spacing.xs }]}>
+                {unreadCount > 0 && (
+                  <Button
+                    label="Mark all as read"
+                    variant="secondary"
+                    size="sm"
+                    shape="pill"
+                    disabled={isMarkingAll}
+                    onPress={() => void handleMarkAllRead()}
+                  />
+                )}
+                <Button
+                  label="Preferences"
+                  variant="outline"
+                  size="sm"
+                  shape="pill"
+                  onPress={() =>
+                    navigation.navigate('Main', { screen: 'NotificationsSettingsScreen' })
+                  }
+                />
+              </View>
+            ) : null}
+          </View>
+
+          {/* Browser Push Enablement Prompt on tablet/mobile (desktop renders inside right summary rail) */}
+          {!isDesktop ? browserAlertBanner : null}
+
+          {/* Search Bar & Filter Chips */}
+          <View style={{ gap: spacing.md }}>
+            <SearchBar
+              variant="pill"
+              size="lg"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              onClear={() => setSearchQuery('')}
+              placeholder="Search notifications..."
+              accessibilityLabel="Search notifications"
+            />
+
+            <View style={isCompact ? { marginHorizontal: -horizontalPadding } : undefined}>
+              <FilterChipBar
+                items={filterItems}
+                selectedKey={activeFilter}
+                onSelect={setActiveFilter}
+                contentContainerStyle={
+                  isCompact
+                    ? { paddingHorizontal: horizontalPadding, gap: spacing.sm }
+                    : undefined
+                }
+              />
+            </View>
+          </View>
+
+          {/* Notification items (flat hairline-divided sectional feed + desktop 2-column summary rail) */}
+          <MotionTransitionStage
+            stageKey={`${activeFilter}:${normalizedQuery ? 'q' : 'all'}`}
+            style={{ marginTop: spacing.xs }}
+          >
+            <View style={isDesktop ? [styles.desktopColumns, { gap: spacing['2xl'] }] : undefined}>
+              <View style={isDesktop ? styles.desktopPrimaryCol : undefined}>
+                {isCompact && filteredItems.length > 0 ? (
+                  <ThemedText
+                    variant="caption"
+                    color="textMuted"
+                    style={{ marginBottom: spacing.xs }}
+                  >
+                    Swipe left to mark read or delete
+                  </ThemedText>
+                ) : null}
+
+                {isLoading && items.length === 0 ? (
+                  <RecordSkeletonList count={4} padded={false} />
+                ) : grouped.length === 0 ? (
+                  <EmptyState
+                    centered
+                    icon="notifications"
+                    title={
+                      normalizedQuery
+                        ? 'No matching notifications'
+                        : activeFilter === 'all'
+                          ? 'No notifications yet'
+                          : `No ${activeFilter} notifications`
+                    }
+                    message={
+                      normalizedQuery
+                        ? `No notifications matched "${searchQuery.trim()}".`
+                        : activeFilter === 'all'
+                          ? 'Notifications from your clinics and reminders will appear here.'
+                          : `You don't have any ${activeFilter} notifications right now.`
+                    }
+                    actionLabel={normalizedQuery || activeFilter !== 'all' ? 'Show All' : undefined}
+                    onActionPress={
+                      normalizedQuery || activeFilter !== 'all'
+                        ? () => {
+                            setSearchQuery('');
+                            setActiveFilter('all');
+                          }
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <View style={{ gap: spacing['2xl'] }}>
+                    {grouped.map(({ title, data }) => (
+                      <View key={title} style={{ gap: spacing.xs }}>
+                        <ThemedText
+                          variant="captionMedium"
+                          color="textMuted"
+                          style={[
+                            editorialType.eyebrow,
+                            styles.sectionHeader,
+                            { paddingHorizontal: isCompact ? 0 : spacing.xs },
+                          ]}
+                        >
+                          {`${title} · ${data.length}`}
+                        </ThemedText>
+
+                        <View style={isCompact ? { marginHorizontal: -horizontalPadding } : undefined}>
+                          {data.map((item, idxInGroup) => {
+                            const effectiveCategory =
+                              item.category && item.category !== 'system'
+                                ? item.category
+                                : inferNotificationCategoryFromType(item.type);
+                            const meta = CATEGORY_MAP[effectiveCategory] ?? CATEGORY_MAP.system;
+                            const d =
+                              item.createdAt instanceof Date
+                                ? item.createdAt
+                                : new Date(item.createdAt as number);
+                            const idx = cardRenderIndex++;
+                            const showDivider = idxInGroup < data.length - 1;
+                            const rightSwipeActions: SwipeActionItem[] = [
+                              ...(!item.isRead
+                                ? [
+                                    {
+                                      key: 'read',
+                                      label: 'Read',
+                                      icon: 'check' as IconName,
+                                      tone: 'primary' as const,
+                                      accessibilityLabel: 'Mark notification as read',
+                                      onPress: () => void handleMarkReadSingle(item.id),
+                                    },
+                                  ]
+                                : []),
+                              {
+                                key: 'delete',
+                                label: 'Delete',
+                                icon: 'trash',
+                                tone: 'danger',
+                                accessibilityLabel: 'Delete notification',
+                                onPress: () => void handleDelete(item.id),
+                              },
+                            ];
+
+                            return (
+                              <MotionCardEnter key={item.id} index={idx}>
+                                <WebSwipeableRow
+                                  enabled={isCompact}
+                                  rowId={item.id}
+                                  borderRadius={0}
+                                  leftActionWidth={getSwipeStripWidth(!item.isRead ? 1 : 0)}
+                                  actionWidth={getSwipeStripWidth(rightSwipeActions.length)}
+                                  renderLeftActions={
+                                    !item.isRead
+                                      ? (close) => (
+                                          <SwipeActionStrip
+                                            side="left"
+                                            actions={[
+                                              {
+                                                key: 'read-left',
+                                                label: 'Read',
+                                                icon: 'check',
+                                                tone: 'primary',
+                                                accessibilityLabel: 'Mark notification as read',
+                                                onPress: () => void handleMarkReadSingle(item.id),
+                                              },
+                                            ]}
+                                            onActionStart={close}
+                                          />
+                                        )
+                                      : undefined
+                                  }
+                                  renderRightActions={(close) => (
+                                    <SwipeActionStrip
+                                      actions={rightSwipeActions}
+                                      onActionStart={close}
+                                    />
+                                  )}
+                                >
+                                  {({ isOpen, close, consumeDragGuard }) => (
+                                    <View
+                                      style={[
+                                        styles.itemRowWrap,
+                                        {
+                                          backgroundColor: item.isRead
+                                            ? isCompact
+                                              ? colors.background
+                                              : colors.transparent
+                                            : colors.surfaceSubtle,
+                                          borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
+                                          borderBottomColor: colors.borderLight,
+                                          borderRadius: !isCompact && !item.isRead ? radii.md : 0,
+                                        },
+                                      ]}
+                                    >
+                                      <Pressable
+                                        onPress={() => {
+                                          if (isCompact) {
+                                            if (consumeDragGuard()) return;
+                                            if (isOpen) {
+                                              close();
+                                              return;
+                                            }
+                                          }
+                                          void handleItemPress(item);
+                                        }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`${item.title}, ${item.body}`}
+                                        style={(state: any) => [
+                                          styles.itemMainPressable,
+                                          {
+                                            backgroundColor: state.pressed
+                                              ? colors.surfaceSubtle
+                                              : !isCompact && state.hovered
+                                                ? colors.surfaceMuted
+                                                : 'transparent',
+                                            borderRadius: !isCompact ? radii.md : 0,
+                                            paddingVertical: spacing.md + spacing.xxs,
+                                            paddingHorizontal: isCompact ? horizontalPadding : spacing.md,
+                                            gap: spacing.md,
+                                          },
+                                          Platform.OS === 'web'
+                                            ? ({
+                                                cursor: 'pointer',
+                                                transition: 'background-color 140ms ease',
+                                              } as unknown as ViewStyle)
+                                            : null,
+                                        ]}
+                                      >
+                                        <View
+                                          style={[
+                                            styles.categoryIconCircle,
+                                            {
+                                              backgroundColor: colors[meta.bg],
+                                              borderRadius: radii.full,
+                                            },
+                                          ]}
+                                        >
+                                          <AppIcon
+                                            name={meta.icon}
+                                            size={sizes.iconMd}
+                                            color={meta.color}
+                                          />
+                                        </View>
+
+                                        <View style={[styles.itemContent, { gap: spacing.xxs }]}>
+                                          <View style={[styles.itemTitleRow, { gap: spacing.sm }]}>
+                                            <ThemedText
+                                              variant={item.isRead ? 'body' : 'bodyMedium'}
+                                              color="text"
+                                              numberOfLines={1}
+                                              style={[
+                                                styles.flex,
+                                                item.isRead ? editorialType.rowTitleRead : editorialType.rowTitle,
+                                              ]}
+                                            >
+                                              {item.title}
+                                            </ThemedText>
+                                            {!item.isRead && (
+                                              <View
+                                                style={[
+                                                  styles.unreadIndicator,
+                                                  {
+                                                    backgroundColor: colors[meta.color],
+                                                    borderRadius: radii.full,
+                                                  },
+                                                ]}
+                                              />
+                                            )}
+                                          </View>
+                                          <ThemedText
+                                            variant="small"
+                                            color="textSecondary"
+                                            numberOfLines={2}
+                                            style={editorialType.subtitle}
+                                          >
+                                            {item.body}
+                                          </ThemedText>
+                                          <ThemedText variant="caption" color="textMuted">
+                                            {relativeTime(d)}
+                                          </ThemedText>
+                                        </View>
+                                      </Pressable>
+
+                                      {/* Desktop/tablet inline actions (mobile uses swipe actions instead) */}
+                                      {!isCompact ? (
+                                        <View
+                                          style={[
+                                            styles.itemActions,
+                                            {
+                                              gap: spacing.xxs,
+                                              paddingTop: spacing.md,
+                                              paddingRight: spacing.sm,
+                                            },
+                                          ]}
+                                        >
+                                          {!item.isRead && (
+                                            <IconButton
+                                              icon="check"
+                                              accessibilityLabel="Mark as read"
+                                              color="primary"
+                                              tone="plain"
+                                              hitSize={34}
+                                              onPress={(e: any) => void handleMarkReadSingle(item.id, e)}
+                                            />
+                                          )}
+                                          <IconButton
+                                            icon="trash"
+                                            accessibilityLabel="Delete notification"
+                                            color="emergency"
+                                            tone="plain"
+                                            hitSize={34}
+                                            onPress={(e: any) => void handleDelete(item.id, e)}
+                                          />
+                                        </View>
+                                      ) : null}
+                                    </View>
+                                  )}
+                                </WebSwipeableRow>
+                              </MotionCardEnter>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+
+              {summaryRailNode}
+            </View>
+          </MotionTransitionStage>
+        </View>
+      </Animated.ScrollView>
+
+      {isCompact && unreadCount > 0 ? (
+        <View
+          style={[
+            styles.mobileFooterBar,
+            {
+              backgroundColor: colors.background,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: colors.borderLight,
+              paddingHorizontal: horizontalPadding,
+              paddingTop: spacing.md,
+              paddingBottom: Math.max(insets.bottom, spacing.md),
+            },
+          ]}
+        >
+          <Button
+            label={`Mark all as read (${unreadCount})`}
+            variant="secondary"
+            size="md"
+            shape="pill"
+            fullWidth
+            disabled={isMarkingAll}
+            onPress={() => void handleMarkAllRead()}
+          />
+        </View>
+      ) : null}
+
+      <LiveHomeOfflinePillBanner
+        bottomOffset={isCompact && unreadCount > 0 ? Math.max(insets.bottom, 16) + 76 : Math.max(insets.bottom, 16)}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    width: '100%',
+    position: 'relative',
+  },
   flex: {
     flex: 1,
   },
-  markAllRow: {
+  scrollContent: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  maxContainer: {
+    width: '100%',
+    maxWidth: SCREEN_MAX_WIDTH.content,
+  },
+  headerActionsRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  heroTitleCol: {
+    flex: 1,
+    minWidth: 180,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  permBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  desktopColumns: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    width: '100%',
+  },
+  desktopPrimaryCol: {
+    flex: 7,
+    minWidth: 0,
+  },
+  desktopSideCol: {
+    flex: 4,
+    minWidth: 260,
+  },
+  summaryStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  railBreakdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  mobileFooterBar: {
+    width: '100%',
   },
   sectionHeader: {
     textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
-  itemCard: {
-    borderWidth: 1,
-    width: '100%',
-    overflow: 'hidden',
-  },
-  itemMainRow: {
+  itemRowWrap: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    width: '100%',
   },
   itemMainPressable: {
     flex: 1,
@@ -406,6 +917,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   categoryIconCircle: {
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -421,13 +934,11 @@ const styles = StyleSheet.create({
   unreadIndicator: {
     width: 8,
     height: 8,
+    flexShrink: 0,
   },
   itemActions: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  actionBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexShrink: 0,
   },
 });

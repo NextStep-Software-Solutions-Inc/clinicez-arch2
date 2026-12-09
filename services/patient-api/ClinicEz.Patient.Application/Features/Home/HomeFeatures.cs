@@ -178,7 +178,8 @@ public sealed record SearchPatientCatalogQuery(
     string Category = "all",
     bool AvailableTodayOnly = false,
     bool OpenNowOnly = false,
-    int Take = 20) : IRequest<DirectorySearchResponseDto>;
+    int Take = 20,
+    int Skip = 0) : IRequest<DirectorySearchResponseDto>;
 
 public sealed class SearchPatientCatalogQueryValidator : AbstractValidator<SearchPatientCatalogQuery>
 {
@@ -193,7 +194,8 @@ public sealed class SearchPatientCatalogQueryValidator : AbstractValidator<Searc
         RuleFor(x => x.Category)
             .Must(c => string.IsNullOrWhiteSpace(c) || ValidCategories.Contains(c.Trim()))
             .WithMessage("Category must be one of: all, doctors, clinics, services.");
-        RuleFor(x => x.Take).InclusiveBetween(1, 50);
+        RuleFor(x => x.Take).InclusiveBetween(1, 200);
+        RuleFor(x => x.Skip).GreaterThanOrEqualTo(0);
     }
 }
 
@@ -208,6 +210,7 @@ public sealed class SearchPatientCatalogQueryHandler(IDirectoryCatalogSearchServ
             request.AvailableTodayOnly,
             request.OpenNowOnly,
             request.Take,
+            request.Skip,
             cancellationToken);
 }
 
@@ -217,7 +220,8 @@ public sealed record SearchDirectoryQuery(
     bool AvailableTodayOnly = false,
     bool OpenNowOnly = false,
     int Take = 20,
-    Guid? ForPatientId = null) : IRequest<DirectorySearchResponseDto>;
+    Guid? ForPatientId = null,
+    int Skip = 0) : IRequest<DirectorySearchResponseDto>;
 
 public sealed class SearchDirectoryQueryValidator : AbstractValidator<SearchDirectoryQuery>
 {
@@ -231,7 +235,8 @@ public sealed class SearchDirectoryQueryValidator : AbstractValidator<SearchDire
         RuleFor(x => x.Category)
             .Must(c => string.IsNullOrWhiteSpace(c) || ValidCategories.Contains(c.Trim()))
             .WithMessage("Category must be one of: all, doctors, clinics, services.");
-        RuleFor(x => x.Take).InclusiveBetween(1, 50);
+        RuleFor(x => x.Take).InclusiveBetween(1, 200);
+        RuleFor(x => x.Skip).GreaterThanOrEqualTo(0);
     }
 }
 
@@ -246,6 +251,7 @@ public sealed class SearchDirectoryQueryHandler(IDirectoryCatalogSearchService s
             request.AvailableTodayOnly,
             request.OpenNowOnly,
             request.Take,
+            request.Skip,
             cancellationToken);
 }
 

@@ -161,4 +161,79 @@ public sealed class GetPatientMeQueryHandlerTests
         result.Allergies[0].Severity.Should().Be("Severe");
         result.Allergies[0].Reaction.Should().Be("Hives and swelling");
     }
+
+    [Fact]
+    public async Task Handle_MapsActiveAndPendingClinicMembershipsForSelfAndManagedDependents()
+    {
+        var activeClinicId = Guid.NewGuid();
+        var rejectedClinicId = Guid.NewGuid();
+        var depClinicId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        var depId = Guid.NewGuid();
+
+        var patient = new Patient
+        {
+            Id = patientId,
+            ClinicEzId = "CE-X0DF-HAEG",
+            ClerkUserId = "user_with_memberships",
+            FirstName = "Anna",
+            LastName = "Rizal",
+            DateOfBirth = new DateOnly(2010, 5, 1),
+            ClinicMemberships = new List<ClinicMembership>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    PatientId = patientId,
+                    ClinicId = activeClinicId,
+                    Clinic = new Clinic { Id = activeClinicId, Slug = "main-clinic", Name = "Main Clinic" },
+                    Status = ClinicMembershipStatus.Active
+                },
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    PatientId = patientId,
+                    ClinicId = rejectedClinicId,
+                    Clinic = new Clinic { Id = rejectedClinicId, Slug = "rejected-clinic", Name = "Rejected Clinic" },
+                    Status = ClinicMembershipStatus.Rejected
+                }
+            },
+            ManagedDependents = new List<Patient>
+            {
+                new()
+                {
+                    Id = depId,
+                    ClinicEzId = "CE-DEP-0001",
+                    FirstName = "Baby",
+                    LastName = "Rizal",
+                    DateOfBirth = new DateOnly(2022, 1, 1),
+                    ClinicMemberships = new List<ClinicMembership>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            PatientId = depId,
+                            ClinicId = depClinicId,
+                            Clinic = new Clinic { Id = depClinicId, Slug = "pedia-branch", Name = "Pedia Branch" },
+                            Status = ClinicMembershipStatus.Pending
+                        }
+                    }
+                }
+            }
+        };
+
+        _repo.GetForMeByClerkUserIdAsync("user_with_memberships", Arg.Any<CancellationToken>())
+            .Returns(patient);
+
+        var result = await CreateHandler().Handle(new GetPatientMeQuery("user_with_memberships"), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.ClinicMemberships.Should().NotBeNull();
+        result.ClinicMemberships.Should().HaveCount(2);
+        result.ClinicMemberships!.Should().ContainSingle(m =>
+            m.ClinicId == activeClinicId && m.ClinicSlug == "main-clinic" && m.IsSelf && m.Status == "Active");
+        result.ClinicMemberships!.Should().ContainSingle(m =>
+            m.ClinicId == depClinicId && m.ClinicSlug == "pedia-branch" && !m.IsSelf && m.Status == "Pending");
+        result.ClinicMemberships!.Should().NotContain(m => m.ClinicId == rejectedClinicId);
+    }
 }

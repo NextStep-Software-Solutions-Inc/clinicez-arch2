@@ -11,6 +11,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useSignIn, useSignUp, useSSO } from '@clerk/expo';
 import * as WebBrowser from 'expo-web-browser';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -24,6 +25,10 @@ import {
   resolveDefaultSecondFactorStrategy,
   prepareSecondFactorIfNeeded,
 } from '../../utils/mfaHelpers';
+import {
+  isEmailVerificationPending,
+  prepareSignUpEmailVerificationIfNeeded,
+} from '../../utils/signUpVerifyHelpers';
 
 // Warm up browser on Android if available
 WebBrowser.maybeCompleteAuthSession();
@@ -35,6 +40,7 @@ export default function SignupScreen() {
   const { startSSOFlow } = useSSO();
   const { unlock } = useAuth();
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
 
   const [firstName, setFirstName] = useState('');
   const [username, setUsername] = useState('');
@@ -71,10 +77,25 @@ export default function SignupScreen() {
       return;
     }
 
-    const { error: sendError } = await signUp.verifications.sendEmailCode();
-    if (sendError) {
-      setErrorMessage(sendError.message || 'Failed to send verification code.');
+    if (signUp.status === 'complete') {
+      const { error: finalizeError } = await signUp.finalize({
+        navigate: async ({ session }) => {
+          if (session?.currentTask) return;
+          unlock();
+        },
+      });
+      if (finalizeError) {
+        setErrorMessage(finalizeError.message || 'Failed to finalize registration.');
+      }
       return;
+    }
+
+    if (isEmailVerificationPending(signUp) || signUp.unverifiedFields == null) {
+      const { error: sendError } = await signUp.verifications.sendEmailCode();
+      if (sendError) {
+        setErrorMessage(sendError.message || 'Failed to send verification code.');
+        return;
+      }
     }
 
     navigation.navigate('Auth', { screen: 'Verify' });
@@ -103,6 +124,11 @@ export default function SignupScreen() {
         await prepareSecondFactorIfNeeded(signIn?.mfa ? signIn : mfaSource, strategy);
         navigation.navigate('Auth', { screen: 'Verify' });
       } else if (ssoSignUp?.status === 'missing_requirements') {
+        const { error: prepError } = await prepareSignUpEmailVerificationIfNeeded(ssoSignUp);
+        if (prepError) {
+          setErrorMessage(prepError.message || 'Failed to send email verification code.');
+          return;
+        }
         navigation.navigate('Auth', { screen: 'Verify' });
       }
     } catch (err: any) {
@@ -123,9 +149,11 @@ export default function SignupScreen() {
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingHorizontal: spacing.xl,
-            paddingTop: spacing['2xl'],
-            paddingBottom: spacing['2xl'],
+            paddingHorizontal: layout.horizontalPadding,
+            paddingVertical: layout.isCompact ? spacing['2xl'] : spacing['4xl'],
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
+            width: '100%',
+            alignSelf: 'center',
             gap: spacing.lg,
           },
         ]}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { DeviceEventEmitter, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import NetInfo from '@react-native-community/netinfo';
 import { db } from '@db/index';
@@ -22,6 +22,7 @@ import {
   consultations,
   prescriptions,
   labResults,
+  inboxLabResults,
   imagingResults,
   vaccinationsAdministered,
   clinicalAssessments,
@@ -36,12 +37,13 @@ import { SettingsSection, SettingsRow } from '@ui/SettingsItem';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
 import { useOfflineAlert } from 'contexts/OfflineAlertContext';
-import { useBreakpoint } from 'hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { syncFullProfile } from 'services/api/syncService';
 import { loadPatientSex, type PatientSexLookupResult } from 'services/profile/patientSex';
 import { useProfileSync } from 'hooks/useProfileSync';
 import { dialog } from '@utils/dialog';
 import { pluralizeCount as plural } from '@utils/pluralize';
+import { canStartProfileBackgroundFetch } from '../../../utils/sessionExpiry';
 
 type Counts = {
   addresses: number;
@@ -92,7 +94,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     addressCount, emergencyCount, providerCount, allergyCount, medicationCount,
     surgeryCount, illnessCount, chronicCount, disabilityCount, immunizationCount,
     familyCount, travelCount, pregnancyCount,
-    vitalSignRows, telemetryRows, labResultCount, physicalExamCount,
+    vitalSignRows, telemetryRows, labResultCount, inboxLabResultCount, physicalExamCount,
     clinicalAssessmentCount, ncdCount,
   ] = await Promise.all([
     db.select({ c: count() }).from(patientAddresses).where(and(eq(patientAddresses.patientId, patientId), isNull(patientAddresses.deletedAt))),
@@ -111,6 +113,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     db.select().from(vitalSigns).where(eq(vitalSigns.patientId, patientId)),
     db.select().from(patientVitalTelemetry).where(eq(patientVitalTelemetry.patientId, patientId)),
     db.select({ c: count() }).from(labResults).where(eq(labResults.patientId, patientId)),
+    db.select({ c: count() }).from(inboxLabResults).where(eq(inboxLabResults.patientId, patientId)),
     db.select({ c: count() }).from(patientPhysicalExamProfile).where(eq(patientPhysicalExamProfile.patientId, patientId)),
     db.select({ c: count() }).from(clinicalAssessments).where(eq(clinicalAssessments.patientId, patientId)),
     db.select({ c: count() }).from(patientNcdQuestionnaire).where(eq(patientNcdQuestionnaire.patientId, patientId)),
@@ -136,7 +139,7 @@ async function loadCounts(patientId: string): Promise<Counts> {
     travel: travelCount[0]?.c ?? 0,
     pregnancies: pregnancyCount[0]?.c ?? 0,
     vitalSigns: mergedVitalsCount,
-    labResults: labResultCount[0]?.c ?? 0,
+    labResults: (labResultCount[0]?.c ?? 0) + (inboxLabResultCount[0]?.c ?? 0),
     physicalExams: physicalExamCount[0]?.c ?? 0,
     clinicalAssessments: clinicalAssessmentCount[0]?.c ?? 0,
     ncdQuestionnaire: ncdCount[0]?.c ?? 0,
@@ -145,15 +148,23 @@ async function loadCounts(patientId: string): Promise<Counts> {
 
 export default function ProfileScreenWeb() {
   const navigation = useNavigation<any>();
-  const { internalPatientId, getToken, isSessionExpired, startReauth } = useAuth();
+  const {
+    internalPatientId,
+    getToken,
+    isClerkLoaded,
+    isClerkSignedIn,
+    isSessionExpired,
+    startReauth,
+  } = useAuth();
   const { showOfflineAlert } = useOfflineAlert();
   const { colors, spacing, sizes } = useAppTheme();
-  const { isCompact } = useBreakpoint();
+  const layout = useScreenLayout();
 
   const [counts, setCounts] = useState<Counts | null>(null);
   const [patientSex, setPatientSex] = useState<PatientSexLookupResult>({ sex: null, loaded: false });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const hasBackgroundFetchedRef = useRef(false);
+  const inFlightBackgroundFetchRef = useRef(false);
   const loadSeqRef = useRef(0);
 
   const reloadProfileData = useCallback(() => {
@@ -173,33 +184,62 @@ export default function ProfileScreenWeb() {
   }, [internalPatientId]);
 
   const fetchAndHydrateFullRecord = useCallback(async (): Promise<boolean> => {
-    if (!internalPatientId || isSessionExpired) return false;
+    if (!internalPatientId || !isClerkLoaded || !isClerkSignedIn || isSessionExpired) return false;
     const res = await syncFullProfile(internalPatientId, getToken);
     return res.success;
-  }, [internalPatientId, getToken, isSessionExpired]);
+  }, [internalPatientId, getToken, isClerkLoaded, isClerkSignedIn, isSessionExpired]);
 
   useProfileSync(reloadProfileData);
 
   useEffect(() => {
-    if (isSessionExpired) {
+    const sub = DeviceEventEmitter.addListener('documents-synced', () => {
+      reloadProfileData();
+    });
+    return () => sub.remove();
+  }, [reloadProfileData]);
+
+  useEffect(() => {
+    if (isSessionExpired || !internalPatientId) {
       hasBackgroundFetchedRef.current = false;
     }
-  }, [isSessionExpired]);
+  }, [isSessionExpired, internalPatientId]);
 
   useEffect(() => {
     reloadProfileData();
-    if (!isSessionExpired && !hasBackgroundFetchedRef.current) {
-      hasBackgroundFetchedRef.current = true;
+    if (
+      canStartProfileBackgroundFetch({
+        internalPatientId,
+        isClerkLoaded,
+        isClerkSignedIn,
+        isSessionExpired,
+        hasBackgroundFetched: hasBackgroundFetchedRef.current,
+        inFlight: inFlightBackgroundFetchRef.current,
+      })
+    ) {
+      inFlightBackgroundFetchRef.current = true;
       NetInfo.fetch()
         .then(async (state) => {
           if (state.isConnected) {
             const ok = await fetchAndHydrateFullRecord();
-            if (ok) reloadProfileData();
+            if (ok) {
+              hasBackgroundFetchedRef.current = true;
+              reloadProfileData();
+            }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          inFlightBackgroundFetchRef.current = false;
+        });
     }
-  }, [fetchAndHydrateFullRecord, isSessionExpired, reloadProfileData]);
+  }, [
+    fetchAndHydrateFullRecord,
+    internalPatientId,
+    isClerkLoaded,
+    isClerkSignedIn,
+    isSessionExpired,
+    reloadProfileData,
+  ]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -238,8 +278,9 @@ export default function ProfileScreenWeb() {
       contentContainerStyle={[
         styles.scrollContent,
         {
-          padding: isCompact ? spacing.lg : spacing['2xl'],
-          paddingBottom: spacing['4xl'],
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
         },
       ]}
       showsVerticalScrollIndicator={false}
@@ -252,7 +293,7 @@ export default function ProfileScreenWeb() {
         />
       }
     >
-      <View style={[styles.container, { maxWidth: sizes.contentMaxWidth }]}>
+      <View style={[styles.container, { maxWidth: SCREEN_MAX_WIDTH.content }]}>
         <ProfileCard />
 
         <SettingsSection title="About You">
@@ -467,6 +508,18 @@ export default function ProfileScreenWeb() {
                 : { type: 'loading' }
             }
             onPress={() => navigation.navigate('Main', { screen: 'NcdQuestionnaireScreen' })}
+          />
+        </SettingsSection>
+
+        {/* App & Account */}
+        <SettingsSection title="App & Account">
+          <SettingsRow
+            title="Settings"
+            subtitle="Security, privacy, notifications, appearance & sign out"
+            icon={{ android: 'settings', ios: 'gear' }}
+            iconColor={colors.primary}
+            right={{ type: 'chevron' }}
+            onPress={() => navigation.navigate('Main', { screen: 'SettingsScreen' })}
           />
         </SettingsSection>
       </View>

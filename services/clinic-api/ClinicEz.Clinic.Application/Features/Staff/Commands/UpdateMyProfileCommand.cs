@@ -268,6 +268,12 @@ public sealed class UpdateMyProfileCommandHandler : IRequestHandler<UpdateMyProf
                         _clinicContext.StaffName,
                         cancellationToken);
                 }
+                else if (settings?.PlatformVerificationStatus == PlatformVerificationStatus.Verified &&
+                         settings.IsDirectoryPublished)
+                {
+                    await _directorySyncService.EnqueueDirectoryUpdateAsync(settings, cancellationToken);
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                }
             }
         }
 

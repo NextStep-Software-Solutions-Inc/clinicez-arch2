@@ -18,10 +18,31 @@ public sealed class GetAvailableSlotsEndpoint : IEndpoint
             CancellationToken ct,
             [FromQuery] Guid? forPatientId = null) =>
         {
-            var query = new GetAvailableSlotsQuery(clinicId, providerId, date, forPatientId);
-            var slots = await sender.Send(query, ct);
-            
-            return Results.Ok(ApiResponse<object>.Success(new { date = date.ToString("yyyy-MM-dd"), slots = slots }));
+            var query = new GetAvailableSlotsWithCapabilitiesQuery(clinicId, providerId, date, forPatientId);
+            var result = await sender.Send(query, ct);
+
+            return Results.Ok(ApiResponse<object>.Success(new
+            {
+                date = date.ToString("yyyy-MM-dd"),
+                slots = result.Slots,
+                isClinicOnline = result.IsClinicOnline,
+                isOnlineBookingEnabled = result.IsOnlineBookingEnabled,
+                isGated = result.IsGated,
+                isUnlocked = result.IsUnlocked,
+                membershipStatus = result.MembershipStatus,
+                unavailableReason = result.UnavailableReason,
+                supportsTeleconsult = result.SupportsTeleconsult,
+                defaultSlotDurationMinutes = result.DefaultSlotDurationMinutes,
+                maxActiveBookingsPerPatient = result.MaxActiveBookingsPerPatient,
+                maxAdvanceBookingDays = result.MaxAdvanceBookingDays,
+                doctorIsOnDuty = result.DoctorIsOnDuty,
+                nonAvailabilityReason = result.NonAvailabilityReason,
+                activeGlobalBookings = result.ActiveGlobalBookings,
+                maxGlobalBookings = result.MaxGlobalBookings,
+                activeClinicBookings = result.ActiveClinicBookings,
+                canBookAtClinic = result.CanBookAtClinic,
+                limitReason = result.LimitReason,
+            }));
         })
         .WithTags("Appointments")
         .WithName("GetAvailableSlots")

@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import ThemedText from '@ui/ThemedText';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
@@ -16,8 +16,8 @@ export default function SegmentedControl({ options, selectedIndex, onChange }: S
 
   useEffect(() => {
     if (containerWidth === 0) return;
-    // Each pill is exactly half the inner container (minus 2px padding on each side)
-    const pillWidth = (containerWidth - 4) / 2;
+    // Each pill is exactly half the inner container (minus 4px padding on each side)
+    const pillWidth = (containerWidth - 8) / 2;
     Animated.spring(translateX, {
       toValue: selectedIndex * pillWidth,
       useNativeDriver: true,
@@ -26,15 +26,14 @@ export default function SegmentedControl({ options, selectedIndex, onChange }: S
     }).start();
   }, [selectedIndex, translateX, containerWidth]);
 
-  const pillWidth = containerWidth > 0 ? (containerWidth - 4) / 2 : 0;
+  const pillWidth = containerWidth > 0 ? (containerWidth - 8) / 2 : 0;
 
   return (
     <View
       style={[
         styles.container,
         {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
+          backgroundColor: colors.surfaceSubtle,
           borderRadius: radii.full,
         },
       ]}
@@ -62,14 +61,25 @@ export default function SegmentedControl({ options, selectedIndex, onChange }: S
             onPress={() => onChange(idx as 0 | 1)}
             accessibilityRole="tab"
             accessibilityState={{ selected: isActive }}
-            style={({ hovered }: any) => [
-              styles.option,
-              hovered && !isActive && { opacity: 0.8 },
-            ]}
+            style={(state) => {
+              const s = state as { hovered?: boolean; focused?: boolean; pressed: boolean };
+              return [
+                styles.option,
+                { borderRadius: radii.full },
+                s.hovered && !isActive && { opacity: 0.85 },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      outlineStyle: 'none',
+                      transition: 'opacity 120ms ease',
+                    } as unknown as ViewStyle)
+                  : null,
+              ];
+            }}
           >
             <ThemedText
-              variant={isActive ? 'bodyBold' : 'body'}
-              style={{ color: isActive ? colors.onPrimary : colors.text }}
+              variant={isActive ? 'smallBold' : 'small'}
+              style={{ color: isActive ? colors.onPrimary : colors.textSecondary }}
             >
               {label}
             </ThemedText>
@@ -83,16 +93,15 @@ export default function SegmentedControl({ options, selectedIndex, onChange }: S
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
-    padding: 2,
-    borderWidth: StyleSheet.hairlineWidth,
+    padding: 4,
     overflow: 'hidden',
     alignSelf: 'stretch',
   },
   activePill: {
     position: 'absolute',
-    top: 2,
-    bottom: 2,
-    left: 2,
+    top: 4,
+    bottom: 4,
+    left: 4,
   },
   option: {
     flex: 1,

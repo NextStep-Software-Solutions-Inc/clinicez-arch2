@@ -67,6 +67,10 @@ mock.module('react-native', () => ({
   Platform: { OS: 'web', select: (obj: any) => obj.web || obj.default },
   Dimensions: { get: () => ({ width: 1200, height: 800 }) },
   useWindowDimensions: () => ({ width: 1200, height: 800 }),
+  Alert: { alert: () => {} },
+  Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
+  Linking: { openURL: () => Promise.resolve(), canOpenURL: () => Promise.resolve(true) },
   Animated: {
     Value: class {
       constructor(public v: number) {}

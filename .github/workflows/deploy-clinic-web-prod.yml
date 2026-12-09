@@ -81,11 +81,10 @@ jobs:
         id: check-env
         run: |
           if [ -z "$VERCEL_PROJECT_ID" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "${{ secrets.VERCEL_TOKEN }}" ]; then
-            echo "configured=false" >> $GITHUB_OUTPUT
-            echo "::warning::Clinic Web Vercel deployment skipped: VERCEL_PROJECT_ID_CLINIC_WEB (or VERCEL_PROJECT_ID), VERCEL_ORG_ID, or VERCEL_TOKEN secret is not set in repository or environment secrets."
-          else
-            echo "configured=true" >> $GITHUB_OUTPUT
+            echo "::error::Clinic Web Vercel deployment blocked: VERCEL_PROJECT_ID_CLINIC_WEB (or VERCEL_PROJECT_ID), VERCEL_ORG_ID, or VERCEL_TOKEN secret is not set."
+            exit 1
           fi
+          echo "configured=true" >> $GITHUB_OUTPUT
 
       - name: Setup Bun
         if: steps.check-env.outputs.configured == 'true'
@@ -113,6 +112,12 @@ jobs:
         if: steps.check-env.outputs.configured == 'true'
         # working-directory: apps/clinic-app
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Validate Required Apex & Subdomain Build Environment
+        if: steps.check-env.outputs.configured == 'true'
+        env:
+          VERCEL_ENV: production
+        run: bun run --cwd apps/clinic-app validate:env
 
       - name: Build Project Artifacts
         if: steps.check-env.outputs.configured == 'true'

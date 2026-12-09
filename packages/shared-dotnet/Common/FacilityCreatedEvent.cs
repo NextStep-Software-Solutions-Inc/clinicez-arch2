@@ -4,6 +4,11 @@ using ClinicEz.Shared.Licensing;
 
 namespace ClinicEz.Shared.Common;
 
+public record PublicImagePayload(
+    string ContentType,
+    string Base64Data,
+    string? Version = null);
+
 public record FacilityProviderDto(
     Guid Id,
     string Name,
@@ -21,7 +26,9 @@ public record FacilityProviderDto(
     string? LastName = null,
     string? Bio = null,
     string? AvatarUrl = null,
-    IReadOnlyList<ProviderAvailabilityWindowDto>? Availabilities = null);
+    IReadOnlyList<ProviderAvailabilityWindowDto>? Availabilities = null,
+    PublicImagePayload? AvatarImage = null,
+    bool ClearAvatar = false);
 
 public record ClinicServiceDto(
     Guid ServiceId,
@@ -54,10 +61,15 @@ public record FacilityCreatedEvent
     public string? City { get; init; }
     public string? Province { get; init; }
     public string? Region { get; init; }
+    public double? Latitude { get; init; }
+    public double? Longitude { get; init; }
     public string? ContactNumber { get; init; }
     public string? ContactEmail { get; init; }
     public string? OperatingHours { get; init; }
     public string? Classification { get; init; }
+    public string? LogoUrl { get; init; }
+    public PublicImagePayload? LogoImage { get; init; }
+    public bool ClearLogo { get; init; }
     public bool? IsPhilHealthAccredited { get; init; }
     public bool? IsPublic { get; init; }
     public bool? IsWorkspaceEligible { get; init; }
@@ -73,6 +85,12 @@ public record FacilityCreatedEvent
     public string? VerificationRejectionReason { get; init; }
     public DirectorySourceKind DirectorySource { get; init; } = DirectorySourceKind.Unspecified;
     public bool ReplaceProvidersSnapshot { get; init; } = true;
+    public bool? SupportsTeleconsult { get; init; }
+    public int? MaxActiveBookingsPerPatient { get; init; }
+    public int? MaxAdvanceBookingDays { get; init; }
+    public string? DeploymentMode { get; init; }
+    public DateTime? LastHeartbeatAtUtc { get; init; }
+    public bool? IsClinicOnline { get; init; }
 
     // Central Workspace Branch baseline (non-secret metadata propagated from Portal)
     public Guid? BranchId { get; init; }

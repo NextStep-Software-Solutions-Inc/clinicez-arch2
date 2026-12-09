@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import * as Clipboard from 'expo-clipboard';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import { dialog } from '@utils/dialog';
 
@@ -31,17 +32,28 @@ const openUrl = async (url: string) => {
   }
 };
 
-const SUPPORT_EMAIL = process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? '';
+import { buildMailtoUrl } from '@shared/safe';
+import {
+  getDefaultPrivacyPolicyUrl,
+  getDefaultTermsUrl,
+  getSupportEmail,
+} from '../../../services/config/appConfig';
 
 export default function AboutSettingsScreen() {
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
+  const privacyPolicyUrl = getDefaultPrivacyPolicyUrl();
+  const termsUrl = getDefaultTermsUrl();
+  const supportEmail = getSupportEmail();
 
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
-        padding: spacing.lg,
-        maxWidth: sizes.formMaxWidth,
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
         alignSelf: 'center',
         width: '100%',
       }}
@@ -90,43 +102,56 @@ export default function AboutSettingsScreen() {
         <SettingsRow title="Company" right={{ type: 'value', label: 'Nextstep Software Corporation' }} />
       </SettingsSection>
 
-      <SettingsSection title="Legal">
-        <SettingsRow
-          title="Privacy Policy"
-          icon={{ android: 'privacy_tip', ios: 'hand.raised.fill' }}
-          iconColor={colors.primary}
-          right={{ type: 'chevron' }}
-          onPress={() => openUrl('https://portal.clinicez.com/privacy')}
-        />
-        <SettingsRow
-          title="Terms of Service"
-          icon={{ android: 'description', ios: 'doc.text.fill' }}
-          iconColor={colors.textMuted}
-          right={{ type: 'chevron' }}
-          onPress={() => openUrl('https://portal.clinicez.com/terms')}
-        />
-      </SettingsSection>
+      {(privacyPolicyUrl || termsUrl) && (
+        <SettingsSection title="Legal">
+          {privacyPolicyUrl ? (
+            <SettingsRow
+              title="Privacy Policy"
+              icon={{ android: 'privacy_tip', ios: 'hand.raised.fill' }}
+              iconColor={colors.primary}
+              right={{ type: 'chevron' }}
+              onPress={() => openUrl(privacyPolicyUrl)}
+            />
+          ) : null}
+          {termsUrl ? (
+            <SettingsRow
+              title="Terms of Service"
+              icon={{ android: 'description', ios: 'doc.text.fill' }}
+              iconColor={colors.textMuted}
+              right={{ type: 'chevron' }}
+              onPress={() => openUrl(termsUrl)}
+            />
+          ) : null}
+        </SettingsSection>
+      )}
 
-      <SettingsSection title="Support">
-        <SettingsRow
-          title="Contact Support"
-          icon={{ android: 'support_agent', ios: 'person.fill.questionmark' }}
-          iconColor={colors.success}
-          right={{ type: 'chevron' }}
-          onPress={() => SUPPORT_EMAIL && openUrl(`mailto:${SUPPORT_EMAIL}?subject=Clinic%20EZ%20Support`)}
-        />
-        <SettingsRow
-          title="Report a Bug"
-          icon={{ android: 'bug_report', ios: 'ant.fill' }}
-          iconColor={colors.emergency}
-          right={{ type: 'chevron' }}
-          onPress={() =>
-            openUrl(
-              `mailto:${SUPPORT_EMAIL}?subject=Bug%20Report%20v${APP_VERSION}&body=Describe%20the%20issue%3A%0A%0ASteps%20to%20reproduce%3A%0A%0AExpected%20behavior%3A`,
-            )
-          }
-        />
-      </SettingsSection>
+      {supportEmail ? (
+        <SettingsSection title="Support">
+          <SettingsRow
+            title="Contact Support"
+            icon={{ android: 'support_agent', ios: 'person.fill.questionmark' }}
+            iconColor={colors.success}
+            right={{ type: 'chevron' }}
+            onPress={() => {
+              const url = buildMailtoUrl(supportEmail, { subject: 'Clinic EZ Support' });
+              if (url) openUrl(url);
+            }}
+          />
+          <SettingsRow
+            title="Report a Bug"
+            icon={{ android: 'bug_report', ios: 'ant.fill' }}
+            iconColor={colors.emergency}
+            right={{ type: 'chevron' }}
+            onPress={() => {
+              const url = buildMailtoUrl(supportEmail, {
+                subject: `Bug Report v${APP_VERSION}`,
+                body: 'Describe the issue:\n\nSteps to reproduce:\n\nExpected behavior:',
+              });
+              if (url) openUrl(url);
+            }}
+          />
+        </SettingsSection>
+      ) : null}
     </ScrollView>
   );
 }

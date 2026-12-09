@@ -16,6 +16,11 @@ public sealed class ClaimIntakeCommandValidator : AbstractValidator<ClaimIntakeC
         RuleFor(x => x.ClaimToken)
             .NotEmpty().WithErrorCode(ErrorCodes.RequiredFieldMissing);
 
+        RuleFor(x => x.ConsentToShareInfo)
+            .Equal(true)
+            .WithErrorCode(ErrorCodes.RequiredFieldMissing)
+            .WithMessage("Consent to share health information is required to claim your patient account.");
+
         RuleFor(x => x.Sex)
             .Must(s => Enum.TryParse<SexType>(s, true, out _))
             .WithErrorCode(ErrorCodes.InvalidEnumValue)

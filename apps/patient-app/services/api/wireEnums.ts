@@ -49,13 +49,29 @@ export type LabResultVerification = z.infer<typeof resultVerificationSchema>;
 
 export const SHARING_SCOPE_KEYS = [
     'Demographics',
+    'GovernmentIds',
+    'Addresses',
+    'EmergencyContacts',
     'Allergies',
     'Medications',
     'Conditions',
+    'SurgicalHistory',
+    'FamilyHistory',
+    'SocialHistory',
+    'Disabilities',
+    'TravelHistory',
+    'ReproductiveHealth',
+    'MentalHealth',
+    'DentalVision',
     'Immunizations',
     'LabResults',
+    'ImagingResults',
     'Prescriptions',
     'Vitals',
+    'Consultations',
+    'PhysicalExams',
+    'NcdQuestionnaire',
+    'ClinicalAssessments',
 ] as const;
 export const sharingScopeSchema = z.enum(SHARING_SCOPE_KEYS);
 export type SharingScope = z.infer<typeof sharingScopeSchema>;

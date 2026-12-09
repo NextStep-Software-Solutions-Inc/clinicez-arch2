@@ -1,6 +1,6 @@
 import React from 'react';
 import { joinApiUrl } from '@shared/safe';
-import { getPortalApiUrl } from '@/utils/domain';
+import { getPortalApiUrl, MissingEnvironmentVariableError } from '@/utils/domain';
 import VerifyClient, { DocumentVerificationData } from './[kind]/[token]/VerifyClient';
 import VerifyLookupClient from './VerifyLookupClient';
 
@@ -83,6 +83,9 @@ export default async function VerifyIndexPage({ searchParams }: VerifyIndexPageP
         throw new Error(errMsg);
       }
     } catch (err: any) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error('[VerifyIndexPage] Configuration error:', err.message);
+      }
       const errorMsg =
         err?.message && !err.message.startsWith('API returned')
           ? err.message

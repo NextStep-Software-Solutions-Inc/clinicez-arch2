@@ -1,8 +1,10 @@
+import { Platform } from 'react-native';
 import { createNativeStackNavigator, createNativeStackScreen } from '@react-navigation/native-stack';
 import { isLiquidGlassSupported } from '@callstack/liquid-glass';
 import { radiusScale } from '@clinicez/design-tokens';
 
 import MainBottomTabs from './MainBottomTabs';
+import { NativeHeaderSettingsButton, unifiedNativeStackHeaderOptions } from './headerOptions';
 
 import SettingsScreen from '../screens/settings/Settings.screen';
 import SecuritySettingsScreen from '../screens/settings/SecuritySettings.screen';
@@ -77,6 +79,7 @@ import PrescriptionDetailScreen from '../screens/documents/PrescriptionDetail.sc
 import ExternalDispenseScreen from '../screens/documents/ExternalDispense.screen';
 import LabResultDetailScreen from '../screens/documents/LabResultDetail.screen';
 import MedicalCertificateDetailScreen from '../screens/documents/MedicalCertificateDetail.screen';
+import ReferralLetterDetailScreen from '../screens/documents/ReferralLetterDetail.screen';
 
 // Communications & Teleconsultation
 import MessagesInboxScreen from '../screens/messages/MessagesInbox.screen';
@@ -86,8 +89,22 @@ import TeleconsultWaitingRoomScreen from '../screens/teleconsult/TeleconsultWait
 import TeleconsultCallScreen from '../screens/teleconsult/TeleconsultCall.screen';
 import PrivacySettingsScreen from '../screens/settings/PrivacySettings.screen';
 
+const sheetPresentationOptions = (sheetAllowedDetents: number[]) =>
+  Platform.OS === 'ios'
+    ? {
+        presentation: 'formSheet' as const,
+        sheetAllowedDetents,
+        sheetGrabberVisible: true,
+        sheetCornerRadius: radiusScale.xl,
+      }
+    : {
+        presentation: 'modal' as const,
+        animation: 'slide_from_bottom' as const,
+      };
+
 const MainStack = createNativeStackNavigator({
   screenOptions: {
+    ...unifiedNativeStackHeaderOptions,
     headerStyle: {
       backgroundColor: isLiquidGlassSupported ? 'transparent' : undefined,
     },
@@ -139,17 +156,14 @@ const MainStack = createNativeStackNavigator({
     }),
     NotificationScreen: createNativeStackScreen({
       screen: NotificationScreen,
-      options: { title: 'Notifications', headerLargeTitleEnabled: true },
+      options: { title: 'Notifications', headerShown: false },
     }),
     NotificationDetailScreen: createNativeStackScreen({
       screen: NotificationDetailScreen,
       options: {
         title: '',
-        presentation: 'formSheet',
-        sheetAllowedDetents: [0.55, 0.85],
-        sheetGrabberVisible: true,
-        sheetCornerRadius: radiusScale.xl,
-        headerShown: true,
+        ...sheetPresentationOptions([0.55, 0.85]),
+        headerShown: false,
       },
     }),
     ExploreClinicsScreen: createNativeStackScreen({
@@ -168,11 +182,15 @@ const MainStack = createNativeStackNavigator({
     }),
     OrganizationDetailsScreen: createNativeStackScreen({
       screen: OrganizationDetailsScreen,
-      options: { title: 'Organization Details', headerLargeTitleEnabled: false },
+      options: {
+        title: 'Organization Details',
+        headerShown: false,
+        headerLargeTitleEnabled: false,
+      },
     }),
     ClinicDetailsScreen: createNativeStackScreen({
       screen: ClinicDetailsScreen,
-      options: { title: 'Clinic Details', headerLargeTitleEnabled: false },
+      options: { title: 'Clinic Details', headerShown: false },
     }),
     YakapDetailsScreen: createNativeStackScreen({
       screen: YakapDetailsScreen,
@@ -193,36 +211,33 @@ const MainStack = createNativeStackNavigator({
       screen: ProviderProfileScreen,
       options: {
         title: 'Provider Profile',
-        presentation: 'modal',
-        headerBackTitle: '',
+        headerShown: false,
       },
     }),
     RescheduleScreen: createNativeStackScreen({
       screen: RescheduleScreen,
       options: {
         title: 'Reschedule',
-        presentation: 'formSheet',
-        sheetAllowedDetents: [0.88],
-        sheetGrabberVisible: true,
-        sheetCornerRadius: radiusScale.xl,
-        headerShown: true,
+        ...sheetPresentationOptions([0.88]),
+        headerShown: false,
       },
     }),
     AttachFilesScreen: createNativeStackScreen({
       screen: AttachFilesScreen,
       options: {
         title: 'Attach Files',
-        presentation: 'formSheet',
-        sheetAllowedDetents: [0.75, 1.0],
-        sheetGrabberVisible: true,
-        sheetCornerRadius: radiusScale.xl,
+        ...sheetPresentationOptions([0.75, 1.0]),
         headerShown: true,
       },
     }),
     // ── Profile Part A ────────────────────────────────────────────────────────
     ProfileScreen: createNativeStackScreen({
       screen: ProfileScreen,
-      options: { title: 'My Profile', headerLargeTitleEnabled: true },
+      options: {
+        title: 'My Profile',
+        headerLargeTitleEnabled: true,
+        headerRight: () => <NativeHeaderSettingsButton />,
+      },
     }),
     DirectorySearchScreen: createNativeStackScreen({
       screen: DirectorySearchScreen,
@@ -315,7 +330,7 @@ const MainStack = createNativeStackNavigator({
     // ── Profile Part B (read-only) ────────────────────────────────────────────
     VitalSignsScreen: createNativeStackScreen({
       screen: VitalSignsScreen,
-      options: { title: 'Vital Signs', headerLargeTitleEnabled: true },
+      options: { title: 'Vital Signs', headerShown: false },
     }),
     ConsultationsScreen: createNativeStackScreen({
       screen: ConsultationsScreen,
@@ -327,7 +342,7 @@ const MainStack = createNativeStackNavigator({
     }),
     LabResultsScreen: createNativeStackScreen({
       screen: LabResultsScreen,
-      options: { title: 'Lab Results', headerLargeTitleEnabled: true },
+      options: { title: 'Lab Results', headerShown: false },
     }),
     ImagingResultsScreen: createNativeStackScreen({
       screen: ImagingResultsScreen,
@@ -339,32 +354,32 @@ const MainStack = createNativeStackNavigator({
     }),
     ClinicalAssessmentsScreen: createNativeStackScreen({
       screen: ClinicalAssessmentsScreen,
-      options: { title: 'Clinical Assessments', headerLargeTitleEnabled: true },
+      options: { title: 'Clinical Assessments', headerShown: false },
     }),
     PhysicalExamScreen: createNativeStackScreen({
       screen: PhysicalExamScreen,
-      options: { title: 'Physical Exam', headerLargeTitleEnabled: true },
+      options: { title: 'Physical Exam', headerShown: false },
     }),
     NcdQuestionnaireScreen: createNativeStackScreen({
       screen: NcdQuestionnaireScreen,
-      options: { title: 'NCD Questionnaire', headerLargeTitleEnabled: true },
+      options: { title: 'NCD Questionnaire', headerShown: false },
     }),
     // ── Sharing ───────────────────────────────────────────────────────────────
     ShareRecordsScreen: createNativeStackScreen({
       screen: ShareRecordsScreen,
-      options: { title: 'Share my records', headerLargeTitleEnabled: true },
+      options: { title: 'Share Health Pass', headerShown: false },
     }),
     ShareCodeScreen: createNativeStackScreen({
       screen: ShareCodeScreen,
-      options: { title: 'Share with a code' },
+      options: { title: 'One-Time Check-In Code', headerShown: false },
     }),
     AccessGrantsScreen: createNativeStackScreen({
       screen: AccessGrantsScreen,
-      options: { title: 'Who has access', headerLargeTitleEnabled: true },
+      options: { title: 'Who has access', headerShown: false },
     }),
     AccessLogScreen: createNativeStackScreen({
       screen: AccessLogScreen,
-      options: { title: 'Access activity' },
+      options: { title: 'Access activity', headerShown: false },
     }),
     // ── Devices ───────────────────────────────────────────────────────────────
     MyDevicesScreen: createNativeStackScreen({
@@ -374,36 +389,40 @@ const MainStack = createNativeStackNavigator({
     // ── Document inbox ────────────────────────────────────────────────────────
     DocumentsScreen: createNativeStackScreen({
       screen: DocumentsScreen,
-      options: { title: 'Documents', headerLargeTitleEnabled: true },
+      options: { title: 'Documents', headerShown: false },
     }),
     LabRequestDetailScreen: createNativeStackScreen({
       screen: LabRequestDetailScreen,
-      options: { title: 'Lab request' },
+      options: { title: 'Lab request', headerShown: false },
     }),
     UploadLabResultScreen: createNativeStackScreen({
       screen: UploadLabResultScreen,
-      options: { title: 'Upload result' },
+      options: { title: 'Upload result', headerShown: false },
     }),
     PrescriptionDetailScreen: createNativeStackScreen({
       screen: PrescriptionDetailScreen,
-      options: { title: 'Prescription' },
+      options: { title: 'Prescription', headerShown: false },
     }),
     ExternalDispenseScreen: createNativeStackScreen({
       screen: ExternalDispenseScreen,
-      options: { title: 'Dispensed elsewhere' },
+      options: { title: 'Dispensed elsewhere', headerShown: false },
     }),
     LabResultDetailScreen: createNativeStackScreen({
       screen: LabResultDetailScreen,
-      options: { title: 'Lab result' },
+      options: { title: 'Lab result', headerShown: false },
     }),
     MedicalCertificateDetailScreen: createNativeStackScreen({
       screen: MedicalCertificateDetailScreen,
-      options: { title: 'Medical certificate' },
+      options: { title: 'Medical certificate', headerShown: false },
+    }),
+    ReferralLetterDetailScreen: createNativeStackScreen({
+      screen: ReferralLetterDetailScreen,
+      options: { title: 'Referral letter', headerShown: false },
     }),
     // ── Communications & Teleconsultation ────────────────────────────────────
     MessagesInboxScreen: createNativeStackScreen({
       screen: MessagesInboxScreen,
-      options: { title: 'Messages', headerLargeTitleEnabled: true },
+      options: { title: 'Messages', headerShown: false },
     }),
     ConversationThreadScreen: createNativeStackScreen({
       screen: ConversationThreadScreen,
@@ -411,7 +430,7 @@ const MainStack = createNativeStackNavigator({
     }),
     NewMessageInquiryScreen: createNativeStackScreen({
       screen: NewMessageInquiryScreen,
-      options: { title: 'New Message', headerLargeTitleEnabled: true },
+      options: { title: 'New Message', headerShown: false },
     }),
     TeleconsultWaitingRoomScreen: createNativeStackScreen({
       screen: TeleconsultWaitingRoomScreen,

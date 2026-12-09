@@ -123,7 +123,7 @@ public class Tier4_ProductionTeleconsultationWorkflowTests
             ClinicName = "Clinic Santos",
             LicenseToken = "tok-licensed-prod",
             EnableTeleconsultation = true,
-            TeleconsultPaymentPolicy = "Exempt",
+            TeleconsultPaymentPolicy = "Postpaid",
             TeleconsultRecordingPolicy = "WorkspaceVaultOnly",
             TeleconsultRecordingConsentRequired = true
         };
@@ -160,7 +160,7 @@ public class Tier4_ProductionTeleconsultationWorkflowTests
             ScheduledAt: DateTime.UtcNow.AddMinutes(15),
             DurationMinutes: 30,
             AppointmentType: AppointmentType.Teleconsult,
-            PaymentPolicy: TeleconsultPaymentPolicy.Exempt), CancellationToken.None);
+            PaymentPolicy: TeleconsultPaymentPolicy.Postpaid), CancellationToken.None);
 
         aptDto.Should().NotBeNull();
         aptDto.AppointmentType.Should().Be(AppointmentType.Teleconsult);

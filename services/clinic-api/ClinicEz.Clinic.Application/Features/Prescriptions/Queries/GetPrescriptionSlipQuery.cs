@@ -151,7 +151,8 @@ public class GetPrescriptionSlipQueryHandler : IRequestHandler<GetPrescriptionSl
             encounter.RxNotes,
             RxPharmacyStatusDto.From(encounter),
             patient?.DateOfBirth,
-            encounter.DoctorId
+            encounter.DoctorId,
+            patient?.Email
         );
     }
 }

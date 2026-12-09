@@ -57,6 +57,7 @@ public class MessageCoverageTests
         new(InteropTypes.DirectoryLinkUpserted, [Portal], [Hub]),
 
         new(InteropTypes.PatientAppointmentBooked, [Patient], [Clinic]),
+        new(InteropTypes.PatientAppointmentCancelled, [Patient], [Clinic]),
         new(InteropTypes.ClinicAppointmentUpdated, [Clinic], [Patient]),
         new(InteropTypes.ClinicRecordVerified, [Clinic], [Patient]),
         new(InteropTypes.PatientRecordShared, [Patient], [Clinic]),
@@ -65,8 +66,18 @@ public class MessageCoverageTests
         new(InteropTypes.PatientDocumentIssued, [Clinic, Lab, Pharmacy], [Patient]),
         new(InteropTypes.ClinicalImmunizationAdministered, [Clinic], [Patient]),
         new(InteropTypes.PatientJoinRequested, [Portal], [Clinic]),
+        new(InteropTypes.PatientLinkRequested, [Patient], [Clinic]),
+        new(InteropTypes.ClinicLinkResolved, [Clinic], [Patient]),
         new(InteropTypes.PatientQueueAlert, [Clinic], [Patient]),
         new(InteropTypes.PatientAppointmentAlert, [Clinic], [Patient]),
+        new(InteropTypes.ClinicBookingCapabilitiesRequested, [Patient], [Clinic]),
+        new(InteropTypes.ClinicBookingCapabilitiesResponded, [Clinic], [Patient]),
+        new(InteropTypes.ClinicBookingValidationRequested, [Patient], [Clinic]),
+        new(InteropTypes.ClinicBookingValidationResponded, [Clinic], [Patient]),
+        new(InteropTypes.PatientIdentityDirectoryRequested, [Portal], [Patient]),
+        new(InteropTypes.PatientIdentityDirectoryResponded, [Patient], [Portal]),
+        new(InteropTypes.PatientIdentityReconcileRequested, [Portal], [Patient]),
+        new(InteropTypes.PatientIdentityReconcileResponded, [Patient], [Portal]),
 
         new(InteropTypes.LabOrderIssued, [Clinic], [Lab]),
         new(InteropTypes.LabOrderStatusChanged, [Lab], [Clinic, Patient]),
@@ -100,6 +111,7 @@ public class MessageCoverageTests
         new(InteropTypes.BillingInvoiceVoided, [Billing], [Clinic, Lab, Pharmacy, Portal]),
 
         new(InteropTypes.NotificationEmailRequested, [Portal, Patient, Clinic], [Portal]),
+        new(InteropTypes.NotificationEmailStatus, [Portal], [Clinic]),
 
         new(InteropTypes.CommsEligibilityGranted, [Clinic, Lab, Pharmacy], [Comms]),
         new(InteropTypes.CommsEligibilityRevoked, [Clinic, Lab, Pharmacy], [Comms]),
@@ -111,6 +123,8 @@ public class MessageCoverageTests
         new(InteropTypes.CommsMessageAcknowledged, [Patient], [Comms]),
         new(InteropTypes.CommsThreadStateChanged, [Comms], [Comms, Patient]),
         new(InteropTypes.CommsCallStateChanged, [Comms], [Comms, Patient]),
+        new(InteropTypes.CommsCallTokenRefreshRequested, [Patient], [Clinic]),
+        new(InteropTypes.CommsCallTokenRefreshResponded, [Clinic], [Patient]),
         new(InteropTypes.CommsCallEvent, [Patient], [Comms]),
         new(InteropTypes.CommsCallPaymentCleared, [Clinic], [Comms]),
         new(InteropTypes.CommsRecordingConsentLogged, [Comms], [Clinic]),

@@ -185,11 +185,14 @@ describe('Issue #302: Patient Portal Messaging Header Deduplication & Attachment
       }),
     );
 
-    // Embedded MessageThread receives showHeader={false} and allowAttachmentRename={true}
+    // Embedded MessageThread receives showHeader={false}, allowAttachmentRename={true}, docked composer, and custom composer icon renderers
     expect(capturedMessageThreadProps).not.toBeNull();
     expect(capturedMessageThreadProps.showHeader).toBe(false);
     expect(capturedMessageThreadProps.allowAttachmentRename).toBe(true);
+    expect(capturedMessageThreadProps.composerVariant).toBe('docked');
     expect(typeof capturedMessageThreadProps.renderRenameIcon).toBe('function');
+    expect(typeof capturedMessageThreadProps.renderSendIcon).toBe('function');
+    expect(typeof capturedMessageThreadProps.renderAttachButton).toBe('function');
 
     // Only one Nextstep OPD heading rendered (no duplicate SDK thread header)
     expect(html.match(/Nextstep OPD/g)?.length).toBe(1);
@@ -197,10 +200,53 @@ describe('Issue #302: Patient Portal Messaging Header Deduplication & Attachment
     // Scope badge pill rendered in the single remaining header
     expect(html).toContain('data-badge="Clinic"');
 
-    // Only one Privacy Blur eye button exists; no SDK btn-toggle-privacy-blur
+    // Only one Privacy Blur eye button exists; Hide My Copy uses archive (not trash)
     expect(html.match(/Enable Privacy Blur/g)?.length).toBe(1);
+    expect(html).toContain('data-icon="archive"');
+    expect(html).not.toContain('data-icon="trash"');
     expect(html).not.toContain('btn-toggle-privacy-blur');
     expect(html).not.toContain('Enable patient privacy blur');
+  });
+
+  it('MessagesInboxScreen matches Health Records header, wires SwipeableConversationRow, and uses non-scrolling docked thread layout', () => {
+    const inboxPath = path.resolve(
+      import.meta.dir,
+      '../navigation/screens/messages/MessagesInbox.screen.tsx',
+    );
+    const src = fs.readFileSync(inboxPath, 'utf8');
+    expect(src).toContain('styles.compactTitleRow');
+    expect(src).toContain('size="md"');
+    expect(src).toContain('SwipeableConversationRow');
+    expect(src).toContain("const useSwipeActions = Platform.OS !== 'web' || isCompact");
+    expect(src).toContain('icon="archive"');
+    expect(src).toContain('accessibilityLabel="Hide My Copy"');
+    expect(src).not.toMatch(/rowHideSlot[\s\S]*?icon="eyeOff"/);
+
+    for (const rel of [
+      '../components/messages/SwipeableConversationRow.tsx',
+      '../components/messages/SwipeableConversationRow.web.tsx',
+      '../navigation/screens/Notification.screen.tsx',
+      '../navigation/screens/Notification.screen.web.tsx',
+    ]) {
+      const swipeSrc = fs.readFileSync(path.resolve(import.meta.dir, rel), 'utf8');
+      expect(swipeSrc).toContain('SwipeActionStrip');
+    }
+
+    const threadPath = path.resolve(
+      import.meta.dir,
+      '../navigation/screens/messages/ConversationThread.screen.tsx',
+    );
+    const threadSrc = fs.readFileSync(threadPath, 'utf8');
+    expect(threadSrc).toContain('scroll={false}');
+    expect(threadSrc).toContain('padded={false}');
+    expect(threadSrc).toContain('composerVariant="docked"');
+
+    const buttonPath = path.resolve(
+      import.meta.dir,
+      '../components/ui/Button.tsx',
+    );
+    const buttonSrc = fs.readFileSync(buttonPath, 'utf8');
+    expect(buttonSrc).toMatch(/fullWidth:\s*\{[\s\S]*?width:\s*'100%'/);
   });
 
   it('WebAppFrame suppresses duplicate WebPageHeader on ConversationThreadScreen', () => {

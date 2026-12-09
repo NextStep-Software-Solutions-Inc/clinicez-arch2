@@ -8,12 +8,12 @@ import {
   VideoOffIcon,
   MicIcon,
   MicOffIcon,
-  RotateCwIcon,
+  PortraitIcon,
+  LandscapeIcon,
   FlipHorizontalIcon,
   ShareIcon,
   CopyIcon,
   CheckIcon,
-  LockIcon,
   ShieldCheckIcon,
   AlertCircleIcon,
   LoaderIcon
@@ -55,11 +55,7 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   scheduledTime,
   paymentPolicy,
   paymentStatus,
-  hasActiveYakapEnlistment,
-  isYakapExempt,
   onChangePaymentPolicy,
-  onStaffPaymentOverride,
-  onEmergencyPaymentOverride,
   isReadyToAdmit,
   recordingConsentStatus,
   onAdmitPatient,
@@ -74,6 +70,7 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   micBands,
   renderVideoPreview,
   renderIcon,
+  renderOrientationIcon,
   renderMirrorIcon,
   renderHeader,
   renderPatientVisitCard,
@@ -102,9 +99,6 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   const webColors = webTheme.colors;
   const [localCameraActive, setLocalCameraActive] = useState(true);
   const [localMicActive, setLocalMicActive] = useState(true);
-  const [overrideModalVisible, setOverrideModalVisible] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
-  const [isSubmittingOverride, setIsSubmittingOverride] = useState(false);
   const [isUpdatingPolicy, setIsUpdatingPolicy] = useState(false);
   const [isAdmitting, setIsAdmitting] = useState(false);
   const [isRetryingVideoServer, setIsRetryingVideoServer] = useState(false);
@@ -139,8 +133,7 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
   const isCameraActive = isCameraEnabled ?? localCameraActive;
   const isMicActive = isMicEnabled ?? localMicActive;
 
-  const isPrepaidBlocked = paymentPolicy === 'Prepaid' && paymentStatus === 'Unpaid';
-  const isAdmitBlocked = isPrepaidBlocked || videoServerUnavailable;
+  const isAdmitBlocked = Boolean(videoServerUnavailable);
   const isStaffOrDoctor = userRole === 'Clinician' || userRole === 'Staff';
   const isDoctor = userRole === 'Clinician';
   const isPatientView = userRole === 'Patient';
@@ -154,57 +147,43 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
       : recordingConsentStatus === 'Rejected'
         ? 'Recording is off for this consultation.'
         : 'Turn on to record this consultation for the medical chart.');
-  const trimmedReason = overrideReason.trim();
-  const isReasonValid = trimmedReason.length >= 5;
-  const canSubmitOverride =
-    isReasonValid &&
-    !isSubmittingOverride &&
-    (Boolean(onStaffPaymentOverride) || Boolean(onEmergencyPaymentOverride));
 
   const clearedBannerCopy =
-    paymentPolicy === 'Exempt'
+    paymentPolicy === 'Postpaid'
       ? isPatientView
         ? {
-            title: isReadyToAdmit ? 'Ready to Join' : 'No Payment Needed',
+            title: isReadyToAdmit ? 'Ready to Join' : 'Pay After Your Visit',
+            subtitle: isReadyToAdmit
+              ? 'Your video room is ready. Tap Join Video Call below.'
+              : 'No payment is needed now. Please wait while your doctor opens the room.',
+          }
+        : {
+            title: 'Postpaid — Admission Cleared',
+            subtitle: 'Charges will be settled after the visit. Ready to start.',
+          }
+      : isPatientView
+        ? {
+            title: isReadyToAdmit ? 'Ready to Join' : 'Ready for Consultation',
             subtitle: isReadyToAdmit
               ? 'Your video room is ready. Tap Join Video Call below.'
               : 'Everything is set. Please wait while your doctor opens the room.',
           }
         : {
-            title: 'Exempt — Admission Cleared',
-            subtitle: 'This consultation is exempt from payment and ready to start.',
-          }
-      : paymentPolicy === 'Postpaid'
-        ? isPatientView
-          ? {
-              title: isReadyToAdmit ? 'Ready to Join' : 'Pay After Your Visit',
-              subtitle: isReadyToAdmit
-                ? 'Your video room is ready. Tap Join Video Call below.'
-                : 'No payment is needed now. Please wait while your doctor opens the room.',
-            }
-          : {
-              title: 'Postpaid — Admission Cleared',
-              subtitle: 'Charges will be settled after the visit. Ready to start.',
-            }
-        : isPatientView
-          ? {
-              title: 'Ready to Join',
-              subtitle: isReadyToAdmit
-                ? 'Payment confirmed. Tap Join Video Call below.'
-                : 'Payment confirmed. Please wait while your doctor opens the room.',
-            }
-          : {
-              title:
-                paymentStatus === 'Overridden'
+            title:
+              paymentStatus === 'Paid'
+                ? 'Prepaid — Payment Cleared'
+                : paymentStatus === 'Overridden'
                   ? 'Prepaid — Override Approved'
-                  : 'Prepaid — Payment Cleared',
-              subtitle:
-                paymentStatus === 'Overridden'
+                  : 'Prepaid Policy',
+            subtitle:
+              paymentStatus === 'Paid'
+                ? 'Prepayment confirmed and ready to start.'
+                : paymentStatus === 'Overridden'
                   ? 'Staff admission override approved. Ready to start.'
-                  : 'Prepayment confirmed and ready to start.',
-            };
+                  : 'Billing is handled separately and does not block admission.',
+          };
 
-  const handlePolicyChange = async (newPolicy: 'Prepaid' | 'Postpaid' | 'Exempt') => {
+  const handlePolicyChange = async (newPolicy: 'Prepaid' | 'Postpaid') => {
     if (!onChangePaymentPolicy || isUpdatingPolicy || newPolicy === paymentPolicy) return;
     setIsUpdatingPolicy(true);
     try {
@@ -253,23 +232,6 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
       }
     } finally {
       setIsRetryingVideoServer(false);
-    }
-  };
-
-  const handleOverrideSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canSubmitOverride) return;
-    setIsSubmittingOverride(true);
-    try {
-      if (onStaffPaymentOverride) {
-        await onStaffPaymentOverride(trimmedReason);
-      } else if (onEmergencyPaymentOverride) {
-        await onEmergencyPaymentOverride(trimmedReason);
-      }
-      setOverrideModalVisible(false);
-      setOverrideReason('');
-    } finally {
-      setIsSubmittingOverride(false);
     }
   };
 
@@ -520,12 +482,20 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                     aria-label="Toggle camera orientation"
                     title="Toggle camera orientation"
                   >
-                    {renderIcon ? (
+                    {renderOrientationIcon ? (
+                      renderOrientationIcon({ size: 17, orientation: videoOrientation })
+                    ) : renderIcon ? (
                       renderIcon('rotate', { size: 17 })
                     ) : (
                       <>
-                        <span className="sr-only">{videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}</span>
-                        <RotateCwIcon size={17} />
+                        <span className="sr-only">
+                          {videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}
+                        </span>
+                        {videoOrientation === 'landscape' ? (
+                          <PortraitIcon size={17} />
+                        ) : (
+                          <LandscapeIcon size={17} />
+                        )}
                       </>
                     )}
                   </button>
@@ -602,7 +572,6 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                 renderPatientVisitCard({
                   clinicianName,
                   scheduledTime,
-                  isPrepaidBlocked,
                   isReadyToAdmit,
                   videoServerUnavailable,
                   isRetryingVideoServer,
@@ -639,52 +608,28 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                   ) : null}
                 </div>
 
-                {/* Section 2: Readiness / Payment Status */}
+                {/* Section 2: Readiness Status */}
                 <div className="p-5">
-                  {isPrepaidBlocked ? (
-                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 border-l-[3px] border-l-amber-500 bg-slate-50 dark:bg-slate-900/60 flex items-start gap-2.5">
-                      <span className="mt-0.5 text-amber-600 dark:text-amber-400 shrink-0">
-                        {renderIcon ? (
-                          renderIcon('lock', { size: 15 })
-                        ) : (
-                          <>
-                            <span className="sr-only">LOCK</span>
-                            <LockIcon size={15} />
-                          </>
-                        )}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Payment Needed Before Joining
-                          <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                          Please complete payment with the clinic so your visit can begin.
-                        </p>
-                      </div>
+                  <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-start gap-2.5">
+                    <span className="mt-0.5 shrink-0" style={{ color: webColors.primaryDark }}>
+                      {renderIcon ? (
+                        renderIcon('shieldCheck', { size: 15 })
+                      ) : (
+                        <>
+                          <span className="sr-only">OK</span>
+                          <ShieldCheckIcon size={15} />
+                        </>
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {clearedBannerCopy.title}
+                      </p>
+                      <p className="text-xs mt-0.5 leading-relaxed text-slate-500 dark:text-slate-400">
+                        {clearedBannerCopy.subtitle}
+                      </p>
                     </div>
-                  ) : (
-                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-start gap-2.5">
-                      <span className="mt-0.5 shrink-0" style={{ color: webColors.primaryDark }}>
-                        {renderIcon ? (
-                          renderIcon('shieldCheck', { size: 15 })
-                        ) : (
-                          <>
-                            <span className="sr-only">OK</span>
-                            <ShieldCheckIcon size={15} />
-                          </>
-                        )}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {clearedBannerCopy.title}
-                        </p>
-                        <p className="text-xs mt-0.5 leading-relaxed text-slate-500 dark:text-slate-400">
-                          {clearedBannerCopy.subtitle}
-                        </p>
-                      </div>
-                    </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* Section 3: Standard Rectangular Action Footer */}
@@ -842,8 +787,8 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                       </span>
                       {isUpdatingPolicy && <span className="text-xs text-slate-400">Updating...</span>}
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(['Prepaid', 'Postpaid', 'Exempt'] as const).map((policy) => {
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['Prepaid', 'Postpaid'] as const).map((policy) => {
                         const isSelected = paymentPolicy === policy;
                         return (
                           <button
@@ -875,70 +820,34 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
                   </div>
                 )}
 
-                {isPrepaidBlocked ? (
-                  <div
-                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 border-l-[3px] border-l-amber-500 bg-slate-50 dark:bg-slate-900/60 flex items-start gap-3"
-                    style={{ boxShadow: webShadows.sm }}
-                  >
-                    <span className="mt-0.5 text-amber-600 dark:text-amber-400 shrink-0">
-                      {renderIcon ? (
-                        renderIcon('lock', { size: 16 })
-                      ) : (
-                        <>
-                          <span className="sr-only">LOCK</span>
-                          <LockIcon size={16} />
-                        </>
-                      )}
-                    </span>
-                    <div className="flex-1">
-                      <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Prepaid — Payment Required Before Consultation
-                        <span className="sr-only"> (Prepayment Gate: Settlement Required)</span>
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        This visit requires prepayment. Admission unlocks immediately after payment.
-                      </p>
-                      {isStaffOrDoctor && (onStaffPaymentOverride || onEmergencyPaymentOverride) && (
-                        <button
-                          type="button"
-                          onClick={() => setOverrideModalVisible(true)}
-                          className="mt-2.5 h-8 px-3 rounded-md text-xs font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                        >
-                          Staff Admission Override
-                        </button>
-                      )}
-                    </div>
+                <div
+                  className="p-4 rounded-xl border flex items-start gap-3"
+                  style={{
+                    backgroundColor: webColors.primarySubtle,
+                    borderColor: webColors.primaryBorder,
+                    color: webColors.primaryDark,
+                    boxShadow: webShadows.brandSubtle,
+                  }}
+                >
+                  <span className="mt-0.5 shrink-0" style={{ color: webColors.primaryDark }}>
+                    {renderIcon ? (
+                      renderIcon('shieldCheck', { size: 16 })
+                    ) : (
+                      <>
+                        <span className="sr-only">OK</span>
+                        <ShieldCheckIcon size={16} />
+                      </>
+                    )}
+                  </span>
+                  <div>
+                    <p className="text-xs sm:text-sm font-semibold" style={{ color: webColors.primaryDark }}>
+                      {clearedBannerCopy.title}
+                    </p>
+                    <p className="text-xs mt-0.5 leading-relaxed" style={{ color: webColors.primaryDark }}>
+                      {clearedBannerCopy.subtitle}
+                    </p>
                   </div>
-                ) : (
-                  <div
-                    className="p-4 rounded-xl border flex items-start gap-3"
-                    style={{
-                      backgroundColor: webColors.primarySubtle,
-                      borderColor: webColors.primaryBorder,
-                      color: webColors.primaryDark,
-                      boxShadow: webShadows.brandSubtle,
-                    }}
-                  >
-                    <span className="mt-0.5 shrink-0" style={{ color: webColors.primaryDark }}>
-                      {renderIcon ? (
-                        renderIcon('shieldCheck', { size: 16 })
-                      ) : (
-                        <>
-                          <span className="sr-only">OK</span>
-                          <ShieldCheckIcon size={16} />
-                        </>
-                      )}
-                    </span>
-                    <div>
-                      <p className="text-xs sm:text-sm font-semibold" style={{ color: webColors.primaryDark }}>
-                        {clearedBannerCopy.title}
-                      </p>
-                      <p className="text-xs mt-0.5 leading-relaxed" style={{ color: webColors.primaryDark }}>
-                        {clearedBannerCopy.subtitle}
-                      </p>
-                    </div>
-                  </div>
-                )}
+                </div>
 
                 {showRecordingConsent && (
                   <div
@@ -1076,65 +985,6 @@ export const CallWaitingRoom: React.FC<WebCallWaitingRoomProps> = ({
         </div>
       )}
 
-      {/* Staff Plain-Note Override Modal */}
-      {overrideModalVisible && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
-          <form
-            onSubmit={handleOverrideSubmit}
-            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 shadow-xl space-y-4"
-            style={{ boxShadow: webShadows.lg }}
-          >
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Staff Admission Override
-              </h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Facility staff or attending clinicians may bypass the prepayment gate by submitting a plain reason note. This administrative action is permanently recorded in the facility audit log.
-              </p>
-            </div>
-
-            <div>
-              <textarea
-                value={overrideReason}
-                onChange={(e) => setOverrideReason(e.target.value)}
-                placeholder="Enter reason for admission override (min 5 characters)..."
-                rows={3}
-                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 p-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-teal-500"
-              />
-              <p className={`text-[11px] mt-1 ${isReasonValid ? 'text-slate-500' : 'text-amber-600 font-semibold'}`}>
-                {trimmedReason.length < 5
-                  ? `Minimum 5 characters required (${trimmedReason.length}/5)`
-                  : `Valid reason note (${trimmedReason.length} characters)`}
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setOverrideModalVisible(false)}
-                disabled={isSubmittingOverride}
-                className="min-h-[44px] px-4 rounded text-xs font-semibold border transition-all"
-                style={{
-                  backgroundColor: webColors.primarySubtle,
-                  borderColor: webColors.primaryBorder,
-                  color: webColors.primaryDark,
-                  boxShadow: isSubmittingOverride ? webShadows.none : webShadows.brandSubtle,
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!canSubmitOverride}
-                className="min-h-[44px] px-4 rounded text-xs font-bold bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
-                style={{ boxShadow: canSubmitOverride ? webShadows.dangerSm : webShadows.none }}
-              >
-                {isSubmittingOverride ? 'Overriding...' : 'Audit & Admit Patient'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };

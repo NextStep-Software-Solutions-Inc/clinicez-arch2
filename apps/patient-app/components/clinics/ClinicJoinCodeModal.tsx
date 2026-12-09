@@ -1,18 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Modal,
-  View,
-  StyleSheet,
-  Pressable,
-  TextInput,
   Platform,
-  ScrollView,
-  KeyboardAvoidingView,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextStyle,
+  type ViewStyle,
 } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import ThemedText from '../ui/ThemedText';
 import { AppIcon } from '../ui/Icon';
 import Button from '../ui/Button';
+import IconButton from '../ui/IconButton';
+import ResponsiveModal from '../ui/ResponsiveModal';
+import { ClinicSquircleThumb } from '../discovery/DetailUiParts';
 import { triggerHaptic } from '../../utils/haptics';
 import { ApiError } from '../../services/api/apiClient';
 import { GATED_CATALOG_STRINGS } from '../../constants/gatedCatalogStrings';
@@ -115,258 +117,175 @@ export default function ClinicJoinCodeModal({
   if (!visible) return null;
 
   return (
-    <Modal
+    <ResponsiveModal
       visible={visible}
-      animationType="slide"
-      transparent
-      presentationStyle="overFullScreen"
-      onRequestClose={onClose}
+      onClose={onClose}
+      title={GATED_CATALOG_STRINGS.modal.title}
+      subtitle={GATED_CATALOG_STRINGS.modal.subtitle}
+      leading={<ClinicSquircleThumb name={clinicName} fallbackIcon="key" size={40} tone="subtle" />}
+      maxWidth={480}
+      disableDismiss={isUnlocking}
+      footer={
+        <Button
+          label={
+            isUnlocking
+              ? GATED_CATALOG_STRINGS.modal.submittingButton
+              : GATED_CATALOG_STRINGS.modal.submitButton
+          }
+          variant="primary"
+          size="lg"
+          shape="pill"
+          loading={isUnlocking}
+          disabled={code.trim().length === 0 || isUnlocking}
+          onPress={() => handleUnlock()}
+          fullWidth
+        />
+      }
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.overlay, { backgroundColor: colors.overlay }]}
-      >
-        <Pressable style={styles.backdropPressable} onPress={onClose} />
+      {/* Canonical Join Passcode Input */}
+      <View style={[styles.codeContainer, { gap: spacing.xs }]}>
+        <View style={[styles.codeInputRow, { gap: spacing.xs }]}>
+          <Pressable
+            onPress={() => inputRef.current?.focus()}
+            accessibilityRole="none"
+            style={[
+              styles.codeInputBox,
+              {
+                minHeight: sizes.controlLg + spacing.xs,
+                borderRadius: radii.lg,
+                borderColor: errorMessage
+                  ? colors.emergency
+                  : isFocused
+                  ? colors.primary
+                  : code.length > 0
+                  ? colors.borderDark
+                  : colors.border,
+                backgroundColor: errorMessage
+                  ? colors.emergencySubtle
+                  : isFocused
+                  ? colors.primarySubtle
+                  : colors.background,
+                borderWidth: isFocused || Boolean(errorMessage) ? 2 : sizes.borderWidth,
+                paddingHorizontal: spacing.md,
+                gap: spacing.xs,
+              },
+              Platform.OS === 'web' && isFocused && !errorMessage
+                ? ({ boxShadow: `0 0 0 3px ${colors.primaryLight}` } as unknown as ViewStyle)
+                : null,
+            ]}
+          >
+            <TextInput
+              ref={inputRef}
+              value={code}
+              onChangeText={handleCodeChange}
+              onFocus={() => setIsFocused(true)}
+              onBlur={() => setIsFocused(false)}
+              onSubmitEditing={() => {
+                if (code.trim().length > 0 && !isUnlocking) {
+                  void handleUnlock();
+                }
+              }}
+              maxLength={MAX_JOIN_CODE_LENGTH}
+              placeholder={GATED_CATALOG_STRINGS.modal.inputPlaceholder}
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              spellCheck={false}
+              keyboardType="default"
+              returnKeyType="done"
+              editable={!isUnlocking}
+              style={[
+                styles.codeTextInput,
+                {
+                  color: errorMessage ? colors.emergencyText : colors.text,
+                  fontSize: fontSizes.xl,
+                  fontFamily: fonts.mono['700'],
+                },
+                Platform.OS === 'web'
+                  ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+                  : null,
+              ]}
+              accessibilityLabel={GATED_CATALOG_STRINGS.modal.inputAccessibilityLabel}
+            />
+            {code.length > 0 && !isUnlocking ? (
+              <Pressable
+                onPress={handleClearCode}
+                accessibilityRole="button"
+                accessibilityLabel="Clear join code"
+                hitSlop={spacing.xs}
+                style={({ pressed }) => [styles.clearCodeButton, { opacity: pressed ? 0.65 : 1 }]}
+              >
+                <AppIcon name="close" size={sizes.iconSm} color="textMuted" />
+              </Pressable>
+            ) : null}
+          </Pressable>
 
+          {onScanQr ? (
+            <IconButton
+              icon="qrCode"
+              tone="plain"
+              color="primaryText"
+              size={sizes.iconLg}
+              hitSize={sizes.controlLg}
+              disabled={isUnlocking}
+              onPress={onScanQr}
+              accessibilityLabel={GATED_CATALOG_STRINGS.modal.qrButton}
+              tooltip={GATED_CATALOG_STRINGS.modal.qrButton}
+              testID="join-code-scan-qr-btn"
+            />
+          ) : null}
+        </View>
+
+        <ThemedText variant="caption" color="textMuted" style={styles.inputHint}>
+          {GATED_CATALOG_STRINGS.modal.inputHint}
+        </ThemedText>
+      </View>
+
+      {/* Error Banner */}
+      {errorMessage ? (
         <View
           style={[
-            styles.card,
+            styles.errorBanner,
             {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              borderTopLeftRadius: radii.xl,
-              borderTopRightRadius: radii.xl,
+              backgroundColor: colors.emergencyBg,
+              borderColor: colors.emergencyBorder,
+              borderRadius: radii.md,
               borderWidth: sizes.borderWidth,
-              padding: spacing.xl,
-              gap: spacing.md,
+              padding: spacing.md,
+              gap: spacing.xs,
             },
           ]}
         >
-          {/* Top Bar Icon & Close */}
-          <View style={styles.topBar}>
-            <View
-              style={[
-                styles.iconCircle,
-                {
-                  backgroundColor: colors.primarySubtle,
-                  borderRadius: radii.full,
-                  borderColor: colors.primaryBorder,
-                  borderWidth: sizes.borderWidth,
-                },
-              ]}
-            >
-              <AppIcon name="key" size={sizes.iconMd} color="primary" />
-            </View>
-            <Pressable
-              onPress={onClose}
-              disabled={isUnlocking}
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              style={({ pressed }) => [styles.closeButton, { opacity: pressed ? 0.7 : 1 }]}
-            >
-              <AppIcon name="close" size={sizes.iconMd} color="textSecondary" />
-            </Pressable>
+          <View style={styles.errorHeader}>
+            <AppIcon name="alert" size={sizes.iconSm} color="emergency" />
+            <ThemedText variant="smallBold" color="emergencyText">
+              Verification Failed
+            </ThemedText>
           </View>
-
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            <ThemedText variant="h2" style={styles.title}>
-              {GATED_CATALOG_STRINGS.modal.title}
-            </ThemedText>
-
-            <ThemedText variant="body" color="textSecondary" style={styles.subtitle}>
-              {GATED_CATALOG_STRINGS.modal.subtitlePrefix}
-              {clinicName}
-              {GATED_CATALOG_STRINGS.modal.subtitleSuffix}
-            </ThemedText>
-
-            {/* Canonical Join Passcode Input */}
-            <View style={[styles.codeContainer, { gap: spacing.xs }]}>
-              <Pressable
-                onPress={() => inputRef.current?.focus()}
-                accessibilityRole="none"
-                style={[
-                  styles.codeInputBox,
-                  {
-                    minHeight: sizes.controlLg + spacing.xs,
-                    borderRadius: radii.lg,
-                    borderColor: errorMessage
-                      ? colors.emergency
-                      : isFocused
-                      ? colors.primary
-                      : code.length > 0
-                      ? colors.borderDark
-                      : colors.border,
-                    backgroundColor: errorMessage
-                      ? colors.emergencySubtle
-                      : isFocused
-                      ? colors.primarySubtle
-                      : colors.background,
-                    borderWidth: isFocused || Boolean(errorMessage) ? 2 : sizes.borderWidth,
-                    paddingHorizontal: spacing.md,
-                    gap: spacing.xs,
-                  },
-                ]}
-              >
-                <TextInput
-                  ref={inputRef}
-                  value={code}
-                  onChangeText={handleCodeChange}
-                  onFocus={() => setIsFocused(true)}
-                  onBlur={() => setIsFocused(false)}
-                  onSubmitEditing={() => {
-                    if (code.trim().length > 0 && !isUnlocking) {
-                      void handleUnlock();
-                    }
-                  }}
-                  maxLength={MAX_JOIN_CODE_LENGTH}
-                  placeholder={GATED_CATALOG_STRINGS.modal.inputPlaceholder}
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  keyboardType="default"
-                  returnKeyType="done"
-                  editable={!isUnlocking}
-                  style={[
-                    styles.codeTextInput,
-                    {
-                      color: errorMessage ? colors.emergencyText : colors.text,
-                      fontSize: fontSizes.xl,
-                      fontFamily: fonts.mono['700'],
-                    },
-                  ]}
-                  accessibilityLabel={GATED_CATALOG_STRINGS.modal.inputAccessibilityLabel}
-                />
-                {code.length > 0 && !isUnlocking ? (
-                  <Pressable
-                    onPress={handleClearCode}
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear join code"
-                    hitSlop={spacing.xs}
-                    style={({ pressed }) => [styles.clearCodeButton, { opacity: pressed ? 0.65 : 1 }]}
-                  >
-                    <AppIcon name="close" size={sizes.iconSm} color="textMuted" />
-                  </Pressable>
-                ) : null}
-              </Pressable>
-
-              <ThemedText variant="caption" color="textMuted" style={styles.inputHint}>
-                {GATED_CATALOG_STRINGS.modal.inputHint}
-              </ThemedText>
-            </View>
-
-            {/* Error Banner */}
-            {errorMessage ? (
-              <View
-                style={[
-                  styles.errorBanner,
-                  {
-                    backgroundColor: colors.emergencyBg,
-                    borderColor: colors.emergencyBorder,
-                    borderRadius: radii.md,
-                    borderWidth: sizes.borderWidth,
-                    padding: spacing.md,
-                    gap: spacing.xs,
-                  },
-                ]}
-              >
-                <View style={styles.errorHeader}>
-                  <AppIcon name="alert" size={sizes.iconSm} color="emergency" />
-                  <ThemedText variant="smallBold" color="emergencyText">
-                    Verification Failed
-                  </ThemedText>
-                </View>
-                <ThemedText variant="caption" color="emergencyText" style={styles.errorText}>
-                  {errorMessage}
-                </ThemedText>
-              </View>
-            ) : null}
-
-            {/* Action Buttons */}
-            <View style={[styles.actionRow, { gap: spacing.sm, marginTop: spacing.xs }]}>
-              <Button
-                label={
-                  isUnlocking
-                    ? GATED_CATALOG_STRINGS.modal.submittingButton
-                    : GATED_CATALOG_STRINGS.modal.submitButton
-                }
-                variant="primary"
-                size="lg"
-                loading={isUnlocking}
-                disabled={code.trim().length === 0 || isUnlocking}
-                onPress={() => handleUnlock()}
-                fullWidth
-              />
-
-              {onScanQr ? (
-                <Button
-                  label={GATED_CATALOG_STRINGS.modal.qrButton}
-                  variant="outline"
-                  icon="qrCode"
-                  disabled={isUnlocking}
-                  onPress={onScanQr}
-                  fullWidth
-                />
-              ) : null}
-
-              <Button
-                label={GATED_CATALOG_STRINGS.modal.cancelButton}
-                variant="ghost"
-                disabled={isUnlocking}
-                onPress={onClose}
-                fullWidth
-              />
-            </View>
-          </ScrollView>
+          <ThemedText variant="caption" color="emergencyText" style={styles.errorText}>
+            {errorMessage}
+          </ThemedText>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+    </ResponsiveModal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdropPressable: {
-    ...StyleSheet.absoluteFill,
-  },
-  card: {
-    maxHeight: '90%',
-  },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  iconCircle: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeButton: {
-    padding: 8,
-  },
-  content: {
-    gap: 12,
-  },
-  title: {
-    textAlign: 'center',
-  },
-  subtitle: {
-    textAlign: 'center',
-    lineHeight: 20,
-  },
   codeContainer: {
     width: '100%',
     alignItems: 'center',
     marginVertical: 8,
   },
-  codeInputBox: {
+  codeInputRow: {
     width: '100%',
     maxWidth: 420,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  codeInputBox: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -393,8 +312,5 @@ const styles = StyleSheet.create({
   },
   errorText: {
     lineHeight: 18,
-  },
-  actionRow: {
-    width: '100%',
   },
 });

@@ -5,6 +5,7 @@ using ClinicEz.Patient.Domain.Interfaces;
 using ClinicEz.Patient.Infrastructure;
 using ClinicEz.Patient.Infrastructure.Persistence;
 using ClinicEz.Patient.Infrastructure.Persistence.Repositories;
+using ClinicEz.Patient.Infrastructure.Services.Documents;
 using ClinicEz.Patient.Infrastructure.Services.Encryption;
 using ClinicEz.Shared.Interop;
 using MediatR;
@@ -52,6 +53,7 @@ public sealed class PatientHost : ServiceHostBase
         services.AddScoped<IShareCodeRepository, ShareCodeRepository>();
         services.AddScoped<IShareCodeService, ShareCodeService>();
         services.AddScoped<IPatientDocumentRepository, PatientDocumentRepository>();
+        services.AddSingleton<IPatientDocumentPdfGenerator, PatientDocumentPdfGenerator>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddSingleton<IStorageService>(new InMemoryStorage());
         services.AddSingleton(sp => PatientEncryptionKeyRing.FromConfiguration(sp.GetRequiredService<IConfiguration>()));

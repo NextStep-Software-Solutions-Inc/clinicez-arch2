@@ -66,7 +66,8 @@ public sealed record RegisterClinicPatientCommand(
     List<PatientAddressDto>? Addresses = null,
     List<PatientGuardianDto>? Guardians = null,
     string? PatientCode = null,
-    string? SeriesPrefix = null) : IRequest<ClinicPatientDto>;
+    string? SeriesPrefix = null,
+    bool AllowDuplicateActive = false) : IRequest<ClinicPatientDto>;
 
 public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<RegisterClinicPatientCommand, ClinicPatientDto>
 {
@@ -83,6 +84,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
     private readonly IRepository<FacilitySettings>? _settingsRepo;
     private readonly IRepository<CustomFieldDefinition>? _customFieldRepo;
     private readonly ICommsEligibilityPublisher? _eligibilityPublisher;
+    private readonly Features.Queue.Services.IQueueNotificationDispatcher? _notificationDispatcher;
 
     public RegisterClinicPatientCommandHandler(
         IRepository<Patient> patientRepo,
@@ -97,7 +99,8 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         IWorkspaceProfileProvider? workspaceProfiles = null,
         IRepository<FacilitySettings>? settingsRepo = null,
         IRepository<CustomFieldDefinition>? customFieldRepo = null,
-        ICommsEligibilityPublisher? eligibilityPublisher = null)
+        ICommsEligibilityPublisher? eligibilityPublisher = null,
+        Features.Queue.Services.IQueueNotificationDispatcher? notificationDispatcher = null)
     {
         _patientRepo = patientRepo;
         _unitOfWork = unitOfWork;
@@ -112,6 +115,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         _settingsRepo = settingsRepo;
         _customFieldRepo = customFieldRepo;
         _eligibilityPublisher = eligibilityPublisher;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     private static IPatientCodeGenerator ResolveFallbackCodeGenerator(
@@ -200,6 +204,11 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         if (!string.IsNullOrWhiteSpace(request.EmergencyContactRelationship) && !customFields.ContainsKey("emergency_contact_relationship"))
             customFields["emergency_contact_relationship"] = request.EmergencyContactRelationship.Trim();
 
+        var parsedVerification = Enum.TryParse<PatientVerificationStatus>(request.VerificationStatus, true, out var vs) ? vs : PatientVerificationStatus.Verified;
+        var createdNow = DateTime.UtcNow;
+        var staffDisplayActor = !string.IsNullOrWhiteSpace(_clinicContext.StaffName)
+            ? _clinicContext.StaffName!.Trim()
+            : _clinicContext.StaffId?.ToString() ?? "ClinicStaff";
         var patient = new Patient
         {
             Id = Guid.NewGuid(),
@@ -229,8 +238,11 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             EmergencyContactNumber = NullIfWhiteSpace(request.EmergencyContactPhone),
             EmergencyContactRelationship = NullIfWhiteSpace(request.EmergencyContactRelationship),
             CustomFields = customFields,
-            VerificationStatus = Enum.TryParse<PatientVerificationStatus>(request.VerificationStatus, true, out var vs) ? vs : PatientVerificationStatus.Verified,
-            CreatedAt = DateTime.UtcNow,
+            VerificationStatus = parsedVerification,
+            VerifiedAt = parsedVerification == PatientVerificationStatus.Verified ? createdNow : null,
+            VerifiedByStaffId = parsedVerification == PatientVerificationStatus.Verified ? _clinicContext.StaffId : null,
+            VerifiedByStaffName = parsedVerification == PatientVerificationStatus.Verified ? staffDisplayActor : null,
+            CreatedAt = createdNow,
             CreatedBy = _clinicContext.StaffId?.ToString() ?? "ClinicStaff"
         };
         var effectiveCloudPatientId = request.CloudPatientId ?? request.SyncPatientId;
@@ -462,13 +474,38 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
         }
 
         // 3. 1-Click "Send to Triage" Flow (serialized per clinic + date to prevent duplicate queue numbers under concurrency)
-        async Task<ClinicPatientDto> PersistPatientAndOptionalQueueAsync()
+        async Task<ClinicPatientDto> PersistPatientAndOptionalQueueAsync(DateOnly? resolvedQueueDate = null)
         {
             QueueItem? queueItem = null;
             if (request.SendToTriage && _queueRepo != null)
             {
-                var today = request.QueueDate
+                var today = resolvedQueueDate
+                    ?? request.QueueDate
                     ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
+
+                if (!request.AllowDuplicateActive &&
+                    effectiveCloudPatientId is { } activeCheckCloudId &&
+                    activeCheckCloudId != Guid.Empty)
+                {
+                    var existingActive = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+                        _queueRepo.Query(),
+                        _patientRepo.Query(),
+                        _clinicContext.ClinicId,
+                        today,
+                        patientId: null,
+                        cloudPatientId: activeCheckCloudId,
+                        ct);
+
+                    if (existingActive != null)
+                    {
+                        throw new ActiveQueueTicketConflictException(
+                            existingActive.Id,
+                            existingActive.QueueNumber,
+                            existingActive.Status,
+                            existingActive.PatientName);
+                    }
+                }
+
                 var isSeniorOrPwd = PatientPriorityHelper.IsSeniorOrPwd(patient, today);
                 var seriesPrefix = PatientPriorityHelper.ResolveSeriesPrefix(
                     VisitType.RoutineCheckup,
@@ -556,6 +593,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
                     SequenceNumber = nextSequence,
                     QueueDate = today,
                     PatientId = patient.Id,
+                    CloudPatientId = patient.CloudPatientId,
                     PatientName = fullName,
                     Priority = priority,
                     Status = QueueStatus.Waiting,
@@ -570,6 +608,11 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
                 };
 
                 await _queueRepo.AddAsync(queueItem, ct);
+
+                if (_notificationDispatcher != null)
+                {
+                    await _notificationDispatcher.DispatchTicketIssuedAlertAsync(queueItem, ct);
+                }
 
                 if (_eligibilityPublisher != null && patient.CloudPatientId is { } cloudId && cloudId != Guid.Empty)
                 {
@@ -652,7 +695,7 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             var queueDate = request.QueueDate
                 ?? await ClinicTimeZoneResolver.ResolveTodayAsync(_workspaceProfiles, _clinicContext.TenantId, ct, _settingsRepo);
             var queueGateKey = ClinicConcurrencyGate.QueueKey(_clinicContext.ClinicId, queueDate);
-            return await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, PersistPatientAndOptionalQueueAsync, ct);
+            return await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, () => PersistPatientAndOptionalQueueAsync(queueDate), ct);
         }
 
         return await PersistPatientAndOptionalQueueAsync();
@@ -774,7 +817,16 @@ public sealed class RegisterClinicPatientCommandHandler : IRequestHandler<Regist
             Guardians: guardiansDto,
             StructuredAllergies: structuredAllergiesDto,
             UpdatedAt: p.UpdatedAt ?? p.CreatedAt,
-            AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p));
+            AvatarUrl: Queries.PatientAvatarUrlResolver.Resolve(p),
+            VerifiedAt: p.VerifiedAt,
+            VerifiedByStaffId: p.VerifiedByStaffId,
+            VerifiedByStaffName: p.VerifiedByStaffName,
+            IsArchived: p.IsArchived,
+            ArchivedAt: p.ArchivedAt,
+            ArchivedByStaffId: p.ArchivedByStaffId,
+            ArchivedByStaffName: p.ArchivedByStaffName,
+            ArchiveReason: p.ArchiveReason,
+            MergedIntoPatientId: p.MergedIntoPatientId);
     }
 
     public static List<PatientAddressDto>? MapAddresses(IEnumerable<PatientAddress>? addresses)

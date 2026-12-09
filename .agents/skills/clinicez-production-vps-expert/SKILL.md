@@ -164,7 +164,7 @@ For application microservices running on the VPS Docker network (`data-network`)
 Host=postgres;Port=5432;Database=CLINICEZ-CLINIC_DB;Username=db_admin_node;Password==5XQ*YuioBmjr45I3fOYrQvx;
 ```
 > [!IMPORTANT]
-> **Strict Environment Isolation**: Production credentials (e.g. database password `=5XQ*YuioBmjr45I3fOYrQvx` on `130.94.50.27`) MUST never overlap with Development credentials (`t-G9x#mK5!pQ2vW8*zY;` on `38.54.16.240`). All secrets, ECDSA P-256 keys, JWT keys, and client secrets are maintained independently in `configuration.prod.txt` and GitHub Environment `Production`.
+> **Strict Environment Isolation**: Production credentials (e.g. database password `=5XQ*YuioBmjr45I3fOYrQvx` on `130.94.50.27`) MUST never overlap with Development credentials (`t-G9x#mK5!pQ2vW8*zY;` on `38.54.16.240`). All secrets, ECDSA P-256 keys, JWT keys, and client secrets are maintained independently in `~/.config/clinicez/configuration.prod.txt` and GitHub Environment `Production`.
 
 
 ---

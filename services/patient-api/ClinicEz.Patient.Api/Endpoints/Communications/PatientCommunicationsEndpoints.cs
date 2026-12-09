@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Patient.Api.Abstractions;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Application.Features.Communications;
 using ClinicEz.Patient.Application.Features.Communications.Commands;
 using ClinicEz.Patient.Application.Features.Communications.DTOs;
 using ClinicEz.Patient.Application.Features.Communications.Queries;
@@ -52,6 +53,7 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
         // 2. GET /api/v1/patient/conversations/{id:guid}
         group.MapGet("/conversations/{id:guid}", async (
                 Guid id,
+                [FromQuery] bool? includeMessages,
                 ICurrentUserService currentUser,
                 ISender sender,
                 CancellationToken ct) =>
@@ -60,12 +62,45 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
                 if (string.IsNullOrWhiteSpace(userId))
                     throw new UnauthorizedException("Authenticated Clerk user identity is required.");
 
-                var result = await sender.Send(new GetPatientConversationDetailQuery(id, userId), ct);
+                var result = await sender.Send(
+                    new GetPatientConversationDetailQuery(id, userId, includeMessages ?? true),
+                    ct);
                 return Results.Ok(ApiResponse<PatientConversationDetailDto>.Success(result));
             })
             .WithName("GetPatientConversationDetail")
             .WithSummary("Get conversation thread with public messages and attachments")
             .Produces<ApiResponse<PatientConversationDetailDto>>(StatusCodes.Status200OK)
+            .Produces<ApiResponse<object>>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound);
+
+        // 2b. GET /api/v1/patient/conversations/{id:guid}/messages
+        group.MapGet("/conversations/{id:guid}/messages", async (
+                Guid id,
+                [FromQuery] long? beforeSeq,
+                [FromQuery] Guid? beforeMessageId,
+                [FromQuery] int? limit,
+                ICurrentUserService currentUser,
+                ISender sender,
+                CancellationToken ct) =>
+            {
+                var userId = currentUser.UserId;
+                if (string.IsNullOrWhiteSpace(userId))
+                    throw new UnauthorizedException("Authenticated Clerk user identity is required.");
+
+                var result = await sender.Send(
+                    new GetPatientConversationMessagesQuery(
+                        id,
+                        userId,
+                        beforeSeq,
+                        beforeMessageId,
+                        limit ?? 30),
+                    ct);
+                return Results.Ok(ApiResponse<PaginatedPatientMessagesDto>.Success(result));
+            })
+            .WithName("GetPatientConversationMessages")
+            .WithSummary("Get cursor-paginated conversation messages for incremental backreading")
+            .Produces<ApiResponse<PaginatedPatientMessagesDto>>(StatusCodes.Status200OK)
             .Produces<ApiResponse<object>>(StatusCodes.Status401Unauthorized)
             .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound);
@@ -245,7 +280,7 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
                 }
 
                 var attachmentId = Guid.NewGuid();
-                var storageKey = $"comms/attachments/{patient.Id}/{attachmentId:N}/{scanResult.FileName}";
+                var storageKey = CommsAttachmentHelpers.ComputeStagedStorageKey(patient.Id, attachmentId);
                 var encrypted = await encryptionService.EncryptAsync(scanResult.Data, patient.Id, ct);
                 await storageService.SaveEncryptedAsync(storageKey, encrypted.Ciphertext, ct);
 
@@ -293,11 +328,15 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
         // 8b. GET /api/v1/patient/communications/attachments/{attachmentId:guid}/download
         group.MapGet("/communications/attachments/{attachmentId:guid}/download", async (
                 Guid attachmentId,
+                [FromQuery] string? variant,
+                [FromQuery] int? maxWidth,
+                HttpContext httpContext,
                 [FromServices] ICurrentUserService currentUser,
                 [FromServices] IPatientRepository patientRepo,
                 [FromServices] IPatientCommunicationsRepository commsRepo,
                 [FromServices] IStorageService storageService,
                 [FromServices] IPatientEncryptionService encryptionService,
+                [FromServices] IImageConversionService imageService,
                 CancellationToken ct) =>
             {
                 var userId = currentUser.UserId;
@@ -349,6 +388,19 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
                     ? "application/octet-stream"
                     : attachment.ContentType;
 
+                if (string.Equals(variant, "thumbnail", StringComparison.OrdinalIgnoreCase) &&
+                    imageService.TryGenerateThumbnail(plaintext, contentType, maxWidth ?? 320, out var thumbBytes, out var thumbMime))
+                {
+                    httpContext.Response.Headers["Cache-Control"] = "private, max-age=3600";
+                    httpContext.Response.Headers["X-Attachment-Variant"] = "thumbnail";
+                    var thumbName = Path.ChangeExtension(attachment.FileName, ".webp");
+                    return Results.File(
+                        thumbBytes,
+                        contentType: thumbMime,
+                        fileDownloadName: thumbName);
+                }
+
+                httpContext.Response.Headers["X-Attachment-Variant"] = "original";
                 return Results.File(
                     plaintext,
                     contentType: contentType,
@@ -361,6 +413,28 @@ public sealed class PatientCommunicationsEndpoints : IEndpoint
             .Produces<ApiResponse<object>>(StatusCodes.Status401Unauthorized)
             .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound);
+
+        // 8c. DELETE /api/v1/patient/communications/attachments/{attachmentId:guid}
+        group.MapDelete("/communications/attachments/{attachmentId:guid}", async (
+                Guid attachmentId,
+                ICurrentUserService currentUser,
+                ISender sender,
+                CancellationToken ct) =>
+            {
+                var userId = currentUser.UserId;
+                if (string.IsNullOrWhiteSpace(userId))
+                    throw new UnauthorizedException("Authenticated Clerk user identity is required.");
+
+                var deleted = await sender.Send(new DeleteStagedPatientAttachmentCommand(attachmentId, userId), ct);
+                return Results.Ok(ApiResponse<bool>.Success(deleted, "Staged attachment removed."));
+            })
+            .WithName("DeleteStagedCommunicationAttachment")
+            .WithSummary("Delete an unsent staged communication attachment from storage and database")
+            .Produces<ApiResponse<bool>>(StatusCodes.Status200OK)
+            .Produces<ApiResponse<object>>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict);
 
         // 9. GET /api/v1/patient/eligibility-grants
         group.MapGet("/eligibility-grants", async (

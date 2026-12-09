@@ -3,6 +3,8 @@ import {
   QR_MIN_REFRESH_MS,
   createQrRefresher,
   refreshDelayMs,
+  refreshRemainingFraction,
+  refreshRemainingSeconds,
   remainingFraction,
   remainingSeconds,
   type QrSession,
@@ -106,6 +108,30 @@ describe('countdown helpers', () => {
     expect(remainingSeconds(session, 1_000)).toBe(60);
     expect(remainingSeconds(session, 60_500)).toBe(1);
     expect(remainingSeconds(session, 70_000)).toBe(0);
+  });
+
+  test('refreshRemainingFraction and refreshRemainingSeconds run cleanly from 1 to 0 at refreshAt while grace buffer remains', () => {
+    expect(refreshRemainingFraction(session, 1_000)).toBe(1);
+    expect(refreshRemainingFraction(session, 22_000)).toBe(0.5);
+    expect(refreshRemainingFraction(session, 43_000)).toBe(0);
+    expect(refreshRemainingFraction(session, 50_000)).toBe(0);
+
+    expect(refreshRemainingSeconds(session, 1_000)).toBe(42);
+    expect(refreshRemainingSeconds(session, 42_500)).toBe(1);
+    expect(refreshRemainingSeconds(session, 43_000)).toBe(0);
+    // Grace window still active on server until expiresAt
+    expect(remainingSeconds(session, 43_000)).toBe(18);
+
+    const twoMinSession: QrSession<QrToken> = {
+      token: { token: 't2', ttlSeconds: 120 },
+      receivedAt: 0,
+      refreshAt: 84_000,
+      expiresAt: 120_000,
+    };
+    expect(refreshRemainingSeconds(twoMinSession, 0)).toBe(84);
+    expect(refreshRemainingFraction(twoMinSession, 42_000)).toBe(0.5);
+    expect(refreshRemainingSeconds(twoMinSession, 84_000)).toBe(0);
+    expect(remainingSeconds(twoMinSession, 84_000)).toBe(36);
   });
 });
 

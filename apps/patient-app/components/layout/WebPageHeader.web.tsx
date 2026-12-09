@@ -1,9 +1,13 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import BackButton from '@ui/BackButton';
 import ThemedText from '@ui/ThemedText';
 import { AppIcon } from '@ui/Icon';
 import ClinicEzMark from '@ui/ClinicEzMark';
+import { buildWebTooltipProps } from '@ui/textUtils';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import type { AppTheme } from '../../constants/theme';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useNotificationContext } from '../../contexts/NotificationContext';
 
 interface WebPageHeaderProps {
@@ -22,9 +26,59 @@ interface WebPageHeaderProps {
   seamless?: boolean;
 }
 
+type WebInteraction = { pressed: boolean; hovered?: boolean; focused?: boolean };
+
+function buildOutlineBtnStyle(
+  s: WebInteraction,
+  options: {
+    colors: AppTheme['colors'];
+    radii: AppTheme['radii'];
+    sizes: AppTheme['sizes'];
+    size: number;
+    active?: boolean;
+  },
+) {
+  const { colors, radii, sizes, size, active = false } = options;
+  const engaged = Boolean(s.hovered || s.pressed);
+  return [
+    styles.actionBtn,
+    {
+      width: size,
+      height: size,
+      borderRadius: radii.full,
+      borderWidth: sizes.borderWidth,
+      borderColor: active
+        ? colors.primaryBorder
+        : engaged
+          ? colors.borderDark
+          : colors.border,
+      backgroundColor: active
+        ? colors.primaryLight
+        : engaged
+          ? colors.surfaceSubtle
+          : colors.card,
+      opacity: s.pressed ? 0.82 : 1,
+    },
+    Platform.OS === 'web'
+      ? ({
+          cursor: 'pointer',
+          transition: 'background-color 120ms ease, border-color 120ms ease',
+        } as unknown as ViewStyle)
+      : null,
+    Platform.OS === 'web' && s.focused
+      ? ({
+          outlineColor: colors.focusRing,
+          outlineWidth: 2,
+          outlineOffset: 2,
+          outlineStyle: 'solid',
+        } as unknown as ViewStyle)
+      : null,
+  ];
+}
+
 /**
  * Top bar for web pages:
- *  - Pushed / nested pages: back button, title, and optional trailing actions.
+ *  - Pushed / nested pages: unified @ui BackButton, title, and optional trailing actions.
  *  - Compact (< 768px) bottom-tab pages: ClinicEzMark brand icon, screen title + subtitle,
  *    optional Search trigger, and Notifications + Settings action buttons.
  */
@@ -41,10 +95,12 @@ export default function WebPageHeader({
   onOpenNotifications,
   onOpenSettings,
   right,
-  seamless = false,
+  seamless = true,
 }: WebPageHeaderProps) {
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const { unreadCount } = useNotificationContext();
+  const actionBtnSize = sizes.controlSm + spacing.xs;
 
   return (
     <View
@@ -52,219 +108,201 @@ export default function WebPageHeader({
       style={[
         styles.root,
         {
-          height: sizes.headerHeight,
-          paddingHorizontal: spacing.lg,
+          minHeight: sizes.headerHeight,
+          paddingHorizontal: layout.horizontalPadding,
           backgroundColor: seamless ? colors.background : colors.surface,
-          borderBottomWidth: seamless ? 0 : 1,
-          borderBottomColor: seamless ? 'transparent' : colors.border,
+          borderBottomWidth: seamless ? 0 : sizes.borderWidth,
+          borderBottomColor: seamless ? colors.transparent : colors.border,
         },
       ]}
     >
-      {onBack ? (
-        <Pressable
-          onPress={onBack}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-          style={(s) => {
-            const hovered = (s as { hovered?: boolean }).hovered;
-            return [
-              styles.back,
-              {
-                width: sizes.controlMd,
-                height: sizes.controlMd,
-                borderRadius: radii.md,
-                marginRight: spacing.md,
-                backgroundColor: hovered ? colors.surfaceSubtle : colors.transparent,
-              },
-            ];
-          }}
-        >
-          <AppIcon name="back" size={sizes.iconLg} color="text" />
-        </Pressable>
-      ) : null}
-
-      {showBrand && !onBack ? (
-        <View style={{ marginRight: spacing.sm }}>
-          <ClinicEzMark size={sizes.controlSm} variant="inverted" />
-        </View>
-      ) : null}
-
-      <View style={styles.titleWrap}>
-        <View style={styles.titleRow}>
-          <ThemedText
-            variant={subtitle ? (onBack ? 'bodyBold' : 'h3') : 'title'}
-            numberOfLines={1}
-            style={styles.titleText}
-          >
-            {title ?? ''}
-          </ThemedText>
-          {categoryLabel ? (
-            <View
-              style={[
-                styles.categoryBadge,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderRadius: radii.sm,
-                  borderColor: colors.borderLight,
-                },
-              ]}
-            >
-              <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-                {categoryLabel}
-              </ThemedText>
-            </View>
-          ) : null}
-        </View>
-        {subtitle ? (
-          <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-            {subtitle}
-          </ThemedText>
+      <View style={styles.inner}>
+        {onBack ? (
+          <BackButton onPress={onBack} style={{ marginRight: spacing.md }} />
         ) : null}
-      </View>
 
-      {onShare ? (
-        <Pressable
-          onPress={onShare}
-          accessibilityRole="button"
-          accessibilityLabel="Share file"
-          style={(s) => {
-            const hovered = (s as { hovered?: boolean }).hovered;
-            return [
-              styles.shareBtn,
-              {
-                width: sizes.controlMd,
-                height: sizes.controlMd,
-                borderRadius: radii.full,
-                backgroundColor: hovered ? colors.primaryLight : colors.surfaceSubtle,
-              },
-            ];
-          }}
-        >
-          <AppIcon name="share" size={sizes.iconMd} color="primary" />
-        </Pressable>
-      ) : null}
+        {showBrand && !onBack ? (
+          <View style={{ marginRight: spacing.sm }}>
+            <ClinicEzMark size={sizes.controlSm} variant="inverted" />
+          </View>
+        ) : null}
 
-      {showAccountActions ? (
-        <View style={[styles.actionsRow, { gap: spacing.xs }]}>
-          {onOpenSearch ? (
-            <Pressable
-              onPress={onOpenSearch}
-              accessibilityRole="button"
-              accessibilityLabel={hasActiveSearch ? 'Search (filter active)' : 'Search'}
-              style={(s) => {
-                const hovered = (s as { hovered?: boolean }).hovered;
-                return [
-                  styles.actionBtn,
+        <View style={styles.titleWrap}>
+          <View style={styles.titleRow}>
+            <ThemedText variant="h3" truncate style={styles.titleText}>
+              {title ?? ''}
+            </ThemedText>
+            {categoryLabel ? (
+              <View
+                style={[
+                  styles.categoryBadge,
                   {
-                    width: sizes.controlMd,
-                    height: sizes.controlMd,
-                    borderRadius: seamless ? radii.full : radii.md,
-                    borderColor: hasActiveSearch ? colors.primary : seamless ? 'transparent' : colors.border,
-                    backgroundColor: hasActiveSearch
-                      ? colors.primaryLight
-                      : seamless
-                        ? colors.surface
-                        : hovered
-                          ? colors.surfaceSubtle
-                          : colors.transparent,
+                    backgroundColor: colors.surfaceSubtle,
+                    borderRadius: radii.sm,
+                    borderColor: colors.borderLight,
                   },
-                ];
-              }}
-            >
-              <AppIcon
-                name="search"
-                size={sizes.iconMd}
-                color={hasActiveSearch ? 'primary' : 'text'}
-              />
-              {hasActiveSearch ? (
-                <View
-                  style={[
-                    styles.searchDot,
-                    { backgroundColor: colors.primary, borderRadius: radii.full },
-                  ]}
-                />
-              ) : null}
-            </Pressable>
-          ) : null}
-          {onOpenNotifications ? (
-            <Pressable
-              onPress={onOpenNotifications}
-              accessibilityRole="button"
-              accessibilityLabel={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
-              style={(s) => {
-                const hovered = (s as { hovered?: boolean }).hovered;
-                return [
-                  styles.actionBtn,
-                  {
-                    width: sizes.controlMd,
-                    height: sizes.controlMd,
-                    borderRadius: seamless ? radii.full : radii.md,
-                    borderColor: seamless ? 'transparent' : colors.border,
-                    backgroundColor: seamless
-                      ? colors.surface
-                      : hovered
-                        ? colors.surfaceSubtle
-                        : colors.transparent,
-                  },
-                ];
-              }}
-            >
-              <AppIcon
-                name={unreadCount > 0 ? 'notificationsActive' : 'notifications'}
-                size={sizes.iconMd}
-                color="text"
-              />
-              {unreadCount > 0 ? (
-                <View
-                  style={[
-                    styles.badge,
-                    { backgroundColor: colors.emergency, borderRadius: radii.full },
-                  ]}
-                >
-                  <ThemedText variant="captionBold" color="textInverted">
-                    {unreadCount > 9 ? '9+' : String(unreadCount)}
-                  </ThemedText>
-                </View>
-              ) : null}
-            </Pressable>
-          ) : null}
-          {onOpenSettings ? (
-            <Pressable
-              onPress={onOpenSettings}
-              accessibilityRole="button"
-              accessibilityLabel="Settings"
-              style={(s) => {
-                const hovered = (s as { hovered?: boolean }).hovered;
-                return [
-                  styles.actionBtn,
-                  {
-                    width: sizes.controlMd,
-                    height: sizes.controlMd,
-                    borderRadius: seamless ? radii.full : radii.md,
-                    borderColor: seamless ? 'transparent' : colors.border,
-                    backgroundColor: seamless
-                      ? colors.surface
-                      : hovered
-                        ? colors.surfaceSubtle
-                        : colors.transparent,
-                  },
-                ];
-              }}
-            >
-              <AppIcon name="settings" size={sizes.iconMd} color="text" />
-            </Pressable>
+                ]}
+              >
+                <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
+                  {categoryLabel}
+                </ThemedText>
+              </View>
+            ) : null}
+          </View>
+          {subtitle ? (
+            <ThemedText variant="caption" color="textMuted" truncate>
+              {subtitle}
+            </ThemedText>
           ) : null}
         </View>
-      ) : null}
 
-      {right}
+        {onShare ? (
+          <Pressable
+            onPress={onShare}
+            accessibilityRole="button"
+            accessibilityLabel="Share file"
+            {...buildWebTooltipProps({
+              slot: 'icon-button',
+              tooltipText: 'Share file',
+              triggerMode: 'always',
+              placement: 'bottom',
+            })}
+            style={(s) => [
+              ...buildOutlineBtnStyle(s as WebInteraction, {
+                colors,
+                radii,
+                sizes,
+                size: actionBtnSize,
+              }),
+              { marginLeft: spacing.sm },
+            ]}
+          >
+            <AppIcon name="share" size={sizes.iconMd} color="primary" />
+          </Pressable>
+        ) : null}
+
+        {showAccountActions ? (
+          <View style={[styles.actionsRow, { gap: spacing.xs }]}>
+            {onOpenSearch ? (
+              <Pressable
+                onPress={onOpenSearch}
+                accessibilityRole="button"
+                accessibilityLabel={hasActiveSearch ? 'Search (filter active)' : 'Search'}
+                {...buildWebTooltipProps({
+                  slot: 'icon-button',
+                  tooltipText: hasActiveSearch ? 'Search (filter active)' : 'Search',
+                  triggerMode: 'always',
+                  placement: 'bottom',
+                })}
+                style={(s) =>
+                  buildOutlineBtnStyle(s as WebInteraction, {
+                    colors,
+                    radii,
+                    sizes,
+                    size: actionBtnSize,
+                    active: Boolean(hasActiveSearch),
+                  })
+                }
+              >
+                <AppIcon
+                  name="search"
+                  size={sizes.iconMd}
+                  color={hasActiveSearch ? 'primaryText' : 'text'}
+                />
+                {hasActiveSearch ? (
+                  <View
+                    style={[
+                      styles.searchDot,
+                      { backgroundColor: colors.primary, borderRadius: radii.full },
+                    ]}
+                  />
+                ) : null}
+              </Pressable>
+            ) : null}
+            {onOpenNotifications ? (
+              <Pressable
+                onPress={onOpenNotifications}
+                accessibilityRole="button"
+                accessibilityLabel={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+                {...buildWebTooltipProps({
+                  slot: 'icon-button',
+                  tooltipText: unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications',
+                  triggerMode: 'always',
+                  placement: 'bottom',
+                })}
+                style={(s) =>
+                  buildOutlineBtnStyle(s as WebInteraction, {
+                    colors,
+                    radii,
+                    sizes,
+                    size: actionBtnSize,
+                  })
+                }
+              >
+                <AppIcon
+                  name={unreadCount > 0 ? 'notificationsActive' : 'notifications'}
+                  size={sizes.iconMd}
+                  color="text"
+                />
+                {unreadCount > 0 ? (
+                  <View
+                    style={[
+                      styles.badge,
+                      { backgroundColor: colors.emergency, borderRadius: radii.full },
+                    ]}
+                  >
+                    <ThemedText variant="captionBold" color="textInverted">
+                      {unreadCount > 9 ? '9+' : String(unreadCount)}
+                    </ThemedText>
+                  </View>
+                ) : null}
+              </Pressable>
+            ) : null}
+            {onOpenSettings ? (
+              <Pressable
+                onPress={onOpenSettings}
+                accessibilityRole="button"
+                accessibilityLabel="Settings"
+                {...buildWebTooltipProps({
+                  slot: 'icon-button',
+                  tooltipText: 'Settings',
+                  triggerMode: 'always',
+                  placement: 'bottom',
+                })}
+                style={(s) =>
+                  buildOutlineBtnStyle(s as WebInteraction, {
+                    colors,
+                    radii,
+                    sizes,
+                    size: actionBtnSize,
+                  })
+                }
+              >
+                <AppIcon name="settings" size={sizes.iconMd} color="text" />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {right}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1 },
-  back: { alignItems: 'center', justifyContent: 'center' },
+  root: {
+    width: '100%',
+    justifyContent: 'center',
+  },
+  inner: {
+    width: '100%',
+    maxWidth: SCREEN_MAX_WIDTH.content,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
+  },
   titleWrap: { flex: 1, minWidth: 0 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   titleText: { flexShrink: 1 },
@@ -274,13 +312,12 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     flexShrink: 0,
   },
-  shareBtn: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  actionsRow: { flexDirection: 'row', alignItems: 'center' },
+  actionsRow: { flexDirection: 'row', alignItems: 'center', marginLeft: 8 },
   actionBtn: {
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    flexShrink: 0,
   },
   badge: {
     position: 'absolute',

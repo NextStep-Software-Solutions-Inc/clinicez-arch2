@@ -216,11 +216,10 @@ describe('Empirical Challenger M4.1 — Two-Tier Governance & Gated Access Stres
       expect(view.canBook).toBe(false);
 
       // Verify strings and actions
-      expect(view.badgeText).toBe('Institutional Access');
-      expect(view.titleText).toBe('Services & Booking Restricted');
-      expect(view.descriptionText).toContain('Direct booking and clinical procedures are reserved for verified institutional members.');
-      expect(view.reassuranceText).toContain('The public facility profile, location, operating hours, and PhilHealth YAKAP accreditation are publicly viewable above.');
-      expect(view.enterCodeCta).toBe('Enter Join Code');
+      expect(view.badgeText).toBe('Members Only');
+      expect(view.titleText).toBe('Join to view services & book');
+      expect(view.descriptionText).toContain('Enter your clinic join code');
+      expect(view.enterCodeCta).toBe('Register Now');
       expect(view.scanQrCta).toBe('Scan Reception QR');
       expect(view.partnerOrgCta).toBe('Join USTP University System');
 

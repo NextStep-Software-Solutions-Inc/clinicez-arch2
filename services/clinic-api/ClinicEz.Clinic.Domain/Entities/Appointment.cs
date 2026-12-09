@@ -17,6 +17,7 @@ public sealed class Appointment : ClinicScopedEntity
 
     public DateTime ScheduledAt { get; set; }
     public int DurationMinutes { get; set; } = 30;
+    public bool IsTimeSlotUnassigned { get; set; } = false;
 
     private DateTime _endTimeUtc;
     public DateTime EndTimeUtc
@@ -38,7 +39,10 @@ public sealed class Appointment : ClinicScopedEntity
 
     public string? ServiceType { get; set; }
     public string? Reason { get; set; }
+    public string? ChiefComplaint { get; set; }
     public string? Notes { get; set; }
+    public bool TermsAccepted { get; set; } = false;
+    public DateTime? TermsAcceptedAtUtc { get; set; }
     public string ShareFieldsJson { get; set; } = "[]";
     public string AttachedFileIdsJson { get; set; } = "[]";
 
@@ -70,12 +74,12 @@ public sealed class Appointment : ClinicScopedEntity
         string.Equals(ServiceType, "Teleconsultation", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Payment policy governing this teleconsultation: Prepaid (default), Postpaid, Exempt.
+    /// Payment policy governing this teleconsultation: Prepaid (default), Postpaid.
     /// </summary>
     public TeleconsultPaymentPolicy PaymentPolicy { get; set; } = TeleconsultPaymentPolicy.Prepaid;
 
     /// <summary>
-    /// Current payment state: Pending, Paid, Exempt, Overridden.
+    /// Current payment state: Pending, Paid, Overridden.
     /// </summary>
     public TeleconsultPaymentStatus PaymentStatus { get; set; } = TeleconsultPaymentStatus.Pending;
 

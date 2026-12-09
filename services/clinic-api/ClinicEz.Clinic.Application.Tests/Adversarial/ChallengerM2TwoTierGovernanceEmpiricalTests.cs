@@ -599,6 +599,7 @@ public class ChallengerM2TwoTierGovernanceEmpiricalTests
             IsPhilHealthConfigured = true,
             IsOnlineBookingPaused = true,
             IsJoinEnabled = true,
+            IsMembersOnly = true,
             JoinCode = "METRO2026",
             IsWorkspaceEligible = true,
             PlatformVerificationStatus = PlatformVerificationStatus.Verified,

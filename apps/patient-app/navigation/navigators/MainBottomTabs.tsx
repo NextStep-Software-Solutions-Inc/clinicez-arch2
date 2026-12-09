@@ -128,6 +128,12 @@ const resolveTabIcon = (tab: TabDefinition) => {
   );
 };
 
+const HIDE_TAB_BAR_CHILD_ROUTES = new Set([
+  'FileViewerScreen',
+  'FilesUploadScreen',
+  'ExternalOpenConsentScreen',
+]);
+
 const createScreen = (key: TabScreenKey) => {
   const tab = TAB_DEFINITIONS[key];
   return createBottomTabScreen({
@@ -136,11 +142,11 @@ const createScreen = (key: TabScreenKey) => {
       const state = (route as any).state as { index?: number; routes?: Array<{ name: string }> } | undefined;
       const activeIdx = state?.index ?? (state?.routes ? state.routes.length - 1 : 0);
       const childRoute = state?.routes?.[activeIdx]?.name;
-      const isViewer = childRoute === 'FileViewerScreen';
+      const hideTabBar = Boolean(childRoute && HIDE_TAB_BAR_CHILD_ROUTES.has(childRoute));
       return {
         title: tab.title,
         tabBarIcon: resolveTabIcon(tab),
-        tabBarStyle: isViewer ? { display: 'none' } : undefined,
+        tabBarStyle: hideTabBar ? { display: 'none' } : undefined,
       };
     },
   });

@@ -80,6 +80,7 @@ public static class DependencyInjection
         services.AddScoped<IRepositoryProvider>(sp => sp.GetRequiredService<UnitOfWork>());
         services.AddSingleton<ClinicEz.Shared.Licensing.IFacilityLicenseValidator, ClinicEz.Shared.Licensing.FacilityLicenseValidator>();
         services.AddScoped<ITenantLookupService, TenantLookupService>();
+        services.AddScoped<IPatientChartMergeService, ClinicEz.Clinic.Infrastructure.Services.PatientChartMergeService>();
 
         // Facility-local authentication (no external identity provider; works offline/LAN)
         services.AddMemoryCache();
@@ -174,6 +175,12 @@ public static class DependencyInjection
         services.AddScoped<ILabRequisitionPublisher, LabRequisitionPublisher>();
         services.AddScoped<IPrescriptionPublisher, PrescriptionPublisher>();
         services.AddScoped<IImmunizationEventPublisher, ImmunizationEventPublisher>();
+        services.AddScoped<IClinicGeolocationService, NominatimClinicGeolocationService>();
+        services.AddHttpClient(NominatimClinicGeolocationService.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ClinicEz-ClinicApi/1.0 (+https://clinicez.ph)");
+        });
         services.AddHttpClient(PatientRecordSharedHandler.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
@@ -226,11 +233,13 @@ public static class DependencyInjection
         services.AddScoped<ILabResultFileStore, LabResultFileStore>();
         services.AddScoped<ILabResultIntake, LabResultIntake>();
         services.AddScoped<IPatientDocumentPublisher, PatientDocumentPublisher>();
+        services.AddScoped<IPatientDocumentEmailService, PatientDocumentEmailService>();
         services.AddScoped<IClinicStaffInvitationNotifier, ClinicStaffInvitationNotifier>();
         services.AddScoped<IClaimSlipService, ClaimSlipService>();
         services.AddScoped<IBillingRequestPublisher, BillingRequestPublisher>();
         services.AddScoped<IPatientRecordGateway, PatientRecordGateway>();
         services.AddScoped<IPatientLinkResolutionPublisher, PatientLinkResolutionPublisher>();
+        services.AddScoped<IPatientCloudUnlinkPublisher, PatientCloudUnlinkPublisher>();
         services.AddScoped<ILabResultReviewedPublisher, LabResultReviewedPublisher>();
         services.AddClinicEzDocumentEngine();
         services.AddScoped<IClinicDocumentPdfService, ClinicDocumentPdfService>();
@@ -301,7 +310,11 @@ public static class DependencyInjection
             .Handle<PractitionerVerificationRevokedPayload, PractitionerVerificationRevokedHandler>(InteropTypes.PractitionerVerificationRevoked)
             .HandleWorkspaceProfileUpdated()
             .Handle<AppointmentBookedEvent, AppointmentBookedHandler>(InteropTypes.PatientAppointmentBooked)
+            .Handle<AppointmentCancelledEvent, AppointmentCancelledHandler>(InteropTypes.PatientAppointmentCancelled)
             .Handle<PatientJoinRequestedPayload, PatientJoinRequestedHandler>(InteropTypes.PatientJoinRequested)
+            .Respond<PatientJoinStatusRequestedPayload, PatientJoinStatusRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.PatientJoinStatusResponder>(
+                InteropTypes.PatientJoinStatusRequested, InteropTypes.PatientJoinStatusResponded)
+            .Handle<PatientClaimReconciledPayload, PatientClaimReconciledHandler>(InteropTypes.PatientClaimReconciled)
             .Handle<PatientLinkRequestedPayload, PatientLinkRequestedHandler>(InteropTypes.PatientLinkRequested)
             .Handle<DiagnosticReportFinalizedEvent, DiagnosticReportFinalizedHandler>(InteropTypes.LabResultFinalized)
             .Handle<PrescriptionDispensedEvent, PrescriptionDispensedHandler>(InteropTypes.RxDispensed)
@@ -322,12 +335,17 @@ public static class DependencyInjection
                 InteropTypes.VerificationEvidenceRequested, InteropTypes.VerificationEvidenceResponded)
             .Handle<CommsCallTokenRefreshRequestedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.TeleconsultPatientTokenRefreshResponder>(
                 InteropTypes.CommsCallTokenRefreshRequested)
+            .Respond<ClinicBookingCapabilitiesRequestedPayload, ClinicBookingCapabilitiesRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.ClinicBookingCapabilitiesResponder>(
+                InteropTypes.ClinicBookingCapabilitiesRequested, InteropTypes.ClinicBookingCapabilitiesResponded)
+            .Respond<ClinicBookingValidationRequestedPayload, ClinicBookingValidationRespondedPayload, ClinicEz.Clinic.Infrastructure.Messaging.Responders.ClinicBookingValidationResponder>(
+                InteropTypes.ClinicBookingValidationRequested, InteropTypes.ClinicBookingValidationResponded)
             .HandleReply(InteropTypes.GamotLookupResponded)
             .HandleReply(InteropTypes.PhilHealthResponse)
             .HandleReply(InteropTypes.MediaRoomResponded)
             .HandleReply(InteropTypes.FacilityVerificationUpdateResponded)
             .HandleReply(InteropTypes.PractitionerVerificationUpdateResponded)
             .Handle<CommsRecordingConsentLoggedPayload, CommsRecordingConsentLoggedHandler>(InteropTypes.CommsRecordingConsentLogged)
+            .Handle<NotificationEmailStatusPayload, NotificationEmailStatusHandler>(InteropTypes.NotificationEmailStatus)
             .HandleEntitlementsChanged());
 
         return services;

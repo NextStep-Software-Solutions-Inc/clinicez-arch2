@@ -104,17 +104,9 @@ public sealed class JoinTeleconsultCallCommandHandler : IRequestHandler<JoinTele
             throw new InvalidOperationException("Appointment is not a teleconsultation or has no CallId.");
         }
 
-        // 3. Admission gate check
+        // 3. Admission gate check (teleconsultations are never payment-gated)
         if (appointment.AdmittedAtUtc == null)
         {
-            if (appointment.PaymentPolicy == TeleconsultPaymentPolicy.Prepaid &&
-                appointment.PaymentStatus != TeleconsultPaymentStatus.Paid &&
-                appointment.PaymentStatus != TeleconsultPaymentStatus.Exempt &&
-                appointment.PaymentStatus != TeleconsultPaymentStatus.Overridden)
-            {
-                throw new TeleconsultPaymentRequiredException(appointment.Id, appointment.PaidAmount ?? 400.00m);
-            }
-
             throw new InvalidOperationException("Patient has not been admitted to the teleconsultation session yet.");
         }
 

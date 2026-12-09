@@ -519,4 +519,101 @@ describe('useConversation Hook', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('synchronously switches to cached messages and guards stale in-flight refresh when conversationId changes in-place (#362)', async () => {
+    const client = new MockCommsClient();
+    const tracker = new SubscriptionTracker();
+    const store = new OptimisticStore();
+
+    const makeDto = (conversationId: string, seq: number) => ({
+      messageId: `${conversationId}-msg-${seq}`,
+      conversationId,
+      seq,
+      clientMessageId: `client-${conversationId}-${seq}`,
+      senderType: 'Staff' as const,
+      senderId: 'staff-1',
+      senderDisplayName: 'Dr. Santos',
+      contentText: `${conversationId} message ${seq}`,
+      visibility: 'Public' as const,
+      requiresAcknowledgement: false,
+      isAcknowledged: false,
+      acknowledgedAtUtc: null,
+      acknowledgedByAccountId: null,
+      acknowledgedByName: null,
+      attachments: [],
+      deliveryState: 'Received' as const,
+      sentAtUtc: new Date(Date.UTC(2026, 11, 1, 10, seq, 0)).toISOString(),
+    });
+
+    // Pre-cache Thread A (10 msgs) and Thread B (4 msgs); leave Thread C uncached
+    store.mergeMessages('conv-switch-a', Array.from({ length: 10 }, (_, i) => makeDto('conv-switch-a', i + 1)));
+    store.mergeMessages('conv-switch-b', Array.from({ length: 4 }, (_, i) => makeDto('conv-switch-b', i + 1)));
+
+    let releaseThreadCRefresh: (() => void) | null = null;
+    client.getMessagesAfterSeq = async (convId: string) => {
+      if (convId === 'conv-switch-c') {
+        await new Promise<void>((resolve) => {
+          releaseThreadCRefresh = resolve;
+        });
+        return [makeDto('conv-switch-c', 1), makeDto('conv-switch-c', 2)];
+      }
+      // Cached threads have 0 missed messages -> store.mergeMessages will NOT be called
+      return [];
+    };
+
+    const mockContext = createMockContext(client, store, tracker);
+    const contextMap = new Map();
+    contextMap.set(CommsContext, mockContext);
+
+    const harness = createHookHarness(
+      (convId: string) => useConversation(convId, { markAsReadOnMount: false }),
+      { initialProps: 'conv-switch-a', contextValues: contextMap }
+    );
+
+    expect(harness.result.current.messages).toHaveLength(10);
+    expect(harness.result.current.isLoading).toBe(false);
+
+    // 1. Switch in-place from Thread A (10 msgs) to already-cached Thread B (4 msgs, 0 missed)
+    harness.rerender('conv-switch-b');
+    expect(harness.result.current.messages).toHaveLength(4);
+    expect(harness.result.current.messages[0].conversationId).toBe('conv-switch-b');
+    expect(harness.result.current.messages[3].messageId).toBe('conv-switch-b-msg-4');
+    expect(harness.result.current.isLoading).toBe(false);
+
+    // 2. Switch in-place to uncached Thread C -> immediately shows empty + isLoading=true
+    harness.rerender('conv-switch-c');
+    expect(harness.result.current.messages).toHaveLength(0);
+    expect(harness.result.current.isLoading).toBe(true);
+
+    // Switch away to Thread A while Thread C's refresh is still in-flight, then switch to another uncached Thread D
+    let releaseThreadDRefresh: (() => void) | null = null;
+    const origGet = client.getMessagesAfterSeq;
+    client.getMessagesAfterSeq = async (convId: string, afterSeq: number) => {
+      if (convId === 'conv-switch-d') {
+        await new Promise<void>((resolve) => {
+          releaseThreadDRefresh = resolve;
+        });
+        return [makeDto('conv-switch-d', 1)];
+      }
+      return origGet(convId, afterSeq);
+    };
+
+    harness.rerender('conv-switch-d');
+    expect(harness.result.current.messages).toHaveLength(0);
+    expect(harness.result.current.isLoading).toBe(true);
+
+    // Resolving stale Thread C refresh MUST NOT clear isLoading on Thread D or leak Thread C messages
+    releaseThreadCRefresh?.();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(harness.result.current.isLoading).toBe(true);
+    expect(harness.result.current.messages).toHaveLength(0);
+
+    // Resolving Thread D refresh populates Thread D and clears isLoading
+    releaseThreadDRefresh?.();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(harness.result.current.isLoading).toBe(false);
+    expect(harness.result.current.messages.map((m) => m.messageId)).toEqual(['conv-switch-d-msg-1']);
+
+    harness.unmount();
+  });
 });

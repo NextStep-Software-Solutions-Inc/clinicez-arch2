@@ -45,6 +45,8 @@ export const breakpoints = {
 export const sizes = {
   /** Minimum hit area on touch devices. */
   touchTarget: 44,
+  controlCompact: 24,
+  controlXs: 28,
   controlSm: 32,
   controlMd: 40,
   controlLg: 48,

@@ -219,6 +219,7 @@ const schemaTables = {
   consultations: makeTable('consultations'),
   prescriptions: makeTable('prescriptions'),
   labResults: makeTable('lab_results'),
+  inboxLabResults: makeTable('inbox_lab_results'),
   imagingResults: makeTable('imaging_results'),
   vaccinationsAdministered: makeTable('vaccinations_administered'),
   clinicalAssessments: makeTable('clinical_assessments'),

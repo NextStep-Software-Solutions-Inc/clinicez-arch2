@@ -1,21 +1,25 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useNavigation, type StaticScreenProps } from '@react-navigation/native';
 import { eq } from 'drizzle-orm';
 import ThemedText from '@ui/ThemedText';
-import Card from '@ui/Card';
 import Badge from '@ui/Badge';
 import Button from '@ui/Button';
 import EmptyState from '@ui/EmptyState';
 import Input from '@ui/Input';
-import { Skeleton } from '@ui/Skeleton';
+import { AppIcon } from '@ui/Icon';
+import { MotionCardEnter } from '@ui/Motion';
+import { SkeletonCard } from '@ui/Skeleton';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from 'components/discovery/DetailUiParts';
 import { dialog } from '@utils/dialog';
 import { db } from '@db/index';
 import { inboxLabRequests, type InboxLabRequest } from '@db/schema/inboxLabRequests';
-import Screen from 'components/layout/Screen';
 import PickedFileRow from 'components/documents/PickedFileRow';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useAuth } from 'contexts/AuthContext';
+import { useBreakpoint } from 'hooks/useBreakpoint';
 import { usePatientId } from 'hooks/usePatientId';
 import { useLocalQuery } from 'hooks/useDocuments';
 import { ApiError } from 'services/api/apiClient';
@@ -42,8 +46,9 @@ export default function UploadLabResultScreen({ route }: Props) {
   const { id } = route.params;
   const patientId = usePatientId();
   const { getToken } = useAuth();
-  const navigation = useNavigation();
-  const { spacing } = useAppTheme();
+  const navigation = useNavigation<any>();
+  const { colors, radii, spacing } = useAppTheme();
+  const { isCompact, isDesktop } = useBreakpoint();
 
   const { data: request, loaded } = useLocalQuery<InboxLabRequest | null>(
     async () => {
@@ -92,53 +97,117 @@ export default function UploadLabResultScreen({ route }: Props) {
 
   if (!loaded) {
     return (
-      <Screen width="form">
-        <Skeleton height={160} />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Upload Result" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <SkeletonCard />
+      </DetailScreenScaffold>
     );
   }
 
   if (!request) {
     return (
-      <Screen width="form">
-        <EmptyState title="Lab request not found" message="It may have been removed. Pull down on the inbox to refresh." />
-      </Screen>
+      <DetailScreenScaffold headerTitle="Upload Result" alwaysShowHeaderTitle maxWidth={isDesktop ? 1040 : 760}>
+        <EmptyState
+          centered
+          icon="lab"
+          title="Lab request not found"
+          message="It may have been removed. Pull down on your inbox or records to refresh."
+        />
+      </DetailScreenScaffold>
     );
   }
 
   if (submitted) {
     const pending = verificationBadge('Unverified');
     return (
-      <Screen width="form" contentContainerStyle={{ gap: spacing.md }}>
-        <Card style={{ gap: spacing.sm }}>
-          <Badge label={pending.label} tone={pending.tone} icon={pending.icon} />
-          <ThemedText variant="h3">Result uploaded</ThemedText>
-          <ThemedText variant="body" color="textSecondary">
-            Your file was sent to the ordering doctor for review. It shows as pending until they verify it.
-          </ThemedText>
-        </Card>
-        <Button label="Done" fullWidth onPress={() => navigation.goBack()} />
-      </Screen>
+      <DetailScreenScaffold
+        headerTitle="Upload Result"
+        alwaysShowHeaderTitle
+        maxWidth={760}
+        footer={
+          <View style={styles.footerActions}>
+            <Button
+              label="Done"
+              shape="pill"
+              fullWidth={isCompact}
+              onPress={() => navigation.goBack()}
+              style={!isCompact ? styles.footerPrimaryBtn : undefined}
+            />
+          </View>
+        }
+      >
+        <MotionCardEnter index={0}>
+          <View
+            style={{
+              backgroundColor: colors.successBg,
+              borderRadius: radii.xl,
+              padding: spacing.lg,
+              gap: spacing.md,
+            }}
+          >
+            <View style={styles.sectionHeader}>
+              <AppIcon name="checkCircle" size={20} color="successText" />
+              <ThemedText variant="h3" color="successText" style={editorialType.sectionTitle}>Result uploaded</ThemedText>
+            </View>
+            <View style={{ flexDirection: 'row' }}>
+              <Badge label={pending.label} tone={pending.tone} size="sm" />
+            </View>
+            <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+              Your file was sent to the ordering doctor for review. It shows as pending until they verify it.
+            </ThemedText>
+          </View>
+        </MotionCardEnter>
+      </DetailScreenScaffold>
     );
   }
 
-  return (
-    <Screen width="form" contentContainerStyle={{ gap: spacing.md }}>
-      <Card style={{ gap: spacing.sm }}>
-        <ThemedText variant="h3">{request.title}</ThemedText>
-        <ThemedText variant="body" color="textSecondary">
-          Got your result from a lab outside Clinic EZ? Upload it here and your ordering doctor will review it.
+  const footerNode = (
+    <View style={[styles.footerRow, { gap: spacing.md }]}>
+      {!isCompact ? (
+        <ThemedText variant="small" color={picked ? 'textSecondary' : 'textMuted'} style={styles.flex} numberOfLines={1}>
+          {picked ? `Ready to upload ${picked.file.name}` : 'Select a lab result file or photo to upload'}
         </ThemedText>
-        <ThemedText variant="small" color="textMuted">{UPLOAD_LIMITS_HINT}</ThemedText>
-      </Card>
+      ) : null}
+      <Button
+        label={submitting ? 'Uploading...' : 'Upload result'}
+        shape="pill"
+        fullWidth={isCompact}
+        loading={submitting}
+        disabled={!picked}
+        onPress={submit}
+        style={!isCompact ? styles.footerPrimaryBtn : undefined}
+      />
+    </View>
+  );
 
-      <Card style={{ gap: spacing.sm }}>
+  const attachmentSection = (
+    <MotionCardEnter index={0}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.lg,
+        }}
+      >
+        <ThemedText variant="h3" style={editorialType.sectionTitle}>Result Attachment</ThemedText>
         {picked ? (
           <PickedFileRow picked={picked} disabled={submitting} onRemove={() => setPicked(null)} />
         ) : (
           <View style={{ gap: spacing.sm }}>
-            <Button label="Choose a file" icon="file" variant="outline" fullWidth onPress={() => choose(pickDocumentFile)} />
-            <Button label="Choose a photo" icon="image" variant="outline" fullWidth onPress={() => choose(pickPhotoFile)} />
+            <Button
+              label="Choose a file"
+              variant="outline"
+              shape="pill"
+              fullWidth
+              onPress={() => choose(pickDocumentFile)}
+            />
+            <Button
+              label="Choose a photo"
+              variant="outline"
+              shape="pill"
+              fullWidth
+              onPress={() => choose(pickPhotoFile)}
+            />
           </View>
         )}
         {fileError ? (
@@ -146,25 +215,78 @@ export default function UploadLabResultScreen({ route }: Props) {
             {fileError}
           </ThemedText>
         ) : null}
+      </View>
+    </MotionCardEnter>
+  );
+
+  const notesSection = (
+    <MotionCardEnter index={1}>
+      <View
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: colors.borderLight,
+          paddingTop: spacing.xl,
+          gap: spacing.md,
+        }}
+      >
+        <ThemedText variant="h3" style={editorialType.sectionTitle}>Clinical Notes</ThemedText>
         <Input
           label="Notes for your doctor (optional)"
           value={notes}
           onChangeText={setNotes}
           maxLength={MAX_NOTES_LENGTH}
           multiline
+          numberOfLines={5}
           editable={!submitting}
           containerStyle={{ marginBottom: 0 }}
         />
-      </Card>
+      </View>
+    </MotionCardEnter>
+  );
 
-      <Button
-        label="Upload result"
-        icon="upload"
-        fullWidth
-        loading={submitting}
-        disabled={!picked}
-        onPress={submit}
-      />
-    </Screen>
+  return (
+    <DetailScreenScaffold
+      headerTitle="Upload Result"
+      headerSubtitle={request.title}
+      maxWidth={isDesktop ? 1040 : 760}
+      footer={footerNode}
+    >
+      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+        <DetailHeroTitle style={editorialType.hero}>{request.title}</DetailHeroTitle>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          Got your result from an external lab? Upload it here and your ordering doctor will review it.
+        </ThemedText>
+        <ThemedText variant="caption" color="textMuted">
+          {UPLOAD_LIMITS_HINT}
+        </ThemedText>
+      </View>
+
+      {isDesktop ? (
+        <View style={[styles.desktopColumns, { gap: spacing['2xl'] }]}>
+          <View style={styles.desktopLeftCol}>{attachmentSection}</View>
+          <View style={styles.desktopRightCol}>{notesSection}</View>
+        </View>
+      ) : (
+        <View style={{ gap: spacing['2xl'] }}>
+          {attachmentSection}
+          {notesSection}
+        </View>
+      )}
+    </DetailScreenScaffold>
   );
 }
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  desktopColumns: { flexDirection: 'row', alignItems: 'flex-start', width: '100%' },
+  desktopLeftCol: { flex: 5, minWidth: 0 },
+  desktopRightCol: { flex: 7, minWidth: 0 },
+  footerActions: { flexDirection: 'row', justifyContent: 'flex-end', width: '100%' },
+  footerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%' },
+  footerPrimaryBtn: { minWidth: 180 },
+});

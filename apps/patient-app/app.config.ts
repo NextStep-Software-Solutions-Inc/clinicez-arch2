@@ -4,6 +4,7 @@ import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { validatePatientAppBuildEnv } from '../../packages/shared-ts/buildEnvValidation.cjs';
 
 const EAS_PROJECT_ID = 'b73e0d31-2001-40df-b1a1-0482faebb5b1';
 const BASE_ID = 'com.nextstepsoftware.clinicez.patient';
@@ -47,6 +48,10 @@ function sanitizePackageSegment(slug: string): string {
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  if (process.env.EAS_BUILD === 'true' || process.env.VALIDATE_BUILD_ENV === '1') {
+    validatePatientAppBuildEnv(process.env);
+  }
+
   const rawTag = (
     process.env.APP_TAG ??
     process.env.GIT_TAG ??
@@ -248,6 +253,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildNumber: '2',
       infoPlist: {
         NSFaceIDUsageDescription: 'Clinic EZ uses Face ID to unlock your account securely.',
+        NSCameraUsageDescription: 'Clinic EZ uses your camera for video teleconsultations and scanning clinic reception QR codes.',
+        NSMicrophoneUsageDescription: 'Clinic EZ uses your microphone during video teleconsultations with your clinician.',
       },
     },
     android: {
@@ -259,6 +266,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         monochromeImage: './assets/android-icon-monochrome.png',
       },
       predictiveBackGestureEnabled: false,
+      permissions: [
+        'android.permission.POST_NOTIFICATIONS',
+        'android.permission.CAMERA',
+        'android.permission.RECORD_AUDIO',
+        'android.permission.MODIFY_AUDIO_SETTINGS',
+      ],
       package: androidPackage,
       ...(googleServicesFile ? { googleServicesFile } : {}),
     },
@@ -273,6 +286,23 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-secure-store',
       'expo-local-authentication',
       'expo-updates',
+      [
+        'expo-camera',
+        {
+          cameraPermission: 'Clinic EZ uses your camera for video teleconsultations and scanning clinic reception QR codes.',
+          microphonePermission: 'Clinic EZ uses your microphone during video teleconsultations with your clinician.',
+          recordAudioAndroid: true,
+        },
+      ],
+      [
+        '@livekit/react-native-expo-plugin',
+        {
+          android: {
+            audioType: 'communication',
+          },
+        },
+      ],
+      '@config-plugins/react-native-webrtc',
       [
         'expo-splash-screen',
         {

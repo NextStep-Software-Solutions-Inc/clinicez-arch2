@@ -5,7 +5,9 @@ import EmptyState from '@ui/EmptyState';
 import { AppIcon } from '@ui/Icon';
 import ThemedText from '@ui/ThemedText';
 import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { useBreakpoint } from 'hooks/useBreakpoint';
 import {
   evaluateBloodGlucose,
   evaluateBloodPressure,
@@ -127,7 +129,8 @@ export default function PatientVitalsTimeline({
   readings,
   onLogVitals,
 }: PatientVitalsTimelineProps) {
-  const { colors, radii, spacing, sizes } = useAppTheme();
+  const { colors, radii, spacing } = useAppTheme();
+  const { isDesktop } = useBreakpoint();
   const [selectedReading, setSelectedReading] = useState<NormalizedVitalReading | null>(null);
 
   if (readings.length === 0) {
@@ -145,7 +148,7 @@ export default function PatientVitalsTimeline({
   const rawRef = (selectedReading?.rawRef ?? null) as Record<string, any> | null;
 
   return (
-    <View style={{ gap: spacing.sm }}>
+    <View style={[styles.gridWrap, { gap: spacing.md }]}>
       {readings.map((reading) => {
         const badges = getReadingSummaryBadges(reading);
         return (
@@ -157,36 +160,28 @@ export default function PatientVitalsTimeline({
             style={({ pressed }) => [
               styles.entryCard,
               {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
+                width: isDesktop ? '48.8%' : '100%',
+                backgroundColor: colors.surfaceSubtle,
                 borderRadius: radii.xl,
-                padding: spacing.md,
-                gap: spacing.sm,
+                padding: spacing.lg,
+                gap: spacing.md,
                 opacity: pressed ? 0.88 : 1,
               },
             ]}
           >
             <View style={[styles.rowBetween, { gap: spacing.sm }]}>
-              <View style={[styles.rowCenter, { gap: spacing.xs, flex: 1 }]}>
-                <AppIcon
-                  name={reading.isClinicVerified ? 'building' : 'user'}
-                  size={sizes.iconSm}
-                  color={reading.isClinicVerified ? colors.primaryText : colors.textSecondary}
-                />
-                <View style={{ flex: 1 }}>
-                  <ThemedText variant="bodyBold" color="text" numberOfLines={1}>
-                    {formatDateTime(reading.recordedAt)}
-                  </ThemedText>
-                  <ThemedText variant="caption" color="textMuted" numberOfLines={1}>
-                    {reading.facilityName ?? reading.recordedBy ?? reading.sourceLabel}
-                  </ThemedText>
-                </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <ThemedText variant="body" color="text" style={editorialType.rowTitle} numberOfLines={1}>
+                  {formatDateTime(reading.recordedAt)}
+                </ThemedText>
+                <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel} numberOfLines={1}>
+                  {reading.facilityName ?? reading.recordedBy ?? reading.sourceLabel}
+                </ThemedText>
               </View>
 
               <Badge
                 label={reading.isClinicVerified ? 'Clinic Verified' : reading.sourceLabel}
                 tone={reading.isClinicVerified ? 'primary' : 'neutral'}
-                icon={reading.isClinicVerified ? 'badgeCheck' : 'user'}
                 size="sm"
               />
             </View>
@@ -197,8 +192,14 @@ export default function PatientVitalsTimeline({
               ))}
             </View>
 
-            <View style={[styles.rowBetween, { borderTopColor: colors.borderLight, paddingTop: spacing.xs }]}>
-              <ThemedText variant="caption" color="textMuted">
+            <View
+              style={[
+                styles.rowBetween,
+                styles.cardFooterRow,
+                { borderTopColor: colors.borderLight, paddingTop: spacing.sm },
+              ]}
+            >
+              <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
                 Tap for full measurements & details
               </ThemedText>
               <AppIcon name="forward" size={14} color={colors.primaryText} />
@@ -220,7 +221,6 @@ export default function PatientVitalsTimeline({
               styles.modalCard,
               {
                 backgroundColor: colors.card,
-                borderColor: colors.border,
                 borderRadius: radii.xl,
               },
             ]}
@@ -237,11 +237,11 @@ export default function PatientVitalsTimeline({
               ]}
             >
               <View style={{ flex: 1, gap: spacing.xxs }}>
-                <ThemedText variant="h3" color="text">
+                <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
                   Reading Details
                 </ThemedText>
                 {selectedReading ? (
-                  <ThemedText variant="caption" color="textSecondary">
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.subtitle}>
                     {formatDateTime(selectedReading.recordedAt)}
                   </ThemedText>
                 ) : null}
@@ -269,7 +269,6 @@ export default function PatientVitalsTimeline({
                         : selectedReading.sourceLabel
                     }
                     tone={selectedReading.isClinicVerified ? 'primary' : 'neutral'}
-                    icon={selectedReading.isClinicVerified ? 'badgeCheck' : 'user'}
                   />
                 </View>
 
@@ -461,17 +460,18 @@ export default function PatientVitalsTimeline({
 }
 
 const styles = StyleSheet.create({
-  entryCard: {
-    borderWidth: 1,
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  entryCard: {},
+  cardFooterRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  rowCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
   },
   chipWrap: {
     flexDirection: 'row',
@@ -486,13 +486,12 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 520,
     maxHeight: '88%',
-    borderWidth: 1,
     overflow: 'hidden',
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
 });

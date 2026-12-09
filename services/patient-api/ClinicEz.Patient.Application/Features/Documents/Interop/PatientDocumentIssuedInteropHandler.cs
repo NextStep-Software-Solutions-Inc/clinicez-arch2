@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ClinicEz.Patient.Application.Common.Interfaces;
+using ClinicEz.Patient.Domain.Common;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
@@ -77,6 +78,7 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
             PatientDocumentKind.Prescription => await ApplyPrescriptionAsync(payload, ct),
             PatientDocumentKind.LabResult => await ApplyLabResultAsync(payload, ct),
             PatientDocumentKind.MedicalCertificate => await ApplyCertificateAsync(payload, ct),
+            PatientDocumentKind.ReferralLetter => await ApplyReferralLetterAsync(payload, ct),
             PatientDocumentKind.DispenseReceipt => await ApplyDispenseReceiptAsync(payload, ct),
             _ => false
         };
@@ -118,9 +120,26 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         slip.Urgency = body.Urgency;
         slip.ItemsJson = JsonSerializer.Serialize(
             body.Items.Select(i => new LabRequestItemDto(i.ItemCode, i.ItemName, i.Category)), ItemJson);
-        slip.ClaimToken = payload.ClaimToken ?? slip.ClaimToken;
+        var reasonParts = new[] { body.ProvisionalDiagnosis?.Trim(), body.FastingInstructions?.Trim() }
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (reasonParts.Length > 0)
+            slip.Reason = string.Join(" — ", reasonParts);
+        slip.ClaimToken = FirstNonEmpty(payload.ClaimToken, slip.ClaimToken);
         slip.IssuedAt = PatientDocumentStore.Utc(body.IssuedAt);
         slip.HasDetails = true;
+
+        await AttachOfficialDocumentFileAsync(
+            slip,
+            payload.PatientId,
+            body.RequisitionId,
+            "lab-requests",
+            payload.OfficialPdfBase64,
+            payload.OfficialPdfFileName,
+            payload.OfficialPdfContentType,
+            $"LabRequest-{body.AccessionNumber}.pdf",
+            ct);
 
         if (isFirstSight)
             await _notifier.NotifyAsync(
@@ -150,34 +169,112 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         rx.OrderingTenantId = body.TenantId;
         rx.OrderingFacilityId = body.OrderingFacilityId;
         rx.OrderingFacilityName = body.OrderingFacilityName;
-        rx.PrescriberName = body.PrescriberDoctor.DoctorName;
-        rx.PrescriberPrcLicense = body.PrescriberDoctor.PrcLicenseNumber;
-        rx.Diagnosis = body.ClinicalDiagnosis;
-        rx.Instructions = body.SpecialInstructions;
-        rx.ClaimToken = payload.ClaimToken ?? rx.ClaimToken;
-        rx.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.PublicVerificationUrl) ?? rx.VerificationUrl;
+        rx.PrescriberName = FirstNonEmpty(body.PrescriberDoctor.DoctorName, rx.PrescriberName) ?? string.Empty;
+        rx.PrescriberPrcLicense = FirstNonEmpty(body.PrescriberDoctor.PrcLicenseNumber, rx.PrescriberPrcLicense) ?? string.Empty;
+        rx.Diagnosis = FirstNonEmpty(body.ClinicalDiagnosis, rx.Diagnosis);
+        rx.Instructions = FirstNonEmpty(body.SpecialInstructions, rx.Instructions);
+        rx.ClaimToken = FirstNonEmpty(payload.ClaimToken, rx.ClaimToken);
+        rx.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.PublicVerificationUrl, rx.VerificationUrl);
         rx.IssuedAt = issuedAt;
         rx.HasDetails = true;
 
-        _documents.RemovePrescriptionLines(rx.Lines.ToList());
         var clinicId = Guid.TryParse(body.OrderingFacilityId, out var parsed) ? parsed : Guid.Empty;
-        _documents.AddPrescriptionLines(body.Items.Select((item, index) => new Prescription
+        var existingLinesById = rx.Lines.ToDictionary(l => l.Id);
+        var missingLineIds = body.Items
+            .Select(i => i.ItemId)
+            .Where(id => id != Guid.Empty && !existingLinesById.ContainsKey(id))
+            .Distinct()
+            .ToArray();
+
+        if (missingLineIds.Length > 0)
         {
-            PrescriptionDocumentId = rx.Id,
-            PatientId = payload.PatientId,
-            ClinicId = clinicId,
-            MedicationName = item.GenericName,
-            GenericName = item.GenericName,
-            BrandName = item.BrandName,
-            Form = item.Form,
-            SortOrder = index,
-            Dosage = item.Dosage,
-            Frequency = item.Sig,
-            Duration = item.DurationDays?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Instructions = item.Remarks,
-            Quantity = item.Quantity,
-            IssuedAt = issuedAt
-        }).ToList());
+            var recoveredLines = await _documents.GetPrescriptionLinesByIdsAsync(payload.PatientId, missingLineIds, ct);
+            foreach (var recovered in recoveredLines)
+            {
+                existingLinesById[recovered.Id] = recovered;
+            }
+        }
+
+        var retainedIds = new HashSet<Guid>();
+        var newLines = new List<Prescription>();
+        for (var index = 0; index < body.Items.Count; index++)
+        {
+            var item = body.Items[index];
+            var candidateId = item.ItemId != Guid.Empty && !retainedIds.Contains(item.ItemId)
+                ? item.ItemId
+                : Guid.NewGuid();
+
+            var medicationName = Truncate(item.GenericName, 200) ?? string.Empty;
+            var genericName = Truncate(item.GenericName, 200);
+            var brandName = Truncate(item.BrandName, 200);
+            var form = Truncate(item.Form, 50);
+            var dosage = Truncate(item.Dosage, 100);
+            var frequency = Truncate(item.Sig, 100);
+            var duration = Truncate(item.DurationDays?.ToString(System.Globalization.CultureInfo.InvariantCulture), 100);
+            var instructions = Truncate(item.Remarks, 500);
+
+            if (existingLinesById.TryGetValue(candidateId, out var existing))
+            {
+                existing.PrescriptionDocumentId = rx.Id;
+                existing.ClinicId = clinicId;
+                existing.MedicationName = medicationName;
+                existing.GenericName = genericName;
+                existing.BrandName = brandName;
+                existing.Form = form;
+                existing.SortOrder = index;
+                existing.Dosage = dosage;
+                existing.Frequency = frequency;
+                existing.Duration = duration;
+                existing.Instructions = instructions;
+                existing.Quantity = item.Quantity;
+                existing.IssuedAt = issuedAt;
+                retainedIds.Add(existing.Id);
+            }
+            else
+            {
+                retainedIds.Add(candidateId);
+                newLines.Add(new Prescription
+                {
+                    Id = candidateId,
+                    PrescriptionDocumentId = rx.Id,
+                    PatientId = payload.PatientId,
+                    ClinicId = clinicId,
+                    MedicationName = medicationName,
+                    GenericName = genericName,
+                    BrandName = brandName,
+                    Form = form,
+                    SortOrder = index,
+                    Dosage = dosage,
+                    Frequency = frequency,
+                    Duration = duration,
+                    Instructions = instructions,
+                    Quantity = item.Quantity,
+                    IssuedAt = issuedAt
+                });
+            }
+        }
+
+        var staleLines = rx.Lines.Where(l => !retainedIds.Contains(l.Id)).ToList();
+        if (staleLines.Count > 0)
+        {
+            _documents.RemovePrescriptionLines(staleLines);
+        }
+
+        if (newLines.Count > 0)
+        {
+            _documents.AddPrescriptionLines(newLines);
+        }
+
+        await AttachOfficialDocumentFileAsync(
+            rx,
+            payload.PatientId,
+            body.PrescriptionId,
+            "prescriptions",
+            payload.OfficialPdfBase64,
+            payload.OfficialPdfFileName,
+            payload.OfficialPdfContentType,
+            $"Prescription-{body.PrescriptionNumber}.pdf",
+            ct);
 
         if (isFirstSight)
             await _notifier.NotifyAsync(
@@ -190,114 +287,231 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
 
     private async Task<bool> ApplyLabResultAsync(PatientDocumentIssuedPayload payload, CancellationToken ct)
     {
-        var body = ReadBody<DiagnosticReportFinalizedEvent>(payload);
-        if (body is null || body.ReportId != payload.DocumentId
-            || !Same(body.LaboratoryTenantId, payload.IssuerTenantId) || !Same(body.LaboratoryFacilityId, payload.IssuerFacilityId)
-            || (body.PatientId is { } bodyPatient && bodyPatient != payload.PatientId))
+        if (payload.Body is not { ValueKind: JsonValueKind.Object } rawBody)
             return false;
 
-        var releasedAt = PatientDocumentStore.Utc(body.ReleasedAt);
-        var report = await _documents.GetLabReportAsync(payload.PatientId, body.ReportId, ct);
-        var isFirstSight = report is null;
-        if (report is null)
+        var isDiagnosticReport = HasJsonProperty(rawBody, "laboratoryFacilityId") || HasJsonProperty(rawBody, "reportId");
+        if (isDiagnosticReport)
         {
-            var source = payload.Source ?? ResultSource.ClinicEzLab;
-            report = new LabResultReport
+            var body = ReadBody<DiagnosticReportFinalizedEvent>(payload);
+            if (body is null || body.ReportId != payload.DocumentId
+                || !Same(body.LaboratoryTenantId, payload.IssuerTenantId) || !Same(body.LaboratoryFacilityId, payload.IssuerFacilityId)
+                || (body.PatientId is { } bodyPatient && bodyPatient != payload.PatientId))
+                return false;
+
+            var releasedAt = PatientDocumentStore.Utc(body.ReleasedAt);
+            var report = await _documents.GetLabReportAsync(payload.PatientId, body.ReportId, ct);
+            var isFirstSight = report is null;
+            if (report is null)
+            {
+                var source = payload.Source ?? ResultSource.ClinicEzLab;
+                report = new LabResultReport
+                {
+                    PatientId = payload.PatientId,
+                    ReportId = body.ReportId,
+                    Source = PatientDocumentStore.ToDomain(source),
+                    Verification = PatientDocumentStore.ToDomain(
+                        payload.Verification ?? (source == ResultSource.ClinicEzLab ? VerificationState.Verified : VerificationState.Unverified))
+                };
+                await _documents.AddLabReportAsync(report, ct);
+            }
+            else if (payload.Verification is { } verification)
+            {
+                report.Verification = PatientDocumentStore.ToDomain(verification);
+            }
+
+            report.RequisitionId = body.RequisitionId == Guid.Empty ? null : body.RequisitionId;
+            report.LaboratoryName = string.IsNullOrWhiteSpace(body.LaboratoryName) ? payload.IssuerName : body.LaboratoryName;
+            report.Title = TitleOr(payload, "Laboratory result");
+            report.Impression = body.PathologistImpression;
+            report.IsCritical = body.IsCriticalResult;
+            report.ResultedAt = releasedAt;
+
+            await AttachOfficialDocumentFileAsync(
+                report,
+                payload.PatientId,
+                report.ReportId,
+                "lab-results",
+                FirstNonEmpty(payload.OfficialPdfBase64, body.SignedPdfBase64),
+                FirstNonEmpty(payload.OfficialPdfFileName, "report.pdf"),
+                FirstNonEmpty(payload.OfficialPdfContentType, "application/pdf"),
+                "report.pdf",
+                ct);
+
+            _documents.RemoveLabObservations(report.Observations.ToList());
+            var clinicId = Guid.TryParse(body.LaboratoryFacilityId, out var parsed) ? parsed : Guid.Empty;
+            _documents.AddLabObservations(body.Observations.Select(o => new LabResult
             {
                 PatientId = payload.PatientId,
-                ReportId = body.ReportId,
+                ClinicId = clinicId,
+                LabResultReportId = report.Id,
+                TestName = o.AnalyteName,
+                Category = LabResultCategory.Other,
+                Result = o.Value,
+                ReferenceRange = o.ReferenceInterval,
+                Unit = o.Unit,
+                Panel = o.PanelName,
+                Flag = o.Flag,
+                Status = LabResultStatus.Final,
+                ResultedAt = releasedAt
+            }).ToList());
+
+            if (isFirstSight)
+                await _notifier.NotifyAsync(
+                    payload.PatientId, NotificationType.LabResult, "Lab result available",
+                    $"{report.LaboratoryName} released your result: {report.Title}.",
+                    "labResult", body.ReportId, ct);
+
+            return true;
+        }
+
+        var externalBody = ReadBody<ExternalLabResultDocumentBody>(payload);
+        if (externalBody is null
+            || externalBody.RequisitionId == Guid.Empty
+            || payload.DocumentId == Guid.Empty
+            || string.IsNullOrWhiteSpace(externalBody.OrderNumber))
+            return false;
+
+        var externalResultedAt = PatientDocumentStore.Utc(externalBody.ReviewedAtUtc ?? externalBody.SubmittedAtUtc);
+        var externalReport = await _documents.GetLabReportAsync(payload.PatientId, payload.DocumentId, ct);
+        var isFirstExternalSight = externalReport is null;
+        if (externalReport is null)
+        {
+            var source = payload.Source ?? externalBody.Source;
+            externalReport = new LabResultReport
+            {
+                PatientId = payload.PatientId,
+                ReportId = payload.DocumentId,
                 Source = PatientDocumentStore.ToDomain(source),
-                Verification = PatientDocumentStore.ToDomain(
-                    payload.Verification ?? (source == ResultSource.ClinicEzLab ? VerificationState.Verified : VerificationState.Unverified))
+                Verification = PatientDocumentStore.ToDomain(payload.Verification ?? externalBody.Verification)
             };
-            await _documents.AddLabReportAsync(report, ct);
+            await _documents.AddLabReportAsync(externalReport, ct);
         }
-        else if (payload.Verification is { } verification)
+        else
         {
-            report.Verification = PatientDocumentStore.ToDomain(verification);
+            externalReport.Verification = PatientDocumentStore.ToDomain(payload.Verification ?? externalBody.Verification);
         }
 
-        report.RequisitionId = body.RequisitionId == Guid.Empty ? null : body.RequisitionId;
-        report.LaboratoryName = string.IsNullOrWhiteSpace(body.LaboratoryName) ? payload.IssuerName : body.LaboratoryName;
-        report.Title = TitleOr(payload, "Laboratory result");
-        report.Impression = body.PathologistImpression;
-        report.IsCritical = body.IsCriticalResult;
-        report.ResultedAt = releasedAt;
+        externalReport.RequisitionId = externalBody.RequisitionId;
+        externalReport.LaboratoryName = FirstNonEmpty(externalBody.ExternalLabName, payload.IssuerName) ?? string.Empty;
+        externalReport.Title = TitleOr(
+            payload,
+            string.IsNullOrWhiteSpace(externalBody.OrderNumber) ? "Laboratory result" : $"Lab result — {externalBody.OrderNumber}");
+        externalReport.Impression = FirstNonEmpty(externalBody.ReviewRemarks, externalReport.Impression);
+        externalReport.ResultedAt = externalResultedAt;
 
-        await AttachReportFileAsync(report, body, ct);
+        await AttachOfficialDocumentFileAsync(
+            externalReport,
+            payload.PatientId,
+            externalReport.ReportId,
+            "lab-results",
+            payload.OfficialPdfBase64,
+            FirstNonEmpty(payload.OfficialPdfFileName, externalBody.FileName),
+            FirstNonEmpty(payload.OfficialPdfContentType, externalBody.ContentType),
+            $"LabResult-{externalReport.ReportId:N}.pdf",
+            ct);
 
-        _documents.RemoveLabObservations(report.Observations.ToList());
-        var clinicId = Guid.TryParse(body.LaboratoryFacilityId, out var parsed) ? parsed : Guid.Empty;
-        _documents.AddLabObservations(body.Observations.Select(o => new LabResult
-        {
-            PatientId = payload.PatientId,
-            ClinicId = clinicId,
-            LabResultReportId = report.Id,
-            TestName = o.AnalyteName,
-            Category = LabResultCategory.Other,
-            Result = o.Value,
-            ReferenceRange = o.ReferenceInterval,
-            Unit = o.Unit,
-            Panel = o.PanelName,
-            Flag = o.Flag,
-            Status = LabResultStatus.Final,
-            ResultedAt = releasedAt
-        }).ToList());
-
-        if (isFirstSight)
+        if (isFirstExternalSight)
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.LabResult, "Lab result available",
-                $"{report.LaboratoryName} released your result: {report.Title}.",
-                "labResult", body.ReportId, ct);
+                $"{externalReport.LaboratoryName} released your result: {externalReport.Title}.",
+                "labResult", externalReport.ReportId, ct);
 
         return true;
     }
 
-    private async Task AttachReportFileAsync(LabResultReport report, DiagnosticReportFinalizedEvent body, CancellationToken ct)
+    private async Task AttachOfficialDocumentFileAsync(
+        IPatientEncryptedDocumentFile target,
+        Guid patientId,
+        Guid documentId,
+        string storageFolder,
+        string? base64Content,
+        string? fileName,
+        string? contentType,
+        string defaultFileName,
+        CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(body.SignedPdfBase64))
+        if (string.IsNullOrEmpty(base64Content))
             return;
 
         // Base64 inflates by a third; refuse oversized input before decoding it.
-        if (body.SignedPdfBase64.Length / 4L * 3 > PatientFileLimits.MaxFileBytes)
+        if (base64Content.Length / 4L * 3 > PatientFileLimits.MaxFileBytes)
         {
-            _logger.LogWarning("Dropping the signed PDF of report {ReportId}: larger than {Limit} bytes.", report.ReportId, PatientFileLimits.MaxFileBytes);
+            _logger.LogWarning(
+                "Dropping official document file for {Folder}/{DocumentId}: larger than {Limit} bytes.",
+                storageFolder, documentId, PatientFileLimits.MaxFileBytes);
+            return;
+        }
+
+        var normalizedContentType = string.IsNullOrWhiteSpace(contentType) ? "application/pdf" : contentType.Trim();
+        if (!PatientFileLimits.IsPdfOrImage(normalizedContentType))
+        {
+            _logger.LogWarning(
+                "Dropping official document file for {Folder}/{DocumentId}: unsupported content type {ContentType}.",
+                storageFolder, documentId, normalizedContentType);
             return;
         }
 
         byte[] bytes;
         try
         {
-            bytes = Convert.FromBase64String(body.SignedPdfBase64);
+            bytes = Convert.FromBase64String(base64Content);
         }
         catch (FormatException)
         {
-            _logger.LogWarning("Dropping the signed PDF of report {ReportId}: not valid base64.", report.ReportId);
+            _logger.LogWarning(
+                "Dropping official document file for {Folder}/{DocumentId}: not valid base64.",
+                storageFolder, documentId);
             return;
         }
 
-        var key = $"patients/{report.PatientId}/lab-results/{report.ReportId}.cez";
-        if (_encryptionService != null)
+        if (bytes.Length == 0 || bytes.Length > PatientFileLimits.MaxFileBytes)
         {
-            var encrypted = await _encryptionService.EncryptAsync(bytes, report.PatientId, ct);
-            report.FileStorageKey = await _storage.SaveEncryptedAsync(key, encrypted.Ciphertext, ct);
-            report.FileName = "report.pdf";
-            report.FileContentType = "application/pdf";
-            report.EncryptionAlgorithm = encrypted.EncryptionAlgorithm;
-            report.EncryptionIvBase64 = encrypted.IvBase64;
-            report.EncryptionTagBase64 = encrypted.TagBase64;
-            report.WrappedKeyJson = encrypted.WrappedKeyJson;
-            report.EncryptedHash = encrypted.EncryptedHash;
-            report.EncryptedSizeBytes = encrypted.EncryptedSizeBytes;
+            _logger.LogWarning(
+                "Dropping official document file for {Folder}/{DocumentId}: invalid byte length {Length}.",
+                storageFolder, documentId, bytes.Length);
+            return;
         }
-        else
+
+        if (string.Equals(normalizedContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)
+            && (bytes.Length < 5 || bytes[0] != 0x25 || bytes[1] != 0x50 || bytes[2] != 0x44 || bytes[3] != 0x46 || bytes[4] != 0x2D))
         {
-            await using var stream = new MemoryStream(bytes);
-            report.FileStorageKey = await _storage.UploadAsync(stream, key, "application/pdf", ct);
-            report.FileName = "report.pdf";
-            report.FileContentType = "application/pdf";
+            _logger.LogWarning(
+                "Dropping official document file for {Folder}/{DocumentId}: content-type is application/pdf without %PDF- header.",
+                storageFolder, documentId);
+            return;
         }
+
+        var key = $"patients/{patientId}/{storageFolder}/{documentId}.cez";
+        if (_encryptionService is null)
+        {
+            throw new InvalidOperationException("Patient encryption service is required to store encrypted .cez documents.");
+        }
+
+        var encrypted = await _encryptionService.EncryptAsync(bytes, patientId, ct);
+        target.FileStorageKey = await _storage.SaveEncryptedAsync(key, encrypted.Ciphertext, ct);
+        target.FileName = PatientFileLimits.SafeFileName(string.IsNullOrWhiteSpace(fileName) ? defaultFileName : fileName);
+        target.FileContentType = normalizedContentType;
+        target.EncryptionAlgorithm = encrypted.EncryptionAlgorithm;
+        target.EncryptionIvBase64 = encrypted.IvBase64;
+        target.EncryptionTagBase64 = encrypted.TagBase64;
+        target.WrappedKeyJson = encrypted.WrappedKeyJson;
+        target.EncryptedHash = encrypted.EncryptedHash;
+        target.EncryptedSizeBytes = encrypted.EncryptedSizeBytes;
     }
+
+    private sealed record ExternalLabResultDocumentBody(
+        Guid RequisitionId,
+        string OrderNumber,
+        ResultSource Source,
+        VerificationState Verification,
+        string? ExternalLabName,
+        string? FileName,
+        string? ContentType,
+        DateTime SubmittedAtUtc,
+        string? ReviewedByName,
+        DateTime? ReviewedAtUtc,
+        string? ReviewRemarks);
 
     private async Task<bool> ApplyCertificateAsync(PatientDocumentIssuedPayload payload, CancellationToken ct)
     {
@@ -331,11 +545,77 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         certificate.VerificationToken = FirstNonEmpty(payload.VerificationToken, body.VerificationToken);
         certificate.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.VerificationUrl);
 
+        await AttachOfficialDocumentFileAsync(
+            certificate,
+            payload.PatientId,
+            body.CertificateId,
+            "medical-certificates",
+            payload.OfficialPdfBase64,
+            payload.OfficialPdfFileName,
+            payload.OfficialPdfContentType,
+            $"MedicalCertificate-{body.CertificateNumber}.pdf",
+            ct);
+
         if (isFirstSight)
             await _notifier.NotifyAsync(
                 payload.PatientId, NotificationType.System, "Medical certificate issued",
                 $"{body.DoctorName} of {body.IssuerName} issued a medical certificate.",
                 "medicalCertificate", body.CertificateId, ct);
+
+        return true;
+    }
+
+    private async Task<bool> ApplyReferralLetterAsync(PatientDocumentIssuedPayload payload, CancellationToken ct)
+    {
+        var body = ReadBody<ReferralLetterIssuedPayload>(payload);
+        if (body is null || body.ReferralId != payload.DocumentId || body.PatientId != payload.PatientId
+            || !Same(body.IssuerTenantId, payload.IssuerTenantId) || !Same(body.IssuerFacilityId, payload.IssuerFacilityId))
+            return false;
+
+        var referral = await _documents.GetReferralLetterAsync(payload.PatientId, body.ReferralId, ct);
+        var isFirstSight = referral is null;
+        if (referral is null)
+        {
+            referral = new ReferralLetter { PatientId = payload.PatientId, ReferralId = body.ReferralId };
+            await _documents.AddReferralLetterAsync(referral, ct);
+        }
+
+        referral.ReferralNumber = body.ReferralNumber;
+        referral.IssuerTenantId = body.IssuerTenantId;
+        referral.IssuerFacilityId = body.IssuerFacilityId;
+        referral.IssuerName = body.IssuerName;
+        referral.ReferringDoctorName = body.ReferringDoctorName;
+        referral.ReferringDoctorPrcLicense = body.ReferringDoctorPrcLicense;
+        referral.ReferredToDoctor = body.ReferredToDoctor;
+        referral.ReferredToFacility = body.ReferredToFacility;
+        referral.ReferredDepartment = body.ReferredDepartment;
+        referral.Urgency = string.IsNullOrWhiteSpace(body.Urgency) ? "Routine" : body.Urgency;
+        referral.ReasonForReferral = body.ReasonForReferral;
+        referral.ProvisionalDiagnosis = body.ProvisionalDiagnosis;
+        referral.ClinicalSummary = body.ClinicalSummary;
+        referral.CurrentMedications = body.CurrentMedications;
+        referral.AttachedDiagnostics = body.AttachedDiagnostics;
+        referral.ReferralDate = PatientDocumentStore.Utc(body.ReferralDate);
+        referral.IssuedAt = PatientDocumentStore.Utc(body.IssuedAtUtc);
+        referral.VerificationToken = FirstNonEmpty(payload.VerificationToken, body.VerificationToken);
+        referral.VerificationUrl = FirstNonEmpty(payload.VerificationUrl, body.VerificationUrl);
+
+        await AttachOfficialDocumentFileAsync(
+            referral,
+            payload.PatientId,
+            body.ReferralId,
+            "referral-letters",
+            payload.OfficialPdfBase64,
+            payload.OfficialPdfFileName,
+            payload.OfficialPdfContentType,
+            $"ReferralLetter-{body.ReferralNumber}.pdf",
+            ct);
+
+        if (isFirstSight)
+            await _notifier.NotifyAsync(
+                payload.PatientId, NotificationType.System, "Referral letter issued",
+                $"{body.ReferringDoctorName} of {body.IssuerName} issued a referral letter to {body.ReferredToFacility}.",
+                "referralLetter", body.ReferralId, ct);
 
         return true;
     }
@@ -373,6 +653,16 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         return true;
     }
 
+    private static bool HasJsonProperty(JsonElement obj, string propertyName)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private static T? ReadBody<T>(PatientDocumentIssuedPayload payload) where T : class
     {
         if (payload.Body is not { ValueKind: JsonValueKind.Object } body)
@@ -394,6 +684,12 @@ public sealed class PatientDocumentIssuedInteropHandler : IInteropHandler<Patien
         string.IsNullOrWhiteSpace(payload.Title) ? fallback : payload.Title;
 
     private static string? FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static string? Truncate(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        return value.Length <= maxLength ? value : value[..maxLength];
+    }
 
     private static string ReceiptSuffix(string? receiptNumber) =>
         string.IsNullOrWhiteSpace(receiptNumber) ? string.Empty : $" (receipt {receiptNumber})";

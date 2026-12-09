@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -13,6 +13,7 @@ import { format, isToday, isTomorrow, parseISO } from 'date-fns';
 import { AppIcon } from '../ui/Icon';
 import { extractInitials } from './HomeHeader';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { resolvePublicMediaUrl } from '../../services/config/appConfig';
 import type {
   HomeAppointmentCardDto,
   HomeAppointmentsSectionDto,
@@ -26,7 +27,7 @@ export interface AppointmentCarouselSectionProps {
   onViewAllPress: () => void;
   onViewHistoryPress: () => void;
   onAppointmentPress: (item: HomeAppointmentCardDto) => void;
-  onCheckInPress: (item: HomeAppointmentCardDto) => void;
+  onCheckInPress?: (item: HomeAppointmentCardDto) => void;
   onDirectionsPress: (item: HomeAppointmentCardDto) => void;
 }
 
@@ -41,14 +42,16 @@ function formatDayBadge(iso: string): string {
   }
 }
 
-function formatScheduleWindow(scheduledIso: string, checkInIso: string): string {
+function formatScheduleWindow(scheduledIso: string, isTimeSlotUnassigned?: boolean): string {
   try {
     const d = parseISO(scheduledIso);
-    const checkIn = parseISO(checkInIso);
     const dayPrefix = isToday(d) ? 'Today' : isTomorrow(d) ? 'Tomorrow' : format(d, 'EEE, MMM d');
-    return `${dayPrefix}, ${format(d, 'h:mm a')} (Check-in ${format(checkIn, 'h:mm a')})`;
+    if (isTimeSlotUnassigned) {
+      return `${dayPrefix} · Time TBD`;
+    }
+    return `${dayPrefix}, ${format(d, 'h:mm a')}`;
   } catch {
-    return 'Upcoming consultation';
+    return 'Upcoming visit';
   }
 }
 
@@ -56,24 +59,20 @@ function AppointmentCarouselCard({
   item,
   cardWidth,
   isSingle,
-  isCheckingIn,
   onPress,
-  onCheckIn,
   onDirections,
 }: {
   item: HomeAppointmentCardDto;
   cardWidth: number;
   isSingle: boolean;
-  isCheckingIn: boolean;
   onPress: () => void;
-  onCheckIn: () => void;
   onDirections: () => void;
 }) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
   const dayBadge = useMemo(() => formatDayBadge(item.scheduledAt), [item.scheduledAt]);
   const scheduleLabel = useMemo(
-    () => formatScheduleWindow(item.scheduledAt, item.checkInOpensAt),
-    [item.scheduledAt, item.checkInOpensAt],
+    () => formatScheduleWindow(item.scheduledAt, item.isTimeSlotUnassigned),
+    [item.isTimeSlotUnassigned, item.scheduledAt],
   );
   const providerInitials = useMemo(() => extractInitials(item.providerName), [item.providerName]);
   const clinicMeta = item.clinicAddress
@@ -87,7 +86,6 @@ function AppointmentCarouselCard({
       accessibilityLabel={`Appointment with ${item.providerName} at ${item.clinicName}`}
       style={({ pressed }) => [
         styles.carouselCard,
-        elevation.card,
         {
           width: isSingle ? '100%' : cardWidth,
           backgroundColor: colors.surface,
@@ -136,16 +134,19 @@ function AppointmentCarouselCard({
             },
           ]}
         >
-          {item.providerAvatarUrl ? (
-            <Image
-              source={{ uri: item.providerAvatarUrl }}
-              style={[styles.providerAvatarImg, { borderRadius: radii.full }]}
-            />
-          ) : (
-            <Text style={[typography.labelLg, { color: colors.primary }]}>
-              {providerInitials}
-            </Text>
-          )}
+          {(() => {
+            const avatarUri = resolvePublicMediaUrl(item.providerAvatarUrl);
+            return avatarUri ? (
+              <Image
+                source={{ uri: avatarUri }}
+                style={[styles.providerAvatarImg, { borderRadius: radii.full }]}
+              />
+            ) : (
+              <Text style={[typography.labelLg, { color: colors.primary }]}>
+                {providerInitials}
+              </Text>
+            );
+          })()}
         </View>
 
         <View style={[styles.providerInfo, { gap: spacing.xxs }]}>
@@ -171,29 +172,22 @@ function AppointmentCarouselCard({
         <Pressable
           onPress={(e) => {
             e.stopPropagation?.();
-            onCheckIn();
+            onPress();
           }}
-          disabled={isCheckingIn}
           accessibilityRole="button"
-          accessibilityLabel={item.isCheckedIn ? 'Checked in' : 'Check in for appointment'}
+          accessibilityLabel={`View details for appointment with ${item.providerName}`}
           style={({ pressed }) => [
             styles.primaryActionBtn,
             {
-              backgroundColor: item.isCheckedIn ? colors.emeraldText : colors.primary,
+              backgroundColor: colors.primary,
               borderRadius: radii.full,
               gap: spacing.xs,
-              opacity: isCheckingIn ? 0.65 : pressed ? 0.86 : 1,
+              opacity: pressed ? 0.86 : 1,
             },
           ]}
         >
-          <AppIcon
-            name={item.isCheckedIn ? 'checkCircle' : 'userCheck'}
-            size={16}
-            color={colors.onPrimary}
-          />
-          <Text style={[typography.labelMd, { color: colors.onPrimary }]}>
-            {isCheckingIn ? 'Checking In...' : item.isCheckedIn ? 'Checked In' : 'Check In'}
-          </Text>
+          <AppIcon name="calendarCheck" size={16} color={colors.onPrimary} />
+          <Text style={[typography.labelMd, { color: colors.onPrimary }]}>View Details</Text>
         </Pressable>
 
         <Pressable
@@ -223,67 +217,50 @@ function AppointmentCarouselCard({
 
 function AppointmentCarouselSectionComponent({
   section,
-  checkingInId,
   onBookAppointmentPress,
   onExploreClinicsPress,
   onViewAllPress,
   onViewHistoryPress,
   onAppointmentPress,
-  onCheckInPress,
   onDirectionsPress,
 }: AppointmentCarouselSectionProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, typography, radii, spacing } = useClinicalEmpathyTheme();
   const { width: viewportWidth } = useWindowDimensions();
+  const [containerWidth, setContainerWidth] = useState<number>(0);
 
   const hasActive = section.carouselState === 'active' && section.upcomingItems.length > 0;
   const isFirstTime = section.carouselState === 'first_time';
 
   const peekCardWidth = useMemo(() => {
-    const clamped = Math.min(viewportWidth, 720);
-    return Math.max(280, clamped - spacing.lg * 2 - 22);
-  }, [viewportWidth, spacing.lg]);
+    const base = containerWidth > 0 ? containerWidth : Math.min(viewportWidth - spacing.lg * 2, 560);
+    return Math.max(260, base - 24);
+  }, [containerWidth, spacing.lg, viewportWidth]);
 
   return (
-    <View style={{ gap: spacing.md }}>
+    <View
+      onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
+      style={{ gap: spacing.sm }}
+    >
       <View style={styles.sectionHeader}>
         <View style={[styles.headerLeft, { gap: spacing.sm }]}>
-          <View
-            style={[
-              styles.statusDot,
-              {
-                borderRadius: radii.full,
-                backgroundColor: hasActive ? colors.primary : colors.subtleText,
-              },
-            ]}
-          />
-          <Text
-            style={[
-              typography.overline,
-              { color: hasActive ? colors.primary : colors.navyText },
-            ]}
-          >
-            APPOINTMENTS
-          </Text>
-          <View
-            style={[
-              styles.countBadge,
-              {
-                backgroundColor: hasActive ? colors.mintSoftBg : colors.slatePillBg,
-                borderRadius: radii.full,
-                paddingHorizontal: spacing.sm,
-                paddingVertical: spacing.xxs,
-              },
-            ]}
-          >
-            <Text
+          <Text style={[typography.headlineSm, { color: colors.navyText }]}>Appointments</Text>
+          {hasActive ? (
+            <View
               style={[
-                typography.labelSm,
-                { color: hasActive ? colors.primary : colors.slatePillText },
+                styles.countBadge,
+                {
+                  backgroundColor: colors.mintSoftBg,
+                  borderRadius: radii.full,
+                  paddingHorizontal: spacing.sm,
+                  paddingVertical: spacing.xxs,
+                },
               ]}
             >
-              {section.scheduledCount} Scheduled
-            </Text>
-          </View>
+              <Text style={[typography.labelSm, { color: colors.primary }]}>
+                {section.scheduledCount} upcoming
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <Pressable
@@ -309,9 +286,7 @@ function AppointmentCarouselSectionComponent({
             item={section.upcomingItems[0]}
             cardWidth={peekCardWidth}
             isSingle={true}
-            isCheckingIn={checkingInId === section.upcomingItems[0].id}
             onPress={() => onAppointmentPress(section.upcomingItems[0])}
-            onCheckIn={() => onCheckInPress(section.upcomingItems[0])}
             onDirections={() => onDirectionsPress(section.upcomingItems[0])}
           />
         ) : (
@@ -329,9 +304,7 @@ function AppointmentCarouselSectionComponent({
                 item={item}
                 cardWidth={peekCardWidth}
                 isSingle={false}
-                isCheckingIn={checkingInId === item.id}
                 onPress={() => onAppointmentPress(item)}
-                onCheckIn={() => onCheckInPress(item)}
                 onDirections={() => onDirectionsPress(item)}
               />
             )}
@@ -341,13 +314,12 @@ function AppointmentCarouselSectionComponent({
         <View
           style={[
             styles.emptyCard,
-            elevation.card,
             {
               backgroundColor: colors.surface,
               borderColor: colors.borderSubtle,
               borderRadius: radii.xl,
-              paddingHorizontal: spacing.xl,
-              paddingVertical: spacing.xl,
+              paddingHorizontal: spacing.lg,
+              paddingVertical: spacing.lg,
               gap: spacing.md,
             },
           ]}
@@ -363,30 +335,28 @@ function AppointmentCarouselSectionComponent({
           >
             <AppIcon
               name={isFirstTime ? 'calendarCheck' : 'calendar'}
-              size={24}
+              size={22}
               color={colors.primary}
             />
           </View>
 
           <View style={[styles.emptyTextWrap, { gap: spacing.xs }]}>
             <Text
-              style={[typography.headlineSm, styles.centerText, { color: colors.navyText }]}
+              style={[typography.cardTitle, styles.centerText, { color: colors.navyText }]}
             >
-              {isFirstTime ? 'Book Your First Consultation' : 'No Upcoming Consultations'}
+              {isFirstTime ? 'Book Your First Visit' : 'No Upcoming Visits'}
             </Text>
             <Text style={[typography.bodySm, styles.centerText, { color: colors.bodyText }]}>
               {isFirstTime
-                ? "No appointments yet • Let's get you set up with your first visit at any network clinic or tele-health doctor."
-                : "You don't have any appointments scheduled across network clinics."}
+                ? 'Find a clinic or online doctor and pick a time that works for you.'
+                : "You don't have any upcoming appointments scheduled."}
             </Text>
           </View>
 
           <Pressable
             onPress={onBookAppointmentPress}
             accessibilityRole="button"
-            accessibilityLabel={
-              isFirstTime ? 'Book First Appointment' : 'Book an Appointment'
-            }
+            accessibilityLabel={isFirstTime ? 'Book First Visit' : 'Book an Appointment'}
             style={({ pressed }) => [
               styles.emptyPrimaryBtn,
               {
@@ -399,7 +369,7 @@ function AppointmentCarouselSectionComponent({
           >
             <AppIcon name="plusCircle" size={18} color={colors.onPrimary} />
             <Text style={[typography.labelLg, { color: colors.onPrimary }]}>
-              {isFirstTime ? 'Book First Appointment' : 'Book an Appointment'}
+              {isFirstTime ? 'Book First Visit' : 'Book an Appointment'}
             </Text>
           </Pressable>
 

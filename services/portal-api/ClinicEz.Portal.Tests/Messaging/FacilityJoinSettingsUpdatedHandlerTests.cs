@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Portal.Api.Endpoints;
 using ClinicEz.Portal.Domain.Entities;
 using ClinicEz.Portal.Infrastructure.Messaging.Handlers;
 using ClinicEz.Portal.Infrastructure.Persistence;
@@ -10,6 +11,7 @@ using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
 using ClinicEz.Shared.Interoperability;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -161,5 +163,63 @@ public class FacilityJoinSettingsUpdatedHandlerTests : IDisposable
         Assert.Equal("NEWFAC1", created.JoinCode);
         Assert.True(created.IsJoinEnabled);
         Assert.Equal("456 Extension Wing", created.StreetAddress);
+    }
+
+    [Fact]
+    public async Task HandleAsync_MapsDecoupledIsMembersOnlyFlag_IndependentlyFromIsJoinEnabled()
+    {
+        var updatedUtc = DateTime.UtcNow;
+        var payload = new FacilityJoinSettingsUpdatedPayload
+        {
+            TenantId = _tenant.Id.ToString(),
+            FacilityId = _facility.Id,
+            IsJoinEnabled = false,
+            IsMembersOnly = true,
+            JoinCode = "SUMM-2026VIP",
+            UpdatedAtUtc = updatedUtc
+        };
+
+        var from = Party.ForFacility(_tenant.Id.ToString(), _facility.Id.ToString(), FacilityType.Clinic);
+        await HandleAsync(payload, from);
+
+        var updated = await _context.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == _facility.Id);
+        Assert.NotNull(updated);
+        Assert.False(updated.IsJoinEnabled);
+        Assert.True(updated.IsMembersOnly);
+        Assert.Equal("SUMM-2026VIP", updated.JoinCode);
+    }
+
+    [Fact]
+    public async Task PublicJoinEndpoints_GetFacilityAndVerifyCode_EnforcePasscodeWhenMembersOnlyOrPasscodeSet()
+    {
+        _facility.IsJoinEnabled = true;
+        _facility.IsMembersOnly = false;
+        _facility.JoinCode = "OPENPASS26";
+        _facility.JoinCodeExpiresAtUtc = null;
+        await _context.SaveChangesAsync();
+
+        var getOpenWithCode = await PublicJoinEndpoints.GetFacilityJoinDataAsync(
+            _tenant.TenantSlug, _facility.Slug, _context, CancellationToken.None);
+        var okOpen = Assert.IsAssignableFrom<IStatusCodeHttpResult>(getOpenWithCode);
+        Assert.Equal(200, okOpen.StatusCode);
+
+        var wrongCodeResult = await PublicJoinEndpoints.VerifyFacilityJoinCodeAsync(
+            _tenant.TenantSlug, _facility.Slug, new VerifyFacilityJoinCodeRequest("WRONG99"), _context, CancellationToken.None);
+        var wrongStatus = Assert.IsAssignableFrom<IStatusCodeHttpResult>(wrongCodeResult);
+        Assert.Equal(403, wrongStatus.StatusCode);
+
+        var validCodeResult = await PublicJoinEndpoints.VerifyFacilityJoinCodeAsync(
+            _tenant.TenantSlug, _facility.Slug, new VerifyFacilityJoinCodeRequest("openpass26"), _context, CancellationToken.None);
+        var validStatus = Assert.IsAssignableFrom<IStatusCodeHttpResult>(validCodeResult);
+        Assert.Equal(200, validStatus.StatusCode);
+
+        // Blank code + MembersOnly = false -> open walk-in without requiring code
+        _facility.JoinCode = null;
+        await _context.SaveChangesAsync();
+        var openNoCode = await PublicJoinEndpoints.GetFacilityJoinDataAsync(
+            _tenant.TenantSlug, _facility.Slug, _context, CancellationToken.None);
+        var valueResult = Assert.IsAssignableFrom<IValueHttpResult>(openNoCode);
+        var envelope = Assert.IsType<ApiResponse<PublicFacilityJoinData>>(valueResult.Value);
+        Assert.False(envelope.Data!.RequiresJoinCode);
     }
 }

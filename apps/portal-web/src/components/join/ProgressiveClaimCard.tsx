@@ -15,9 +15,12 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useUser, useAuth, SignInButton } from "@clerk/nextjs";
-import { type DigitalRegistrationPass } from "./types";
+import {
+  type DigitalRegistrationPass,
+  type PatientJoinAllergyItem,
+} from "./types";
 import { MobileAppStoreBadges } from "./MobileAppStoreBadges";
-import { getPatientApiUrl } from "@/utils/domain";
+import { getPatientApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 export interface ProgressiveClaimBenefit {
   id: string;
@@ -50,16 +53,179 @@ export const CLAIM_CARD_BENEFITS: ProgressiveClaimBenefit[] = [
   },
 ];
 
+export interface ClaimIntakeAddressPayload {
+  addressType?: string;
+  streetAddress?: string;
+  regionPsgc?: string;
+  provincePsgc?: string;
+  cityMunicipalityPsgc?: string;
+  barangayPsgc?: string;
+  regionName?: string;
+  provinceName?: string;
+  cityMunicipalityName?: string;
+  barangayName?: string;
+  postalCode?: string;
+  isSameAsPermanent?: boolean;
+  isPrimary?: boolean;
+}
+
 export interface ExtendedRegistrationPass extends DigitalRegistrationPass {
   claimToken?: string;
   expiresAt?: string;
   email?: string;
   firstName?: string;
+  middleName?: string;
   lastName?: string;
+  suffix?: string;
   dateOfBirth?: string;
+  sex?: string;
+  civilStatus?: string;
+  contactNumber?: string;
+  philHealthPin?: string;
+  philhealthCategory?: string;
   memberType?: "MM" | "DD";
+  principalMemberPin?: string;
+  principalFullName?: string;
+  principalRelationship?: string;
+  principalDateOfBirth?: string;
+  allergies?: PatientJoinAllergyItem[];
+  addresses?: Array<{
+    addressType?: "Permanent" | "Current" | "Home";
+    isSameAsPermanent?: boolean;
+    regionPsgc?: string;
+    provincePsgc?: string;
+    cityMunicipalityPsgc?: string;
+    barangayPsgc?: string;
+    regionName?: string;
+    provinceName?: string;
+    cityMunicipalityName?: string;
+    barangayName?: string;
+    streetAddress?: string;
+    zipCode?: string;
+    postalCode?: string;
+  }>;
   claimedAt?: string;
   clinicEzId?: string;
+}
+
+export function buildClaimIntakeRequestBody(
+  claimToken: string,
+  pass: ExtendedRegistrationPass | undefined,
+  collision: "ok" | "dependent" | "alternate_email" | "privacy_block",
+) {
+  const isDependent = collision === "dependent";
+  const mappedAddresses: ClaimIntakeAddressPayload[] | undefined =
+    pass?.addresses && pass.addresses.length > 0
+      ? pass.addresses.map((addr, idx) => ({
+          addressType:
+            addr.addressType === "Current"
+              ? "Current"
+              : addr.addressType === "Permanent"
+                ? "Permanent"
+                : "Home",
+          streetAddress: addr.streetAddress,
+          regionPsgc: addr.regionPsgc,
+          provincePsgc: addr.provincePsgc,
+          cityMunicipalityPsgc: addr.cityMunicipalityPsgc,
+          barangayPsgc: addr.barangayPsgc,
+          regionName: addr.regionName,
+          provinceName: addr.provinceName,
+          cityMunicipalityName: addr.cityMunicipalityName,
+          barangayName: addr.barangayName,
+          postalCode: addr.postalCode ?? addr.zipCode,
+          isSameAsPermanent: Boolean(addr.isSameAsPermanent),
+          isPrimary: idx === 0,
+        }))
+      : undefined;
+
+  return {
+    claimToken,
+    isDependent,
+    preferredRelationship: isDependent ? "Dependent" : "Self",
+    consentToShareInfo: true,
+    confirmAlternateEmailLink: collision === "alternate_email",
+    middleName: pass?.middleName,
+    suffix: pass?.suffix,
+    sex: pass?.sex,
+    civilStatus: pass?.civilStatus,
+    contactNumber: pass?.contactNumber,
+    philHealthPin: pass?.philHealthPin,
+    philhealthCategory: pass?.philhealthCategory ?? pass?.memberType,
+    principalMemberPin: pass?.principalMemberPin,
+    principalFullName: pass?.principalFullName,
+    principalRelationship: pass?.principalRelationship,
+    principalDateOfBirth: pass?.principalDateOfBirth,
+    allergies: pass?.allergies,
+    addresses: mappedAddresses,
+  };
+}
+
+export type ClaimIdentityCollisionResult =
+  | "ok"
+  | "dependent"
+  | "alternate_email"
+  | "privacy_block";
+
+function isDobUnder18(dateOfBirth?: string, referenceDate: Date = new Date()): boolean {
+  if (!dateOfBirth) return false;
+  const parts = dateOfBirth.split("T")[0].split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return false;
+  const [year, month, day] = parts;
+  const dobUtc = Date.UTC(year, month - 1, day);
+  const cutoffUtc = Date.UTC(
+    referenceDate.getUTCFullYear() - 18,
+    referenceDate.getUTCMonth(),
+    referenceDate.getUTCDate()
+  );
+  return dobUtc > cutoffUtc;
+}
+
+export function resolveClaimIdentityCollision(
+  clerkUser: {
+    firstName?: string | null;
+    lastName?: string | null;
+    primaryEmailAddress?: { emailAddress?: string | null } | null;
+  } | null | undefined,
+  isSignedIn: boolean,
+  pass?: Pick<
+    ExtendedRegistrationPass,
+    "memberType" | "firstName" | "lastName" | "dateOfBirth" | "email"
+  >,
+  referenceDate: Date = new Date()
+): ClaimIdentityCollisionResult {
+  if (!isSignedIn || !clerkUser) return "ok";
+
+  const clerkFirst = (clerkUser.firstName || "").toLowerCase().trim();
+  const clerkLast = (clerkUser.lastName || "").toLowerCase().trim();
+  const passFirst = (pass?.firstName || "").toLowerCase().trim();
+  const passLast = (pass?.lastName || "").toLowerCase().trim();
+
+  const hasBothNames = Boolean(passFirst && passLast && clerkFirst && clerkLast);
+  const isNameMatch = hasBothNames
+    ? clerkFirst === passFirst && clerkLast === passLast
+    : false;
+
+  // 1. If names do NOT match, evaluate dependent proxy vs RA 10173 privacy block
+  if (hasBothNames && !isNameMatch) {
+    if (pass?.memberType === "DD" || isDobUnder18(pass?.dateOfBirth, referenceDate)) {
+      return "dependent";
+    }
+    return "privacy_block";
+  }
+
+  // 2. If names aren't both available and pass is statutory DD, treat as dependent
+  if (!hasBothNames && pass?.memberType === "DD") {
+    return "dependent";
+  }
+
+  // 3. Alternate email check (when name matches or names unavailable)
+  const clerkEmail = clerkUser.primaryEmailAddress?.emailAddress?.toLowerCase().trim();
+  const passEmail = (pass?.email || "").toLowerCase().trim();
+  if (clerkEmail && passEmail && clerkEmail !== passEmail) {
+    return "alternate_email";
+  }
+
+  return "ok";
 }
 
 export interface ProgressiveClaimCardProps {
@@ -121,6 +287,7 @@ export function ProgressiveClaimCard({
   );
   const [internalError, setInternalError] = useState<string | null>(null);
   const [isPrivacyMismatch, setIsPrivacyMismatch] = useState(false);
+  const [isConfigError, setIsConfigError] = useState(false);
   const [linkedClinicEzId, setLinkedClinicEzId] = useState<string>(
     pass?.clinicEzId || pass?.patientCode || "CLINICEZ-PHR-PASS"
   );
@@ -139,38 +306,18 @@ export function ProgressiveClaimCard({
               activeError.toLowerCase().includes("foreign health records"))
         );
 
+  const isConfigErrorActive =
+    !isPrivacyMismatchActive &&
+    (isConfigError ||
+      Boolean(
+        activeError &&
+          (activeError.includes("NEXT_PUBLIC_PATIENT_API_URL") ||
+            activeError.includes("Missing required environment variable"))
+      ));
+
   // Multi-Identity Safety Check
-  const checkIdentityCollision = (): "ok" | "dependent" | "alternate_email" | "privacy_block" => {
-    if (!isSignedIn || !clerkUser) return "ok";
-
-    // 1. Dependent / Minor check
-    if (pass?.memberType === "DD") {
-      return "dependent";
-    }
-
-    // 2. Adult privacy guardrail (Philippine Data Privacy Act RA 10173)
-    // If user's Clerk name does not match pass patient name
-    const clerkFirst = (clerkUser.firstName || "").toLowerCase().trim();
-    const clerkLast = (clerkUser.lastName || "").toLowerCase().trim();
-    const passFirst = (pass?.firstName || "").toLowerCase().trim();
-    const passLast = (pass?.lastName || "").toLowerCase().trim();
-
-    if (passFirst && passLast && clerkFirst && clerkLast) {
-      const isNameMatch = clerkFirst === passFirst && clerkLast === passLast;
-      if (!isNameMatch) {
-        return "privacy_block";
-      }
-    }
-
-    // 3. Alternate email check
-    const clerkEmail = clerkUser.primaryEmailAddress?.emailAddress?.toLowerCase().trim();
-    const passEmail = (pass?.email || "").toLowerCase().trim();
-    if (clerkEmail && passEmail && clerkEmail !== passEmail) {
-      return "alternate_email";
-    }
-
-    return "ok";
-  };
+  const checkIdentityCollision = (): ClaimIdentityCollisionResult =>
+    resolveClaimIdentityCollision(clerkUser, isSignedIn, pass);
 
   const handleClaim = async () => {
     if (onClaim) {
@@ -188,25 +335,36 @@ export function ProgressiveClaimCard({
       return;
     }
 
+    let patientApiUrl: string;
+    try {
+      patientApiUrl = getPatientApiUrl();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Missing required environment variable NEXT_PUBLIC_PATIENT_API_URL.";
+      console.error("[ProgressiveClaimCard] Configuration error:", message);
+      setIsConfigError(true);
+      setInternalError(message);
+      setInternalState("error");
+      return;
+    }
+
     setInternalState("loading");
     setInternalError(null);
+    setIsConfigError(false);
 
     try {
       const token = getToken ? await getToken() : null;
       // Dispatch claim-intake command to backend
-      const res = await fetch(`${getPatientApiUrl()}/patients/claim-intake`, {
+      const res = await fetch(`${patientApiUrl}/patients/claim-intake`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({
-          claimToken,
-          facilitySlug: pass?.facilitySlug,
-          tenantSlug: pass?.tenantSlug,
-          relationship: collision === "dependent" ? "Dependent" : "Self",
-        }),
+        body: JSON.stringify(buildClaimIntakeRequestBody(claimToken, pass, collision)),
       });
 
       if (!res.ok) {
@@ -217,12 +375,20 @@ export function ProgressiveClaimCard({
       }
 
       const resData = await res.json().catch(() => ({}));
-      const assignedId = resData.data?.clinicEzId || pass?.patientCode || "CLINICEZ-PHR-ACTIVE";
+      const assignedId = resData.data?.clinicEzId || pass?.clinicEzId || "CLINICEZ-PHR-ACTIVE";
       setLinkedClinicEzId(assignedId);
       setInternalState("success");
       onClaimSuccess?.({ clinicEzId: assignedId });
-    } catch (err: any) {
-      setInternalError(err.message || "Failed to link your account. Please try again.");
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[ProgressiveClaimCard] Configuration error:", err.message);
+        setIsConfigError(true);
+      }
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to link your account. Please try again.";
+      setInternalError(message);
       setInternalState("error");
     }
   };
@@ -234,6 +400,7 @@ export function ProgressiveClaimCard({
     }
     setInternalError(null);
     setIsPrivacyMismatch(false);
+    setIsConfigError(false);
     setInternalState("empty");
   };
 
@@ -357,7 +524,9 @@ export function ProgressiveClaimCard({
             <h4 className="font-bold">
               {isPrivacyMismatchActive
                 ? "Medical Privacy Notice (RA 10173)"
-                : "Unable to Complete Account Claim"}
+                : isConfigErrorActive
+                  ? "Required Action: Configuration Error"
+                  : "Unable to Complete Account Claim"}
             </h4>
             <p className="text-xs text-destructive/90 leading-relaxed">
               {activeError ||
@@ -365,6 +534,21 @@ export function ProgressiveClaimCard({
             </p>
           </div>
         </div>
+
+        {isConfigErrorActive && (
+          <div
+            className="p-3.5 bg-muted/60 rounded-xl text-xs text-muted-foreground space-y-1.5 border border-border"
+            data-testid="claim-card-config-action"
+          >
+            <p className="font-semibold text-foreground">Required Action:</p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li>
+                Configure <code className="font-mono font-semibold text-foreground">NEXT_PUBLIC_PATIENT_API_URL</code> in your deployment environment variables or <code className="font-mono text-foreground">.env.local</code>.
+              </li>
+              <li>Redeploy or restart the application so Next.js inlines the updated environment variable.</li>
+            </ul>
+          </div>
+        )}
 
         {isPrivacyMismatchActive && (
           <div className="p-3.5 bg-muted/60 rounded-xl text-xs text-muted-foreground space-y-1.5 border border-border">

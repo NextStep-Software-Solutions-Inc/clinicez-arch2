@@ -76,10 +76,13 @@ describe('Part 1 Requirement R3: Clinical Safety & UI/UX Expert Compliance', () 
   describe('Teleconsultation clinical visit gating & demo flag isolation', () => {
     test('AppointmentDetail gates teleconsultation entry strictly to teleconsult visit types', () => {
       const content = readApp('navigation/screens/appointments/AppointmentDetail.screen.tsx');
-      expect(content.includes('item.isTeleconsult')).toBe(true);
-      expect(content.includes("item.appointmentType?.toLowerCase() === 'teleconsult'")).toBe(true);
-      expect(content.includes('/^(teleconsult(ation)?|virtual)$/i')).toBe(true);
+      const prepModel = readApp('components/appointments/prepGuideModel.ts');
+      expect(content.includes('isTelehealthAppointment(item)')).toBe(true);
+      expect(content.includes('isConfirmedVisit && isVirtualAppointment')).toBe(true);
       expect(content.includes('Virtual Teleconsultation')).toBe(true);
+      expect(prepModel.includes('appointment.isTeleconsult === true')).toBe(true);
+      expect(prepModel.includes("apptType === 'teleconsult'")).toBe(true);
+      expect(prepModel.includes('/^(teleconsult(ation)?|virtual)$/i')).toBe(true);
     });
 
     test('TeleconsultWaitingRoom gates 2.5s doctor admission behind EXPO_PUBLIC_DEMO_TELECONSULT and purges mock appointmentId', () => {
@@ -87,7 +90,8 @@ describe('Part 1 Requirement R3: Clinical Safety & UI/UX Expert Compliance', () 
       expect(content.includes('EXPO_PUBLIC_DEMO_TELECONSULT')).toBe(true);
       expect(content.includes('setIsReadyToAdmit(false);')).toBe(true);
       expect(content.includes('Boolean(callData.joinToken)')).toBe(true);
-      expect(content.includes('disabled={!isReadyToAdmit || isPrepaidBlocked}')).toBe(true);
+      expect(content.includes('disabled={!isReadyToAdmit}')).toBe(true);
+      expect(content.includes('isPrepaidBlocked')).toBe(false);
       expect(content.includes('Waiting for the clinician to start...')).toBe(true);
       expect(content.includes('APT-TC-001')).toBe(false);
     });
@@ -174,14 +178,16 @@ describe('Part 1 Requirement R3: Clinical Safety & UI/UX Expert Compliance', () 
     test('Home screen surfaces pinned AVS card if consultation occurred within last 7 days', () => {
       const nativeHome = readApp('navigation/screens/Home.screen.tsx');
       const webHome = readApp('navigation/screens/Home.screen.web.tsx');
+      const dashboardHook = readApp('hooks/useHomeDashboard.ts');
 
       expect(nativeHome.includes('AfterVisitSummaryCard')).toBe(true);
-      expect(nativeHome.includes('differenceInCalendarDays')).toBe(true);
-      expect(nativeHome.includes('diff <= 7')).toBe(true);
+      expect(nativeHome.includes('useHomeDashboard')).toBe(true);
 
       expect(webHome.includes('AfterVisitSummaryCard')).toBe(true);
-      expect(webHome.includes('differenceInCalendarDays')).toBe(true);
-      expect(webHome.includes('diff <= 7')).toBe(true);
+      expect(webHome.includes('useHomeDashboard')).toBe(true);
+
+      expect(dashboardHook.includes('differenceInCalendarDays')).toBe(true);
+      expect(dashboardHook.includes('diff <= 7')).toBe(true);
     });
 
     test('AppointmentDetail surfaces AfterVisitSummaryCard for completed visits', () => {

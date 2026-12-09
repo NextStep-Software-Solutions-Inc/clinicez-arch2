@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Features.Documents.Commands;
+using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Application.Features.LabOrders.Commands;
 using ClinicEz.Clinic.Application.Features.LabOrders.DTOs;
 using ClinicEz.Clinic.Application.Features.LabOrders.Queries;
@@ -10,7 +12,9 @@ using ClinicEz.Clinic.Application.Features.LabResults.Queries;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Shared.Common;
+using ClinicEz.Shared.Exceptions;
 using MediatR;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 using ClinicEz.Clinic.Application.Common.Interfaces;
@@ -165,6 +169,42 @@ public sealed class LabOrdersController : ControllerBase
     {
         var file = await _sender.Send(new GetLabOrderReportFileQuery(id), ct);
         return File(file.Content, file.ContentType, file.FileName);
+    }
+
+    [HttpPost("{id:guid}/email")]
+    [HasPermission(ClinicPermissions.LabOrdersRead)]
+    public async Task<ActionResult<ApiResponse<EmailDocumentsResponseDto>>> EmailLabOrderDocument(
+        [FromRoute] Guid id,
+        [FromBody] EmailLabOrderDocumentRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var kindStr = string.IsNullOrWhiteSpace(request?.DocumentKind)
+            ? "Requisition"
+            : request.DocumentKind.Trim();
+
+        EmailDocumentKind kind;
+        if (string.Equals(kindStr, "Requisition", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(kindStr, "LabRequisition", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = EmailDocumentKind.LabRequisition;
+        }
+        else if (string.Equals(kindStr, "Report", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(kindStr, "LabReport", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = EmailDocumentKind.LabReport;
+        }
+        else
+        {
+            throw new BadRequestException("DocumentKind must be 'Requisition' or 'Report'.");
+        }
+
+        var result = await _sender.Send(
+            new EmailDocumentCopyCommand(kind, id, request?.Wet, request?.IdempotencyKey),
+            ct);
+
+        return StatusCode(
+            StatusCodes.Status202Accepted,
+            ApiResponse<EmailDocumentsResponseDto>.Success(result, $"Email queued for sending to {result.RecipientEmail}."));
     }
 
     [HttpPost("{id:guid}/cancel")]

@@ -6,9 +6,12 @@ using ClinicEz.Clinic.Api.Authorization;
 using ClinicEz.Clinic.Application.Features.Consultations.Commands;
 using ClinicEz.Clinic.Application.Features.Consultations.DTOs;
 using ClinicEz.Clinic.Application.Features.Consultations.Queries;
+using ClinicEz.Clinic.Application.Features.Documents.Commands;
+using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Shared.Common;
 using MediatR;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicEz.Clinic.Api.Controllers;
@@ -172,6 +175,21 @@ public sealed class ConsultationsController : ControllerBase
 
         var result = await _sender.Send(command, ct);
         return Ok(ApiResponse<ConsultationEncounterDto>.Success(result, "Consultation signed and locked successfully."));
+    }
+
+    [HttpPost("{id:guid}/email-documents")]
+    [HasPermission(ClinicPermissions.ConsultationsRead)]
+    public async Task<ActionResult<ApiResponse<EmailDocumentsResponseDto>>> EmailConsultationDocuments(
+        [FromRoute] Guid id,
+        [FromBody] EmailConsultationDocumentsRequest? request = null,
+        CancellationToken ct = default)
+    {
+        var result = await _sender.Send(
+            new EmailConsultationDocumentsCommand(id, request?.Wet, request?.IdempotencyKey),
+            ct);
+        return StatusCode(
+            StatusCodes.Status202Accepted,
+            ApiResponse<EmailDocumentsResponseDto>.Success(result, $"Email queued for sending to {result.RecipientEmail}."));
     }
 }
 

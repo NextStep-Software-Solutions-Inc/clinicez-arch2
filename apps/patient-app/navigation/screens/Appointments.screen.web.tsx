@@ -2,18 +2,27 @@ import React, { useCallback, useRef, useState, useMemo, useEffect } from 'react'
 import {
   Animated,
   Linking,
+  Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useAuth as useClerkAuth, useUser } from '@clerk/expo';
 import { isToday, isFuture, isPast, parseISO } from 'date-fns';
 import { and, eq, desc, isNull } from 'drizzle-orm';
+import Badge from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
+import { MotionCardEnter, MotionTransitionStage } from '../../components/ui/Motion';
 import { SkeletonCard } from '../../components/ui/Skeleton';
 import { ActiveSearchBanner, SearchModal } from '../../components/ui/SearchModal';
-import { AppIcon } from '../../components/ui/Icon';
+import ThemedText from '../../components/ui/ThemedText';
+import {
+  DetailHeroTitle,
+  formatDoctorDisplayName,
+} from '../../components/discovery/DetailUiParts';
+import { editorialType } from '../../constants/editorialTypography';
 import HomeHeader from '../../components/home/HomeHeader';
 import HomeOfflinePillBanner from '../../components/home/HomeOfflinePillBanner';
 import AppointmentsFilterBar, {
@@ -21,16 +30,17 @@ import AppointmentsFilterBar, {
 } from '../../components/appointments/AppointmentsFilterBar';
 import UpcomingAppointmentCard from '../../components/appointments/UpcomingAppointmentCard';
 import PastAppointmentCard from '../../components/appointments/PastAppointmentCard';
-import VisitPrepGuideModal from '../../components/appointments/VisitPrepGuideModal';
 import EmptyAppointmentsView, {
   type SuggestedCareServiceItem,
 } from '../../components/appointments/EmptyAppointmentsView';
 import { useNotificationContext } from '../../contexts/NotificationContext';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { useAppTheme } from '../../contexts/ThemeContext';
 import { useRegisterHeaderSearch } from '../../contexts/HeaderSearchContext';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useNetworkOnline } from '../../hooks/useNetworkOnline';
 import { usePatientId } from '../../hooks/usePatientId';
+import { TourTarget, useOptionalTour } from '@clinicez/guided-tour';
+import { isPatientTourSampleId, SAMPLE_APPOINTMENTS_LIST } from '../../components/tour';
 import { db } from '../../db/index';
 import { bookingDrafts } from '../../db/schema/bookingDrafts';
 import { clinics as clinicsTable } from '../../db/schema/clinics';
@@ -41,6 +51,7 @@ import {
   getCachedAppointmentsWithLocalBookings,
 } from '../../services/appointments/appointmentsService';
 import type { AppointmentItem } from '../../services/appointments/types';
+import { buildMapsDirectionsUrl } from '@shared/safe';
 import { queryDirectorySearchCatalog } from '../../services/search/directorySearchService';
 
 interface DraftSummary {
@@ -78,26 +89,50 @@ function isPastItem(item: AppointmentItem): boolean {
   }
 }
 
+const TAB_ORDER: Record<AppointmentFilterTab, number> = {
+  all: 0,
+  upcoming: 1,
+  past: 2,
+  drafts: 3,
+};
+
 export default function AppointmentsScreenWeb() {
-  const empathy = useClinicalEmpathyTheme();
-  const { spacing, radii } = empathy;
+  const { colors, spacing, radii, sizes, shadows } = useAppTheme();
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
   const { user } = useUser();
   const { unreadCount } = useNotificationContext();
   const { isOnline } = useNetworkOnline();
-  const { isDesktop, isWorkstation } = useBreakpoint();
+  const layout = useScreenLayout();
+  const { isWorkstation } = layout;
 
   const scrollY = useRef(new Animated.Value(0)).current;
 
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
+  const tour = useOptionalTour();
+  const isTourSample = Boolean(tour?.isActive && tour?.isSampleModeActive);
+  const effectiveAppointments = useMemo(
+    () => (isTourSample && appointments.length === 0 ? SAMPLE_APPOINTMENTS_LIST : appointments),
+    [isTourSample, appointments],
+  );
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<AppointmentFilterTab>('all');
+  const prevTabRef = useRef<AppointmentFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
-  const [prepGuideAppointment, setPrepGuideAppointment] = useState<AppointmentItem | null>(null);
+
+  const tabDirection: -1 | 0 | 1 = useMemo(() => {
+    const diff = TAB_ORDER[activeTab] - TAB_ORDER[prevTabRef.current];
+    if (diff > 0) return 1;
+    if (diff < 0) return -1;
+    return 0;
+  }, [activeTab]);
+
+  useEffect(() => {
+    prevTabRef.current = activeTab;
+  }, [activeTab]);
   const [patientProfile, setPatientProfile] = useState<{
     fullName: string;
     avatarUrl?: string | null;
@@ -229,10 +264,11 @@ export default function AppointmentsScreenWeb() {
           const doc =
             data.doctors.find((d) => d.clinicSupportsAppointments) ?? data.doctors[0];
           const canBookDoc = doc.clinicSupportsAppointments;
+          const displayDocName = formatDoctorDisplayName(doc.name);
           items.push({
             id: `doc-${doc.id}`,
             title: doc.specialty || 'General Consultation',
-            subtitle: doc.name,
+            subtitle: displayDocName,
             detail: canBookDoc
               ? `${doc.clinicName} • Available`
               : `${doc.clinicName} • Booking Paused`,
@@ -246,7 +282,7 @@ export default function AppointmentsScreenWeb() {
                   clinicId: doc.clinicId,
                   providerId: doc.id,
                   practitionerId: doc.practitionerId ?? undefined,
-                  providerName: doc.name,
+                  providerName: displayDocName,
                 });
                 return;
               }
@@ -266,10 +302,13 @@ export default function AppointmentsScreenWeb() {
             subtitle: 'Virtual consultation',
             detail: `${teleClinic.name}`,
             badgeType: 'video',
-            buttonLabel: 'Instant Connect',
+            buttonLabel: 'Book Virtual',
             buttonVariant: 'mint',
-            // Newly introduced button with no dedicated instant teleconsult flow yet: no-op
-            onPress: () => {},
+            onPress: () =>
+              navigateToMainRoute('BookingDraftScreen', {
+                clinicId: teleClinic.id,
+                reason: 'Telehealth Consultation',
+              }),
           });
         }
 
@@ -363,7 +402,7 @@ export default function AppointmentsScreenWeb() {
   );
 
   const filteredAppointments = useMemo(() => {
-    let result = appointments;
+    let result = effectiveAppointments;
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
@@ -382,11 +421,11 @@ export default function AppointmentsScreenWeb() {
     if (activeTab === 'past') {
       return result.filter(isPastItem);
     }
-    if (activeTab === 'waitlist') {
+    if (activeTab === 'drafts') {
       return [];
     }
     return result;
-  }, [appointments, searchQuery, activeTab]);
+  }, [effectiveAppointments, searchQuery, activeTab]);
 
   const upcomingList = useMemo(
     () => filteredAppointments.filter(isUpcoming),
@@ -398,19 +437,25 @@ export default function AppointmentsScreenWeb() {
     [filteredAppointments],
   );
 
-  const countUpcoming = useMemo(() => appointments.filter(isUpcoming).length, [appointments]);
-  const countPast = useMemo(() => appointments.filter(isPastItem).length, [appointments]);
+  const countUpcoming = useMemo(() => effectiveAppointments.filter(isUpcoming).length, [effectiveAppointments]);
+  const countPast = useMemo(() => effectiveAppointments.filter(isPastItem).length, [effectiveAppointments]);
 
   const handleCardPress = useCallback(
     (id: string) => {
+      if (isPatientTourSampleId(id)) return;
       navigateToMainRoute('AppointmentDetailScreen', { id, appointmentId: id });
     },
     [navigateToMainRoute],
   );
 
   const handleGetDirections = useCallback((clinicName: string, clinicAddress?: string) => {
-    const query = encodeURIComponent([clinicName, clinicAddress].filter(Boolean).join(', '));
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${query}`).catch(() => {});
+    const url = buildMapsDirectionsUrl({
+      query: [clinicName, clinicAddress].filter(Boolean).join(', '),
+      platform: 'web',
+    });
+    if (url) {
+      Linking.openURL(url).catch(() => {});
+    }
   }, []);
 
   const handleReschedule = useCallback(
@@ -438,25 +483,34 @@ export default function AppointmentsScreenWeb() {
   const effectiveUnreadCount = Math.max(unreadCount, unreadNotificationsCount);
 
   return (
-    <View style={[styles.root, { backgroundColor: empathy.colors.canvas }]}>
-      <HomeHeader
-        scrollY={scrollY}
-        title="Appointments"
-        subtitle="Scheduled visits across open network"
-        fullName={patientProfile.fullName}
-        avatarUrl={patientProfile.avatarUrl}
-        unreadCount={effectiveUnreadCount}
-        showBrand={!isWorkstation}
-        alwaysShowTitle={false}
-        maxContentWidth={isWorkstation ? 1120 : undefined}
-        horizontalPadding={isDesktop ? spacing.xl : spacing.lg}
-        onBrandPress={() => navigateToTab('HomeScreen')}
-        onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
-        onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
-      />
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      {!isWorkstation ? (
+        <HomeHeader
+          scrollY={scrollY}
+          title="Appointments"
+          subtitle="Scheduled visits across open network"
+          fullName={patientProfile.fullName}
+          avatarUrl={patientProfile.avatarUrl}
+          unreadCount={effectiveUnreadCount}
+          showBrand={!isWorkstation}
+          alwaysShowTitle={false}
+          showAccountActions={!isWorkstation}
+          horizontalPadding={layout.horizontalPadding}
+          onBrandPress={() => navigateToTab('HomeScreen')}
+          onNotificationsPress={() => navigateToMainRoute('NotificationScreen')}
+          onAvatarPress={() => navigateToMainRoute('ProfileScreen')}
+        />
+      ) : null}
 
       <Animated.ScrollView
-        style={styles.flex}
+        style={[
+          styles.flex,
+          Platform.OS === 'web'
+            ? ({ overscrollBehavior: 'none' } as unknown as ViewStyle)
+            : null,
+        ]}
+        overScrollMode="never"
+        bounces={false}
         showsVerticalScrollIndicator={false}
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
@@ -466,75 +520,48 @@ export default function AppointmentsScreenWeb() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: isDesktop ? spacing.xl : spacing.lg,
-            paddingTop: isWorkstation ? spacing.md : spacing.xs,
-            paddingBottom: isOnline ? 40 : 88,
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: isWorkstation ? layout.pageTopPadding : layout.headerBelowTopPadding,
+            paddingBottom: layout.getTabBottomPadding(0, { isOnline }),
           },
         ]}
       >
         <View style={styles.maxContainer}>
-          {/* Inline Hero Title & Book New Row: seamlessly reveals into HomeHeader on scroll */}
-          <View style={[styles.compactTitleRow, { marginBottom: spacing.base }]}>
+          {/* Inline Hero Title & Book New Row */}
+          <View style={[styles.compactTitleRow, { marginBottom: spacing.lg }]}>
             <View style={styles.titleCol}>
-              <Text
-                numberOfLines={1}
-                style={[
-                  empathy.typography.headlineLg,
-                  { color: empathy.colors.navyText },
-                ]}
-              >
-                Appointments
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[
-                  empathy.typography.bodySm,
-                  { color: empathy.colors.mutedText, marginTop: spacing.xxs },
-                ]}
+              <DetailHeroTitle style={editorialType.hero}>Appointments</DetailHeroTitle>
+              <ThemedText
+                variant="small"
+                color="textSecondary"
+                numberOfLines={2}
+                style={[editorialType.subtitle, { marginTop: spacing.xxs }]}
               >
                 Scheduled visits across open network
-              </Text>
+              </ThemedText>
             </View>
 
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              label="Book New"
+              variant="primary"
+              size="md"
+              shape="pill"
               accessibilityLabel="Book New Appointment"
               onPress={() => navigateToMainRoute('BookingDraftScreen')}
-              style={({ pressed }) => [
-                styles.bookNewBtn,
-                {
-                  backgroundColor: empathy.colors.primary,
-                  borderRadius: radii.full,
-                  paddingHorizontal: spacing.base,
-                  opacity: pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              <AppIcon name="plus" size={16} color={empathy.colors.onPrimary} strokeWidth={2.5} />
-              <Text
-                style={[
-                  empathy.typography.labelBold,
-                  {
-                    color: empathy.colors.onPrimary,
-                    marginLeft: spacing.xs,
-                  },
-                ]}
-              >
-                Book New
-              </Text>
-            </Pressable>
+            />
           </View>
 
-          {/* Search Pill + Unified Filter Tabs */}
+          {/* Canonical @ui SearchBar + FilterChipBar */}
           <AppointmentsFilterBar
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             counts={{
-              all: appointments.length,
+              all: effectiveAppointments.length,
               upcoming: countUpcoming,
               past: countPast,
+              drafts: drafts.length,
             }}
           />
 
@@ -548,237 +575,197 @@ export default function AppointmentsScreenWeb() {
             </View>
           ) : null}
 
-          {/* Content Body */}
-          {isLoading ? (
-            <View style={{ marginTop: spacing.lg, gap: spacing.md }}>
-              <SkeletonCard />
-              <SkeletonCard />
-            </View>
-          ) : activeTab === 'waitlist' ? (
-            /* Waitlist / Draft Bookings Tab */
-            <View style={{ marginTop: spacing.xl }}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleWithDot}>
-                  <View
-                    style={[
-                      styles.sectionDot,
-                      {
-                        backgroundColor: empathy.colors.amberText,
-                        borderRadius: radii.full,
-                      },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      empathy.typography.overline,
-                      { color: empathy.colors.navyText },
-                    ]}
-                  >
-                    BOOKING DRAFTS & WAITLIST
-                  </Text>
-                </View>
-                <Text style={[empathy.typography.bodySm, { color: empathy.colors.mutedText }]}>
-                  {drafts.length} {drafts.length === 1 ? 'Draft' : 'Drafts'}
-                </Text>
+          {/* Content Body with Canonical Tab Transition */}
+          <MotionTransitionStage
+            stageKey={`${activeTab}:${searchQuery.trim() ? 'q' : 'all'}`}
+            direction={tabDirection}
+            style={{ marginTop: spacing.xl }}
+          >
+            {isLoading ? (
+              <View style={{ gap: spacing.md }}>
+                <SkeletonCard />
+                <SkeletonCard />
               </View>
+            ) : activeTab === 'drafts' ? (
+              <View style={{ gap: spacing.md }}>
+                <View style={styles.sectionHeaderRow}>
+                  <ThemedText variant="h3" accessibilityRole="header">
+                    Booking Drafts
+                  </ThemedText>
+                  <ThemedText variant="small" color="textSecondary">
+                    {drafts.length} {drafts.length === 1 ? 'Draft' : 'Drafts'}
+                  </ThemedText>
+                </View>
 
-              {drafts.length === 0 ? (
-                <View style={{ marginTop: spacing.md }}>
+                {drafts.length === 0 ? (
                   <EmptyAppointmentsView
+                    title="No Booking Drafts Yet"
+                    subtitle="Unfinished appointment bookings will appear here."
                     onFindDoctorPress={() => navigateToMainRoute('BookingDraftScreen')}
                     suggestedServices={suggestedServices}
                   />
-                </View>
-              ) : (
-                <View style={{ gap: spacing.md, marginTop: spacing.md }}>
-                  {drafts.map((d) => (
-                    <Pressable
-                      key={d.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Continue booking draft for ${d.clinicName || 'Clinic'}`}
-                      onPress={() =>
-                        navigateToMainRoute('BookingDraftScreen', {
-                          draftId: d.id,
-                          clinicId: d.clinicId,
-                        })
-                      }
-                      style={({ pressed }) => [
-                        styles.draftCard,
-                        empathy.elevation.card,
-                        {
-                          backgroundColor: empathy.colors.surface,
-                          borderColor: empathy.colors.borderSubtle,
-                          borderRadius: radii.xl,
-                          padding: spacing.base,
-                          opacity: pressed ? 0.95 : 1,
-                        },
-                      ]}
-                    >
-                      <View style={styles.draftHeaderRow}>
-                        <Text
-                          style={[
-                            empathy.typography.cardTitle,
-                            { color: empathy.colors.navyText, flex: 1 },
-                          ]}
+                ) : (
+                  <View style={{ gap: spacing.md }}>
+                    {drafts.map((d, index) => (
+                      <MotionCardEnter key={d.id} index={index}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Continue booking draft for ${d.clinicName || 'Clinic'}`}
+                          onPress={() =>
+                            navigateToMainRoute('BookingDraftScreen', {
+                              draftId: d.id,
+                              clinicId: d.clinicId,
+                            })
+                          }
+                          style={(s) => {
+                            const state = s as { pressed: boolean; hovered?: boolean; focused?: boolean };
+                            return [
+                              styles.draftCard,
+                              shadows.sm,
+                              {
+                                backgroundColor: state.hovered ? colors.surface : colors.card,
+                                borderColor: state.hovered ? colors.primaryBorder : colors.border,
+                                borderWidth: sizes.borderWidth,
+                                borderRadius: radii.xl,
+                                padding: spacing.lg,
+                                opacity: state.pressed ? 0.94 : 1,
+                              },
+                              Platform.OS === 'web'
+                                ? ({
+                                    cursor: 'pointer',
+                                    transition:
+                                      'border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease',
+                                  } as unknown as ViewStyle)
+                                : null,
+                              Platform.OS === 'web' && state.focused
+                                ? ({
+                                    outlineColor: colors.focusRing,
+                                    outlineWidth: 2,
+                                    outlineOffset: 2,
+                                    outlineStyle: 'solid',
+                                  } as unknown as ViewStyle)
+                                : null,
+                            ];
+                          }}
                         >
-                          {d.clinicName || 'Clinic'}
-                        </Text>
-                        <View
-                          style={[
-                            styles.draftBadge,
-                            {
-                              backgroundColor: empathy.colors.amberSoftBg,
-                              borderRadius: radii.full,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              empathy.typography.labelSm,
-                              { color: empathy.colors.amberText },
-                            ]}
+                          <View style={[styles.draftHeaderRow, { gap: spacing.sm }]}>
+                            <ThemedText variant="bodyBold" style={styles.flexText}>
+                              {d.clinicName || 'Clinic'}
+                            </ThemedText>
+                            <Badge label="Draft" tone="warning" size="sm" />
+                          </View>
+                          <ThemedText
+                            variant="small"
+                            color="textSecondary"
+                            style={{ marginTop: spacing.xs }}
                           >
-                            Draft
-                          </Text>
-                        </View>
+                            {d.reason || 'General Consultation'}
+                          </ThemedText>
+                        </Pressable>
+                      </MotionCardEnter>
+                    ))}
+                  </View>
+                )}
+              </View>
+            ) : filteredAppointments.length === 0 ? (
+              <TourTarget id="patient.appointments.list">
+                <EmptyAppointmentsView
+                  title={
+                    searchQuery.trim().length > 0
+                      ? 'No Matching Appointments'
+                      : activeTab === 'past'
+                        ? 'No Past Consultations'
+                        : undefined
+                  }
+                  subtitle={
+                    searchQuery.trim().length > 0
+                      ? 'Try adjusting your search keyword or switching filter tabs.'
+                      : activeTab === 'past'
+                        ? 'Completed and past visits across your care network will appear here.'
+                        : undefined
+                  }
+                  onFindDoctorPress={() => navigateToMainRoute('BookingDraftScreen')}
+                  suggestedServices={suggestedServices}
+                />
+              </TourTarget>
+            ) : (
+              <TourTarget id="patient.appointments.list">
+                <View style={{ gap: spacing.xl }}>
+                  {upcomingList.length > 0 ? (
+                    <View style={{ gap: spacing.md }}>
+                      <View style={styles.sectionHeaderRow}>
+                        <ThemedText variant="h3" accessibilityRole="header">
+                          Upcoming Visits
+                        </ThemedText>
+                        <ThemedText variant="small" color="textSecondary">
+                          {upcomingList.length} {upcomingList.length === 1 ? 'Visit' : 'Visits'}
+                        </ThemedText>
                       </View>
-                      <Text
-                        style={[
-                          empathy.typography.bodySm,
-                          { color: empathy.colors.mutedText, marginTop: spacing.xs },
-                        ]}
-                      >
-                        {d.reason || 'General Consultation'}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-            </View>
-          ) : filteredAppointments.length === 0 ? (
-            /* Empty State */
-            <View style={{ marginTop: spacing.xl }}>
-              <EmptyAppointmentsView
-                onFindDoctorPress={() => navigateToMainRoute('BookingDraftScreen')}
-                suggestedServices={suggestedServices}
-              />
-            </View>
-          ) : (
-            /* Populated Appointments View */
-            <View style={{ marginTop: spacing.xl, gap: spacing.xl }}>
-              {upcomingList.length > 0 ? (
-                <View>
-                  <View style={styles.sectionHeaderRow}>
-                    <View style={styles.sectionTitleWithDot}>
-                      <View
-                        style={[
-                          styles.sectionDot,
-                          {
-                            backgroundColor: empathy.colors.primary,
-                            borderRadius: radii.full,
-                          },
-                        ]}
-                      />
-                      <Text
-                        style={[
-                          empathy.typography.overline,
-                          { color: empathy.colors.navyText },
-                        ]}
-                      >
-                        UPCOMING VISITS
-                      </Text>
+
+                      <View style={{ gap: spacing.md }}>
+                        {upcomingList.map((item, index) => (
+                          <MotionCardEnter key={item.id} index={index}>
+                            <UpcomingAppointmentCard
+                              appointment={item}
+                              onPressCard={() => handleCardPress(item.id)}
+                              onCheckInPassPress={() => handleCardPress(item.id)}
+                              onGetDirectionsPress={() => {
+                                if (!isPatientTourSampleId(item.id)) {
+                                  handleGetDirections(item.clinic.name, item.clinic.address);
+                                }
+                              }}
+                              onReschedulePress={() => {
+                                if (!isPatientTourSampleId(item.id)) {
+                                  handleReschedule(item);
+                                }
+                              }}
+                            />
+                          </MotionCardEnter>
+                        ))}
+                      </View>
                     </View>
+                  ) : null}
 
-                    <View
-                      style={[
-                        styles.countBadge,
-                        {
-                          backgroundColor: empathy.colors.mintBadgeBg,
-                          borderRadius: radii.full,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          empathy.typography.labelSm,
-                          { color: empathy.colors.primaryDeep, fontWeight: '700' },
-                        ]}
-                      >
-                        {upcomingList.length} Scheduled
-                      </Text>
+                  {pastList.length > 0 ? (
+                    <View style={{ gap: spacing.md }}>
+                      <View style={styles.sectionHeaderRow}>
+                        <ThemedText variant="h3" accessibilityRole="header">
+                          Past Consultations
+                        </ThemedText>
+                        <ThemedText variant="small" color="textSecondary">
+                          {pastList.length} {pastList.length === 1 ? 'Record' : 'Records'}
+                        </ThemedText>
+                      </View>
+
+                      <View style={{ gap: spacing.md }}>
+                        {pastList.map((item, index) => (
+                          <MotionCardEnter key={item.id} index={index}>
+                            <PastAppointmentCard
+                              appointment={item}
+                              onPressCard={() => handleCardPress(item.id)}
+                              onViewSummaryPress={() => handleCardPress(item.id)}
+                              onBookAgainPress={() => {
+                                if (!isPatientTourSampleId(item.id)) {
+                                  handleBookAgain(item);
+                                }
+                              }}
+                            />
+                          </MotionCardEnter>
+                        ))}
+                      </View>
                     </View>
-                  </View>
-
-                  <View style={{ gap: spacing.md, marginTop: spacing.md }}>
-                    {upcomingList.map((item) => (
-                      <UpcomingAppointmentCard
-                        key={item.id}
-                        appointment={item}
-                        onPressCard={() => handleCardPress(item.id)}
-                        onCheckInPassPress={() => handleCardPress(item.id)}
-                        onGetDirectionsPress={() =>
-                          handleGetDirections(item.clinic.name, item.clinic.address)
-                        }
-                        onPrepGuidePress={() => setPrepGuideAppointment(item)}
-                        onReschedulePress={() => handleReschedule(item)}
-                      />
-                    ))}
-                  </View>
+                  ) : null}
                 </View>
-              ) : null}
-
-              {pastList.length > 0 ? (
-                <View>
-                  <View style={styles.sectionHeaderRow}>
-                    <View style={styles.sectionTitleWithDot}>
-                      <View
-                        style={[
-                          styles.sectionDot,
-                          {
-                            backgroundColor: empathy.colors.subtleText,
-                            borderRadius: radii.full,
-                          },
-                        ]}
-                      />
-                      <Text
-                        style={[
-                          empathy.typography.overline,
-                          { color: empathy.colors.mutedText },
-                        ]}
-                      >
-                        PAST CONSULTATIONS
-                      </Text>
-                    </View>
-
-                    <Text
-                      style={[
-                        empathy.typography.bodySm,
-                        { color: empathy.colors.mutedText },
-                      ]}
-                    >
-                      {pastList.length} {pastList.length === 1 ? 'Record' : 'Records'}
-                    </Text>
-                  </View>
-
-                  <View style={{ gap: spacing.md, marginTop: spacing.md }}>
-                    {pastList.map((item) => (
-                      <PastAppointmentCard
-                        key={item.id}
-                        appointment={item}
-                        onPressCard={() => handleCardPress(item.id)}
-                        onViewSummaryPress={() => handleCardPress(item.id)}
-                        onBookAgainPress={() => handleBookAgain(item)}
-                      />
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-            </View>
-          )}
+              </TourTarget>
+            )}
+          </MotionTransitionStage>
         </View>
       </Animated.ScrollView>
 
-      <HomeOfflinePillBanner isOnline={isOnline} />
+      <HomeOfflinePillBanner
+        isOnline={isOnline}
+        bottomOffset={!isWorkstation ? 72 : 16}
+      />
 
       <SearchModal
         visible={isSearchModalOpen}
@@ -787,16 +774,6 @@ export default function AppointmentsScreenWeb() {
         onApply={(keyword) => {
           setSearchQuery(keyword);
           setIsSearchModalOpen(false);
-        }}
-      />
-
-      <VisitPrepGuideModal
-        visible={Boolean(prepGuideAppointment)}
-        appointment={prepGuideAppointment}
-        onClose={() => setPrepGuideAppointment(null)}
-        onViewDetails={(appt) => {
-          setPrepGuideAppointment(null);
-          handleCardPress(appt.id);
         }}
       />
     </View>
@@ -818,7 +795,7 @@ const styles = StyleSheet.create({
   },
   maxContainer: {
     width: '100%',
-    maxWidth: 1120,
+    maxWidth: SCREEN_MAX_WIDTH.content,
   },
   compactTitleRow: {
     flexDirection: 'row',
@@ -830,33 +807,12 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  bookNewBtn: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  sectionTitleWithDot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sectionDot: {
-    width: 8,
-    height: 8,
-  },
-  countBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
   draftCard: {
-    borderWidth: 1,
     width: '100%',
   },
   draftHeaderRow: {
@@ -864,8 +820,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  draftBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+  flexText: {
+    flex: 1,
+    minWidth: 0,
   },
 });

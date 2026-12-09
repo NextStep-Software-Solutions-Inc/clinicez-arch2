@@ -103,7 +103,12 @@ public sealed record ClinicSettingsDto(
     bool EnableStaffOverdueAlerts = true,
     int IdleLockMinutes = 15,
     int MaxLockedSessionHours = 8,
-    bool AllowStaffPinUnlock = true)
+    bool AllowStaffPinUnlock = true,
+    int MaxActiveBookingsPerPatient = 2,
+    int MaxAdvanceBookingDays = 30,
+    double? Latitude = null,
+    double? Longitude = null,
+    bool IsMembersOnly = false)
 {
     public static ClinicSettingsDto FromEntity(FacilitySettings settings, bool isWorkspaceTeleconsultEntitled = false) => new(
         settings.Id,
@@ -186,7 +191,9 @@ public sealed record ClinicSettingsDto(
         TeleconsultRecordingPolicy: settings.TeleconsultRecordingPolicy ?? "Disabled",
         TeleconsultRecordingRetentionDays: settings.TeleconsultRecordingRetentionDays,
         TeleconsultRecordingConsentRequired: settings.TeleconsultRecordingConsentRequired,
-        TeleconsultPaymentPolicy: Enum.TryParse<TeleconsultPaymentPolicy>(settings.TeleconsultPaymentPolicy, true, out var pol) ? pol : TeleconsultPaymentPolicy.Prepaid,
+        TeleconsultPaymentPolicy: string.Equals(settings.TeleconsultPaymentPolicy, "Exempt", StringComparison.OrdinalIgnoreCase)
+            ? TeleconsultPaymentPolicy.Postpaid
+            : (Enum.TryParse<TeleconsultPaymentPolicy>(settings.TeleconsultPaymentPolicy, true, out var pol) ? pol : TeleconsultPaymentPolicy.Prepaid),
         TeleconsultDefaultFee: settings.TeleconsultDefaultFee,
         EnableTeleconsultation: settings.EnableTeleconsultation,
         IsWorkspaceTeleconsultEntitled: isWorkspaceTeleconsultEntitled,
@@ -203,5 +210,10 @@ public sealed record ClinicSettingsDto(
         EnableStaffOverdueAlerts: settings.EnableStaffOverdueAlerts,
         IdleLockMinutes: settings.IdleLockMinutes,
         MaxLockedSessionHours: settings.MaxLockedSessionHours,
-        AllowStaffPinUnlock: settings.AllowStaffPinUnlock);
+        AllowStaffPinUnlock: settings.AllowStaffPinUnlock,
+        MaxActiveBookingsPerPatient: settings.MaxActiveBookingsPerPatient,
+        MaxAdvanceBookingDays: settings.MaxAdvanceBookingDays,
+        Latitude: settings.Latitude,
+        Longitude: settings.Longitude,
+        IsMembersOnly: settings.IsMembersOnly);
 }

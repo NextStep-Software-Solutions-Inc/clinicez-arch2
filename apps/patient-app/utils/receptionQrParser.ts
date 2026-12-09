@@ -1,10 +1,28 @@
 import { publicRoutes } from '@shared/safe';
+import { getConfiguredAppSchemes } from '../services/config/appConfig';
+
+function getAllowedQrSchemes(): string[] {
+  const schemes = [...getConfiguredAppSchemes()];
+  const extra = (process.env.EXPO_PUBLIC_CLINIC_APP_SCHEME ?? '').split(',');
+  for (const s of extra) {
+    const clean = s.trim().toLowerCase().replace(/:\/\/$|:$/g, '');
+    if (clean && !schemes.includes(clean)) {
+      schemes.push(clean);
+    }
+  }
+  return schemes;
+}
 
 export interface ParsedReceptionQr {
   joinCode: string;
   clinicId?: string;
   facilitySlug?: string;
   tenantSlug?: string;
+}
+
+export interface PermanentClinicQrTarget {
+  tenantSlug: string;
+  facilitySlug: string;
 }
 
 /**
@@ -26,12 +44,18 @@ export function parseReceptionQrPayload(rawPayload: string): ParsedReceptionQr |
     return { joinCode: publicRoutes.normalizeJoinCode(trimmed) };
   }
 
-  // Pattern 2: URL parsing (HTTP, HTTPS, or clinicez:// scheme)
+  // Pattern 2: URL parsing (HTTP, HTTPS, or configured custom app scheme)
+  const allowedSchemes = getAllowedQrSchemes();
   try {
     const url = new URL(trimmed);
     const protocol = url.protocol.toLowerCase();
+    const schemeName = protocol.replace(/:$/, '');
 
-    if (protocol === 'clinicez:' || protocol === 'http:' || protocol === 'https:') {
+    if (
+      protocol === 'http:' ||
+      protocol === 'https:' ||
+      allowedSchemes.includes(schemeName)
+    ) {
       const codeParam = url.searchParams.get('code') || url.searchParams.get('joinCode');
       if (codeParam && publicRoutes.isValidJoinCode(codeParam.trim())) {
         const normalizedCode = publicRoutes.normalizeJoinCode(codeParam.trim());
@@ -68,26 +92,63 @@ export function parseReceptionQrPayload(rawPayload: string): ParsedReceptionQr |
     // Malformed URLs
   }
 
-  // Fallback regex for custom clinicez scheme if URL parsing fails
-  const customSchemeMatch = trimmed.match(
-    /^clinicez:\/\/(?:clinics\/([^/?#]+)\/unlock|join)?\?(?:.*&)?(?:code|joinCode)=([^&#\s]+)/i
-  );
-  if (customSchemeMatch) {
-    try {
-      const candidateCode = decodeURIComponent(customSchemeMatch[2].trim());
-      if (publicRoutes.isValidJoinCode(candidateCode)) {
-        return {
-          joinCode: publicRoutes.normalizeJoinCode(candidateCode),
-          clinicId: customSchemeMatch[1] ?? undefined,
-        };
+  // Fallback regex for configured custom scheme if URL parsing fails
+  if (allowedSchemes.length > 0) {
+    const escapedSchemes = allowedSchemes
+      .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|');
+    const customSchemeMatch = trimmed.match(
+      new RegExp(
+        `^(?:${escapedSchemes}):\\/\\/(?:clinics\\/([^/?#]+)\\/unlock|join)?\\?(?:.*&)?(?:code|joinCode)=([^&#\\s]+)`,
+        'i',
+      ),
+    );
+    if (customSchemeMatch) {
+      try {
+        const candidateCode = decodeURIComponent(customSchemeMatch[2].trim());
+        if (publicRoutes.isValidJoinCode(candidateCode)) {
+          return {
+            joinCode: publicRoutes.normalizeJoinCode(candidateCode),
+            clinicId: customSchemeMatch[1] ?? undefined,
+          };
+        }
+      } catch {
+        // Malformed percent-encoding in query parameters (e.g. %ZZ, %)
+        return null;
       }
-    } catch {
-      // Malformed percent-encoding in query parameters (e.g. %ZZ, %)
-      return null;
     }
   }
 
   return null;
+}
+
+/**
+ * Parses a permanent reception placard URL (`/join/{tenantSlug}/{facilitySlug}` without an embedded `?code=`)
+ * so Patient App can identify the clinic first and prompt the patient for today's rotating Join Code.
+ */
+export function parsePermanentClinicQrUrl(rawPayload: string): PermanentClinicQrTarget | null {
+  if (!rawPayload || typeof rawPayload !== 'string') return null;
+  const trimmed = rawPayload.trim();
+  if (!trimmed) return null;
+
+  try {
+    const url = new URL(trimmed);
+    const protocol = url.protocol.toLowerCase();
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    if (url.searchParams.get('code') || url.searchParams.get('joinCode')) return null;
+
+    const segments = url.pathname.split('/').filter(Boolean);
+    const joinIndex = segments.findIndex((s) => s.toLowerCase() === 'join');
+    if (joinIndex === -1 || segments.length < joinIndex + 3) return null;
+
+    const tenantSlug = decodeURIComponent(segments[joinIndex + 1] ?? '').trim().toLowerCase();
+    const facilitySlug = decodeURIComponent(segments[joinIndex + 2] ?? '').trim().toLowerCase();
+    if (!tenantSlug || !facilitySlug) return null;
+
+    return { tenantSlug, facilitySlug };
+  } catch {
+    return null;
+  }
 }
 
 /**

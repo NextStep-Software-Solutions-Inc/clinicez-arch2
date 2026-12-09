@@ -9,6 +9,7 @@ export interface ReceptionPlacardData {
   facilityName: string;
   qrUrl: string;
   joinCode?: string | null;
+  requiresPasscode?: boolean;
   expiresAtFormatted?: string;
   letterhead?: PrintLetterhead;
   /** Optional explicit `#RRGGBB` brand accent override for printed placard accents. */
@@ -276,12 +277,19 @@ export function buildReceptionPlacardHtml(data: ReceptionPlacardData): string {
         </div>
         ${expiresAtFormatted ? `<div class="passcode-validity">Passcode validity: ${escapeHtml(expiresAtFormatted)}</div>` : ''}
       </div>
+    ` : data.requiresPasscode ? `
+      <div>
+        <div class="passcode-pill">
+          <div class="passcode-label">Passcode Required</div>
+          <div class="passcode-val" style="font-size: 16px; letter-spacing: 0;">Ask clinic reception for today's Join Code</div>
+        </div>
+      </div>
     ` : ''}
 
     <div class="steps-container">
       <div class="steps-title">Instructions for Patients</div>
       <div class="step-item"><span class="step-num">1.</span> Scan QR code with your mobile camera or barcode scanner.</div>
-      <div class="step-item"><span class="step-num">2.</span> Fill in your patient demographics, PhilHealth PIN, and visit reason.</div>
+      <div class="step-item"><span class="step-num">2.</span> ${data.requiresPasscode ? "Enter today's clinic Join Code if prompted, then fill in your patient details." : 'Fill in your patient demographics, PhilHealth PIN, and visit reason.'}</div>
       <div class="step-item"><span class="step-num">3.</span> Receive your Queue Ticket pass and proceed to the triage nurse.</div>
     </div>
 

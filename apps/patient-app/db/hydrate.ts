@@ -37,6 +37,7 @@ import {
   patientDentalVision,
   patientMentalHealthProfile,
   patientNcdQuestionnaire,
+  patientVitalTelemetry,
   syncQueue,
 } from './schema/index';
 import {
@@ -74,6 +75,21 @@ function parseStructuredNoteInt(notes: string | null | undefined, prefix: string
   if (!raw) return null;
   const parsed = parseInt(raw, 10);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseStructuredNoteBool(notes: string | null | undefined, prefix: string): boolean | null {
+  const raw = parseStructuredNoteToken(notes, prefix);
+  if (!raw) return null;
+  const normalized = raw.toLowerCase();
+  if (normalized === 'yes' || normalized === 'true' || normalized === '1') return true;
+  if (normalized === 'no' || normalized === 'false' || normalized === '0') return false;
+  return null;
+}
+
+function trimOrNull<T extends string>(val: T | null | undefined): T | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? (trimmed as T) : null;
 }
 
 function now(): Date {
@@ -255,7 +271,7 @@ export async function reconcileListEntity<TItem extends { id: string; clientId?:
   }
 }
 
-const INACTIVE_SYNC_STATUSES = ['synced', 'rejected', 'dead'] as const;
+const INACTIVE_SYNC_STATUSES = ['synced', 'rejected', 'dead', 'conflict'] as const;
 const INACTIVE_SYNC_STATUS_SET = new Set<string>(INACTIVE_SYNC_STATUSES);
 
 export interface SyncQueueScopeRow {
@@ -267,7 +283,7 @@ export interface SyncQueueScopeRow {
 
 /**
  * Computes active sync protection sets from `sync_queue` rows:
- * - Ignores terminal/inactive rows (`synced`, `rejected`, `dead`).
+ * - Ignores terminal/resolved rows (`synced`, `rejected`, `dead`, `conflict`).
  * - Populates `pendingEntityIds` only with record-level IDs (`entityId`, `payload.id`,
  *   `payload.clientId`), never child records' `payload.patientId`.
  * - Tracks active `entityType`s belonging to `patientId` in `pendingEntityTypesForPatient`
@@ -370,15 +386,6 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
         return matching.length > 0 ? matching[matching.length - 1] : undefined;
       };
 
-      const pickNonEmpty = <T extends string>(
-        serverVal: T | null | undefined,
-        localVal: T | null | undefined,
-      ): T | null => {
-        if (typeof serverVal === 'string' && serverVal.trim().length > 0) return serverVal.trim() as T;
-        if (typeof localVal === 'string' && localVal.trim().length > 0) return localVal;
-        return null;
-      };
-
       const philhealth = findItem('philhealth');
       const sss = findItem('sss');
       const gsis = findItem('gsis');
@@ -389,16 +396,6 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       const hmo = findItem('hmo');
 
       const idMap: Record<string, { id: string; clientId: string }> = {};
-      if (existingGov?.serverId && existingGov.serverId.trim().startsWith('{')) {
-        try {
-          const parsed = JSON.parse(existingGov.serverId);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            Object.assign(idMap, parsed);
-          }
-        } catch {
-          // Ignore legacy non-JSON serverId markers
-        }
-      }
       for (const g of govIds) {
         if (g.idType) {
           idMap[g.idType] = { id: g.id, clientId: g.clientId };
@@ -406,39 +403,38 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
         }
       }
 
-      const pwdIdNumber = pickNonEmpty(pwd?.idNumber, existingGov?.pwdIdNumber);
+      const pwdIdNumber = trimOrNull(pwd?.idNumber);
+      const disabilityType = trimOrNull(pwd?.disabilityType);
 
       const govRow: typeof patientGovernmentIds.$inferInsert = {
         id: existingGov?.id || patientId,
         patientId,
-        philhealthId: pickNonEmpty(philhealth?.idNumber, existingGov?.philhealthId),
-        philhealthCategory: pickNonEmpty(
+        philhealthId: trimOrNull(philhealth?.idNumber),
+        philhealthCategory: trimOrNull(
           philhealth?.philhealthCategory as 'MM' | 'DD' | null | undefined,
-          existingGov?.philhealthCategory,
         ),
-        sponsorPin: pickNonEmpty(philhealth?.sponsorPin, existingGov?.sponsorPin),
-        sponsorLastName: pickNonEmpty(philhealth?.sponsorLastName, existingGov?.sponsorLastName),
-        sponsorFirstName: pickNonEmpty(philhealth?.sponsorFirstName, existingGov?.sponsorFirstName),
-        sponsorMiddleName: pickNonEmpty(philhealth?.sponsorMiddleName, existingGov?.sponsorMiddleName),
-        sponsorSuffix: pickNonEmpty(philhealth?.sponsorSuffix, existingGov?.sponsorSuffix),
-        sponsorDob: pickNonEmpty(philhealth?.sponsorDob, existingGov?.sponsorDob),
-        sponsorRelationship: pickNonEmpty(
+        sponsorPin: trimOrNull(philhealth?.sponsorPin),
+        sponsorLastName: trimOrNull(philhealth?.sponsorLastName),
+        sponsorFirstName: trimOrNull(philhealth?.sponsorFirstName),
+        sponsorMiddleName: trimOrNull(philhealth?.sponsorMiddleName),
+        sponsorSuffix: trimOrNull(philhealth?.sponsorSuffix),
+        sponsorDob: trimOrNull(philhealth?.sponsorDob),
+        sponsorRelationship: trimOrNull(
           philhealth?.sponsorRelationship as 'S' | 'C' | 'P' | 'D' | null | undefined,
-          existingGov?.sponsorRelationship,
         ),
-        sssNumber: pickNonEmpty(sss?.idNumber, existingGov?.sssNumber),
-        gsisNumber: pickNonEmpty(gsis?.idNumber, existingGov?.gsisNumber),
-        pagibigId: pickNonEmpty(pagibig?.idNumber, existingGov?.pagibigId),
-        tin: pickNonEmpty(tin?.idNumber, existingGov?.tin),
-        seniorCitizenId: pickNonEmpty(senior?.idNumber, existingGov?.seniorCitizenId),
-        isPwd: Boolean(pwdIdNumber) || (existingGov?.isPwd ?? false),
+        sssNumber: trimOrNull(sss?.idNumber),
+        gsisNumber: trimOrNull(gsis?.idNumber),
+        pagibigId: trimOrNull(pagibig?.idNumber),
+        tin: trimOrNull(tin?.idNumber),
+        seniorCitizenId: trimOrNull(senior?.idNumber),
+        isPwd: Boolean(pwdIdNumber || disabilityType),
         pwdIdNumber,
-        disabilityType: existingGov?.disabilityType ?? null,
-        hmoProvider: existingGov?.hmoProvider ?? null,
-        hmoPolicyNumber: pickNonEmpty(hmo?.idNumber, existingGov?.hmoPolicyNumber),
-        hmoPlanType: existingGov?.hmoPlanType ?? null,
-        hmoCoverageStart: existingGov?.hmoCoverageStart ?? null,
-        hmoCoverageEnd: existingGov?.hmoCoverageEnd ?? null,
+        disabilityType,
+        hmoProvider: trimOrNull(hmo?.hmoProvider),
+        hmoPolicyNumber: trimOrNull(hmo?.idNumber),
+        hmoPlanType: trimOrNull(hmo?.hmoPlanType),
+        hmoCoverageStart: trimOrNull(hmo?.issuedAt),
+        hmoCoverageEnd: trimOrNull(hmo?.expiresAt),
         createdAt: existingGov?.createdAt ?? ts,
         updatedAt: ts,
         syncedAt: ts,
@@ -496,9 +492,9 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       patientId,
       sortOrder: ec.isPrimary ? 1 : i + 2,
       name: ec.fullName,
-      relationship: ec.relationship ?? existing?.relationship ?? null,
-      phone: ec.mobile ?? existing?.phone ?? '',
-      altPhone: ec.altPhone ?? existing?.altPhone ?? null,
+      relationship: ec.relationship ?? null,
+      phone: ec.mobile ?? '',
+      altPhone: ec.altPhone ?? null,
       email: existing?.email ?? null,
       address: existing?.address ?? null,
       createdAt: existing?.createdAt ?? ts,
@@ -527,10 +523,10 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
         id: hp.id,
         patientId,
         providerType: (providerTypeMap[hp.providerType] ?? typeKey) as 'primary_care' | 'specialist_1' | 'specialist_2',
-        name: hp.name ?? existing?.name ?? null,
-        specialty: hp.specialty ?? existing?.specialty ?? null,
-        clinicHospital: hp.clinicHospital ?? existing?.clinicHospital ?? null,
-        phone: hp.phone ?? existing?.phone ?? null,
+        name: hp.name ?? null,
+        specialty: hp.specialty ?? null,
+        clinicHospital: hp.clinicHospital ?? null,
+        phone: hp.phone ?? null,
         createdAt: existing?.createdAt ?? ts,
         updatedAt: toDate(hp.updatedAt) ?? ts,
         syncedAt: ts,
@@ -548,10 +544,10 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
     (al, _i, existing) => ({
       id: al.id,
       patientId,
-      allergen: al.allergenName ?? (al as any).allergen ?? existing?.allergen,
-      reactionType: al.reaction ?? (al as any).reactionType ?? existing?.reactionType ?? null,
-      severity: (al.severity as any) ?? existing?.severity ?? null,
-      management: al.notes ?? (al as any).management ?? existing?.management ?? null,
+      allergen: al.allergenName ?? (al as any).allergen ?? '',
+      reactionType: al.reaction ?? (al as any).reactionType ?? null,
+      severity: (al.severity as any) ?? null,
+      management: al.notes ?? (al as any).management ?? null,
       isActive: existing?.isActive ?? true,
       createdAt: existing?.createdAt ?? ts,
       updatedAt: toDate(al.updatedAt) ?? ts,
@@ -569,14 +565,14 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
     (med, _i, existing) => ({
       id: med.id,
       patientId,
-      drugName: med.medicationName ?? (med as any).drugName ?? existing?.drugName,
-      dosage: med.dosage ?? existing?.dosage ?? null,
-      dosageForm: existing?.dosageForm ?? (med as any).route ?? null,
-      frequency: med.frequency ?? existing?.frequency ?? null,
-      prescribingPhysician: med.prescribedBy ?? existing?.prescribingPhysician ?? null,
-      startDate: med.startDate ?? existing?.startDate ?? null,
-      indication: med.purpose ?? existing?.indication ?? null,
-      isActive: med.isCurrentlyTaking ?? existing?.isActive ?? true,
+      drugName: med.medicationName ?? (med as any).drugName ?? '',
+      dosage: med.dosage ?? null,
+      dosageForm: (med as any).route ?? null,
+      frequency: med.frequency ?? null,
+      prescribingPhysician: med.prescribedBy ?? null,
+      startDate: med.startDate ?? null,
+      indication: med.purpose ?? null,
+      isActive: med.isCurrentlyTaking ?? true,
       createdAt: existing?.createdAt ?? ts,
       updatedAt: toDate(med.updatedAt) ?? ts,
       syncedAt: ts,
@@ -716,30 +712,30 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
     const row = {
       id: sh.id,
       patientId,
-      tobaccoStatus: mappedSmokingStatus ?? existingSh?.tobaccoStatus ?? null,
-      cigsPerDay: sh.cigsPerDay ?? existingSh?.cigsPerDay ?? null,
-      packYears: sh.packYears ?? existingSh?.packYears ?? null,
-      quitDate: sh.quitDate ?? existingSh?.quitDate ?? null,
-      otherTobaccoProducts: sh.otherTobaccoProducts ?? existingSh?.otherTobaccoProducts ?? null,
-      alcoholUseLevel: sh.alcoholUse ?? parsedAlcoholLevel ?? existingSh?.alcoholUseLevel ?? null,
-      alcoholType: sh.alcoholType ?? existingSh?.alcoholType ?? null,
-      alcoholFrequencyDaysPerWeek: sh.alcoholFrequencyDaysPerWeek ?? existingSh?.alcoholFrequencyDaysPerWeek ?? null,
-      alcoholQuantityPerOccasion: sh.alcoholQuantityPerOccasion ?? existingSh?.alcoholQuantityPerOccasion ?? null,
-      substanceUse: sh.usesSubstances ?? existingSh?.substanceUse ?? false,
-      substanceName: sh.substanceName ?? existingSh?.substanceName ?? null,
-      substanceRoute: sh.substanceRoute ?? existingSh?.substanceRoute ?? null,
-      substanceFrequency: sh.substanceFrequency ?? existingSh?.substanceFrequency ?? null,
-      activityLevel: sh.activityLevel ?? existingSh?.activityLevel ?? null,
-      exerciseType: sh.exerciseType ?? existingSh?.exerciseType ?? null,
-      exerciseFrequencyDaysPerWeek: sh.exerciseFrequencyDaysPerWeek ?? existingSh?.exerciseFrequencyDaysPerWeek ?? null,
-      dietPattern: sh.dietPattern ?? existingSh?.dietPattern ?? null,
-      foodRestrictions: sh.foodRestrictions ?? existingSh?.foodRestrictions ?? null,
-      sleepAvgHours: sh.sleepAvgHours ?? existingSh?.sleepAvgHours ?? null,
-      sleepQuality: (sh.sleepQuality as any) ?? existingSh?.sleepQuality ?? null,
-      isSexuallyActive: sh.isSexuallyActive ?? existingSh?.isSexuallyActive ?? null,
-      waterIntake: sh.waterIntake ?? existingSh?.waterIntake ?? null,
-      caffeineUse: parsedCaffeineUse ?? existingSh?.caffeineUse ?? null,
-      dailyScreenTime: parsedDailyScreenTime ?? existingSh?.dailyScreenTime ?? null,
+      tobaccoStatus: mappedSmokingStatus,
+      cigsPerDay: sh.cigsPerDay ?? null,
+      packYears: sh.packYears ?? null,
+      quitDate: sh.quitDate ?? null,
+      otherTobaccoProducts: sh.otherTobaccoProducts ?? null,
+      alcoholUseLevel: sh.alcoholUse ?? parsedAlcoholLevel ?? null,
+      alcoholType: sh.alcoholType ?? null,
+      alcoholFrequencyDaysPerWeek: sh.alcoholFrequencyDaysPerWeek ?? null,
+      alcoholQuantityPerOccasion: sh.alcoholQuantityPerOccasion ?? null,
+      substanceUse: sh.usesSubstances ?? false,
+      substanceName: sh.substanceName ?? null,
+      substanceRoute: sh.substanceRoute ?? null,
+      substanceFrequency: sh.substanceFrequency ?? null,
+      activityLevel: sh.activityLevel ?? null,
+      exerciseType: sh.exerciseType ?? null,
+      exerciseFrequencyDaysPerWeek: sh.exerciseFrequencyDaysPerWeek ?? null,
+      dietPattern: sh.dietPattern ?? null,
+      foodRestrictions: sh.foodRestrictions ?? null,
+      sleepAvgHours: sh.sleepAvgHours ?? null,
+      sleepQuality: (sh.sleepQuality as any) ?? null,
+      isSexuallyActive: sh.isSexuallyActive ?? null,
+      waterIntake: sh.waterIntake ?? null,
+      caffeineUse: parsedCaffeineUse ?? null,
+      dailyScreenTime: parsedDailyScreenTime ?? null,
       createdAt: existingSh?.createdAt ?? ts,
       updatedAt: toDate(sh.updatedAt) ?? ts,
       syncedAt: ts,
@@ -761,13 +757,13 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       id: fh.id,
       patientId,
       condition: fh.conditionName,
-      affectedRelative: fh.relation ?? existing?.affectedRelative ?? null,
+      affectedRelative: fh.relation ?? null,
       side: (existing?.side as any) ?? null,
-      ageOfOnset: fh.ageOfOnset ?? existing?.ageOfOnset ?? null,
-      isDeceased: fh.isDeceased ?? existing?.isDeceased ?? false,
+      ageOfOnset: fh.ageOfOnset ?? null,
+      isDeceased: fh.isDeceased ?? false,
       ageAtDeath: existing?.ageAtDeath ?? null,
       causeOfDeath: existing?.causeOfDeath ?? null,
-      notes: fh.notes ?? existing?.notes ?? null,
+      notes: fh.notes ?? null,
       createdAt: existing?.createdAt ?? ts,
       updatedAt: toDate(fh.updatedAt) ?? ts,
       syncedAt: ts,
@@ -793,12 +789,12 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
     const row = {
       id: occ.id,
       patientId,
-      occupation: occ.occupation ?? existingOcc?.occupation ?? null,
-      employer: occ.employer ?? existingOcc?.employer ?? null,
-      industry: occ.industry ?? existingOcc?.industry ?? null,
-      workEnvironment: (occ.workEnvironment as any) ?? existingOcc?.workEnvironment ?? null,
-      yearsInOccupation: occ.yearsInOccupation ?? existingOcc?.yearsInOccupation ?? null,
-      hazardExposure: occ.hazardExposure ?? existingOcc?.hazardExposure ?? null,
+      occupation: occ.occupation ?? null,
+      employer: occ.employer ?? null,
+      industry: occ.industry ?? null,
+      workEnvironment: (occ.workEnvironment as any) ?? null,
+      yearsInOccupation: occ.yearsInOccupation ?? null,
+      hazardExposure: occ.hazardExposure ?? null,
       createdAt: existingOcc?.createdAt ?? ts,
       updatedAt: toDate(occ.updatedAt) ?? ts,
       syncedAt: ts,
@@ -820,11 +816,11 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       id: th.id,
       patientId,
       destination: th.destination,
-      cityProvince: th.cityProvince ?? existing?.cityProvince ?? null,
-      departureDate: th.departureDate ?? existing?.departureDate ?? null,
-      returnDate: th.returnDate ?? existing?.returnDate ?? null,
-      purpose: (th.purpose as any) ?? existing?.purpose ?? null,
-      illnessDuringAfterTravel: th.illnessDuringAfterTravel ?? existing?.illnessDuringAfterTravel ?? null,
+      cityProvince: th.cityProvince ?? null,
+      departureDate: th.departureDate ?? null,
+      returnDate: th.returnDate ?? null,
+      purpose: (th.purpose as any) ?? null,
+      illnessDuringAfterTravel: th.illnessDuringAfterTravel ?? null,
       createdAt: existing?.createdAt ?? ts,
       updatedAt: toDate(th.updatedAt) ?? ts,
       syncedAt: ts,
@@ -864,12 +860,34 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
         }
       }
     }
-    if (ageAtMenarche === null && existingOp?.ageAtMenarche !== undefined) {
-      ageAtMenarche = existingOp.ageAtMenarche;
-    }
 
     const parsedCycleDuration = parseStructuredNoteInt(op.notes, 'Cycle duration:');
+    const rawRegularity = parseStructuredNoteToken(op.notes, 'Regularity:');
+    const parsedRegularity: 'Regular' | 'Irregular' | null =
+      rawRegularity === 'Regular' || rawRegularity === 'Irregular' ? rawRegularity : null;
+    const rawMenopausalStatus = parseStructuredNoteToken(op.notes, 'Menopausal:');
+    const parsedMenopausalStatus: 'PreMenopausal' | 'Peri' | 'PostMenopausal' | 'NA' | null =
+      rawMenopausalStatus?.toLowerCase() === 'premenopausal'
+        ? 'PreMenopausal'
+        : rawMenopausalStatus?.toLowerCase() === 'peri'
+          ? 'Peri'
+          : rawMenopausalStatus?.toLowerCase() === 'postmenopausal'
+            ? 'PostMenopausal'
+            : rawMenopausalStatus?.toUpperCase() === 'NA'
+              ? 'NA'
+              : null;
     const parsedAgeAtMenopause = parseStructuredNoteInt(op.notes, 'Age at menopause:');
+    const parsedPadsPerDay = parseStructuredNoteInt(op.notes, 'Pads per day:');
+    const parsedSexualActivityOnset = parseStructuredNoteInt(op.notes, 'Sexual activity onset:');
+    const parsedContraceptive = parseStructuredNoteToken(op.notes, 'Contraceptive:');
+    const parsedDeliveryCnt = parseStructuredNoteInt(op.notes, 'Deliveries:');
+    const parsedDeliveryType = parseStructuredNoteToken(op.notes, 'Delivery type:');
+    const parsedFullTerm = parseStructuredNoteInt(op.notes, 'Full term:');
+    const parsedPremature = parseStructuredNoteInt(op.notes, 'Premature:');
+    const parsedPih = parseStructuredNoteBool(op.notes, 'PIH:');
+    const parsedFamilyPlanning = parseStructuredNoteBool(op.notes, 'Family planning:');
+    const parsedMenstruationApplicable = parseStructuredNoteBool(op.notes, 'Menstruation applicable:');
+    const parsedPregnancyApplicable = parseStructuredNoteBool(op.notes, 'Pregnancy applicable:');
     const parsedDysmenorrhea = parseStructuredNoteToken(op.notes, 'Dysmenorrhea:') as
       | 'None'
       | 'Mild'
@@ -877,38 +895,34 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
       | 'Severe'
       | null;
     const resolvedDysmenorrhea = parsedDysmenorrhea
-      ?? (op.hasDysmenorrhea
-        ? ((existingOp?.dysmenorrheaSeverity && existingOp.dysmenorrheaSeverity !== 'None'
-            ? existingOp.dysmenorrheaSeverity
-            : 'Mild') as 'None' | 'Mild' | 'Moderate' | 'Severe')
-        : (existingOp?.dysmenorrheaSeverity ?? null));
+      ?? (op.hasDysmenorrhea ? 'Mild' : null);
 
     const row = {
       id: op.id,
       patientId,
-      gravida: op.gravida ?? existingOp?.gravida ?? null,
-      para: op.para ?? existingOp?.para ?? null,
-      abortion: op.abortusCount ?? existingOp?.abortion ?? null,
-      livingChildren: op.livingChildren ?? existingOp?.livingChildren ?? null,
-      lmp: op.lastMenstrualPeriod ?? existingOp?.lmp ?? null,
+      gravida: op.gravida ?? null,
+      para: op.para ?? null,
+      abortion: op.abortusCount ?? null,
+      livingChildren: op.livingChildren ?? null,
+      lmp: op.lastMenstrualPeriod ?? null,
       ageAtMenarche,
-      cycleLength: op.menstrualCycleLengthDays ?? existingOp?.cycleLength ?? null,
-      cycleDuration: parsedCycleDuration ?? existingOp?.cycleDuration ?? null,
-      regularity: existingOp?.regularity ?? null,
+      cycleLength: op.menstrualCycleLengthDays ?? null,
+      cycleDuration: parsedCycleDuration,
+      regularity: parsedRegularity,
       dysmenorrheaSeverity: resolvedDysmenorrhea,
-      menopausalStatus: existingOp?.menopausalStatus ?? null,
-      ageAtMenopause: parsedAgeAtMenopause ?? existingOp?.ageAtMenopause ?? null,
-      padsPerDay: existingOp?.padsPerDay ?? null,
-      ageAtOnsetSexualActivity: existingOp?.ageAtOnsetSexualActivity ?? null,
-      currentContraceptiveMethod: existingOp?.currentContraceptiveMethod ?? null,
-      menstruationApplicable: existingOp?.menstruationApplicable ?? true,
-      deliveryCnt: existingOp?.deliveryCnt ?? null,
-      deliveryType: existingOp?.deliveryType ?? null,
-      fullTermDeliveries: existingOp?.fullTermDeliveries ?? null,
-      prematureDeliveries: existingOp?.prematureDeliveries ?? null,
-      pregnancyInducedHypertension: existingOp?.pregnancyInducedHypertension ?? null,
-      onFamilyPlanning: existingOp?.onFamilyPlanning ?? null,
-      pregnancyApplicable: existingOp?.pregnancyApplicable ?? true,
+      menopausalStatus: parsedMenopausalStatus,
+      ageAtMenopause: parsedAgeAtMenopause,
+      padsPerDay: parsedPadsPerDay,
+      ageAtOnsetSexualActivity: parsedSexualActivityOnset,
+      currentContraceptiveMethod: parsedContraceptive,
+      menstruationApplicable: parsedMenstruationApplicable ?? true,
+      deliveryCnt: parsedDeliveryCnt,
+      deliveryType: parsedDeliveryType,
+      fullTermDeliveries: parsedFullTerm,
+      prematureDeliveries: parsedPremature,
+      pregnancyInducedHypertension: parsedPih,
+      onFamilyPlanning: parsedFamilyPlanning,
+      pregnancyApplicable: parsedPregnancyApplicable ?? true,
       createdAt: existingOp?.createdAt ?? ts,
       updatedAt: toDate(op.updatedAt) ?? ts,
       syncedAt: ts,
@@ -1042,6 +1056,35 @@ export async function hydrateFullRecord(record: PatientFullRecord): Promise<void
   // 23. NCD Questionnaire (PhilHealth Yakap)
   if (record.ncdQuestionnaire && !pendingEntityTypesForPatient.has('patient_ncd_questionnaire')) {
     await hydrateNcdQuestionnaire(patientId, record.ncdQuestionnaire);
+  }
+
+  // 24. Vital signs telemetry from server full record
+  if (Array.isArray(record.vitalSigns) && record.vitalSigns.length > 0) {
+    try {
+      for (const v of record.vitalSigns) {
+        if (!v?.id || !v.recordedAt) continue;
+        const vRow: typeof patientVitalTelemetry.$inferInsert = {
+          id: v.id,
+          patientId,
+          recordedAt: v.recordedAt,
+          heartRateBpm: v.heartRateBpm ?? null,
+          bpSystolic: v.systolicBp ?? null,
+          bpDiastolic: v.diastolicBp ?? null,
+          fastingBloodGlucose: v.fastingBloodGlucoseMgDl ?? null,
+          sleepDurationMinutes: v.sleepDurationMinutes ?? null,
+          deepSleepMinutes: v.deepSleepMinutes ?? null,
+          source: v.source ?? null,
+          syncedAt: ts,
+          serverId: v.id,
+        };
+        await originalDb
+          .insert(patientVitalTelemetry)
+          .values(vRow)
+          .onConflictDoUpdate({ target: patientVitalTelemetry.id, set: vRow });
+      }
+    } catch {
+      // Optional telemetry table may not exist in older minimal SQLite unit-test fixtures
+    }
   }
 
   // Web: persist the whole hydrated record before returning so a reload keeps it.

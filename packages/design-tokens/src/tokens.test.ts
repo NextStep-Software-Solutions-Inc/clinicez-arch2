@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { darkColors, lightColors, colorSchemes } from './semantic';
-import { typography } from './typography';
+import { typography, compactTypography } from './typography';
 import { fontSizeScale } from './scales';
 
 function luminance(hex: string): number {
@@ -56,6 +56,13 @@ describe('design tokens', () => {
 
   test('typography never goes below 12px', () => {
     for (const style of Object.values(typography)) {
+      expect(style.fontSize).toBeGreaterThanOrEqual(fontSizeScale.xs);
+    }
+  });
+
+  test('compactTypography covers all variants and never goes below 12px', () => {
+    expect(Object.keys(compactTypography).sort()).toEqual(Object.keys(typography).sort());
+    for (const style of Object.values(compactTypography)) {
       expect(style.fontSize).toBeGreaterThanOrEqual(fontSizeScale.xs);
     }
   });

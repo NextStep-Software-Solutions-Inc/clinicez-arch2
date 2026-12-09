@@ -33,6 +33,24 @@ const WIRE_CATEGORY_BY_LOCAL: Record<NotificationCategory, NotificationWireCateg
     system: 'System',
 };
 
+const DEFAULT_CATEGORY_BY_TYPE: Record<NotificationType, NotificationCategory> = {
+    appointment_reminder: 'appointments',
+    medication_reminder: 'reminders',
+    lab_result: 'clinic',
+    clinic_announcement: 'clinic',
+    new_message: 'messages',
+    system: 'system',
+};
+
+export function inferNotificationCategoryFromType(
+    type?: NotificationType | string | null,
+): NotificationCategory {
+    if (type && type in DEFAULT_CATEGORY_BY_TYPE) {
+        return DEFAULT_CATEGORY_BY_TYPE[type as NotificationType];
+    }
+    return 'system';
+}
+
 export function localNotificationType(wire: NotificationWireType): NotificationType {
     return LOCAL_TYPE_BY_WIRE[wire];
 }

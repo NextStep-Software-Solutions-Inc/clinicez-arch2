@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, it } from "bun:test";
+import { describe, test, expect, mock, it, beforeEach, afterEach } from "bun:test";
 import React from "react";
 import * as fs from "fs";
 import * as path from "path";
@@ -16,6 +16,19 @@ import { CallStage } from "@clinicez/comms-sdk/web-ui";
 import type { GuestVerificationResult } from "@clinicez/comms-sdk/web-ui";
 
 describe("Milestone 10 Challenger 2: Adversarial Portal Web Live Video Suite", () => {
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
+  });
+
+  afterEach(() => {
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
+  });
   const mockValidSession: GuestVerificationResult = {
     callId: "call-adv-uuid-001",
     roomName: "teleconsult-room-adv-001",
@@ -44,6 +57,23 @@ describe("Milestone 10 Challenger 2: Adversarial Portal Web Live Video Suite", (
       }).not.toThrow();
     });
 
+    it("1.1b: Default verify stage renders Required Action card without crashing when Portal API env is unset", () => {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+      delete process.env.PORTAL_API_URL;
+      delete process.env.NEXT_PUBLIC_API_URL;
+
+      const html = renderToString(
+        <TeleconsultGuestFlow
+          inviteToken="INV-SSR-001"
+          clinicName="Metro Health Clinic"
+          clinicSupportPhone="(02) 8123-4567"
+        />
+      );
+      expect(html).toContain('data-testid="portal-api-config-error"');
+      expect(html).toContain("Required Action: Portal API Not Configured");
+      expect(html).toContain("NEXT_PUBLIC_PORTAL_API_URL");
+    });
+
     it("1.2: Waiting room stage renders cleanly under SSR without hardware access", () => {
       expect(() => {
         const html = renderToString(
@@ -51,7 +81,6 @@ describe("Milestone 10 Challenger 2: Adversarial Portal Web Live Video Suite", (
             initialStage="waiting_room"
             initialActiveSession={mockValidSession}
             clinicName="Metro Health Clinic"
-            isYakapExempt={true}
           />
         );
         expect(html).toContain("Teleconsultation Staging &amp; Waiting Room");
@@ -374,34 +403,36 @@ describe("Milestone 10 Challenger 2: Adversarial Portal Web Live Video Suite", (
   // Dimension 3: Plain Copy, Terminology & YAKAP Exemption Invariants
   // =========================================================================
   describe("Dimension 3: Plain Copy, Terminology & PhilHealth YAKAP Exclusions", () => {
-    it("3.1: Strictly never renders 'YAKAP Auto-Exempt' or PhilHealth YAKAP in teleconsultation", () => {
+    it("3.1: Strictly never renders 'YAKAP Auto-Exempt', PhilHealth YAKAP, or Prepayment Gate in teleconsultation", () => {
       const html = renderToString(
         <TeleconsultGuestFlow
           initialStage="waiting_room"
           initialActiveSession={mockValidSession}
           clinicName="Apex Health"
-          isYakapExempt={true}
+          paymentPolicy="Postpaid"
         />
       );
 
       expect(html).not.toContain("YAKAP Auto-Exempt");
       expect(html).not.toContain("Active Konsulta Enlistment Verified");
       expect(html).not.toContain("PHILHEALTH YAKAP");
+      expect(html).not.toContain("Payment Needed Before Joining");
     });
 
-    it("3.2: Omits 'YAKAP Auto-Exempt' badge when isYakapExempt is false", () => {
+    it("3.2: Does not block waiting room admission even when Prepaid and Unpaid", () => {
       const html = renderToString(
         <TeleconsultGuestFlow
           initialStage="waiting_room"
           initialActiveSession={mockValidSession}
           clinicName="Apex Health"
-          isYakapExempt={false}
           paymentPolicy="Prepaid"
           paymentStatus="Unpaid"
         />
       );
 
       expect(html).not.toContain("YAKAP Auto-Exempt");
+      expect(html).not.toContain("Payment Needed Before Joining");
+      expect(html).not.toContain("Prepayment Gate: Settlement Required");
     });
 
     it("3.3: Strict jargon ban: ZERO occurrences of 'Zero-PHI Relay' in user-visible DOM", () => {

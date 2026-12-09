@@ -30,7 +30,10 @@ public sealed record UpdateGovernmentIdItemRequest(
     string? SponsorMiddleName = null,
     string? SponsorSuffix = null,
     DateOnly? SponsorDob = null,
-    string? SponsorRelationship = null);
+    string? SponsorRelationship = null,
+    string? DisabilityType = null,
+    string? HmoProvider = null,
+    string? HmoPlanType = null);
 
 public sealed record UpdatePatientGovernmentIdsRequest(IReadOnlyList<UpdateGovernmentIdItemRequest> Items);
 
@@ -83,7 +86,10 @@ public sealed class PatientGovernmentIdsEndpoints : IEndpoint
                 g.SponsorMiddleName,
                 g.SponsorSuffix,
                 g.SponsorDob,
-                g.SponsorRelationship))
+                g.SponsorRelationship,
+                g.DisabilityType,
+                g.HmoProvider,
+                g.HmoPlanType))
             .ToListAsync(ct);
 
         return Results.Ok(ApiResponse<IReadOnlyList<PatientGovernmentIdDto>>.Success(ids.AsReadOnly()));
@@ -135,6 +141,15 @@ public sealed class PatientGovernmentIdsEndpoints : IEndpoint
                     existing.SponsorDob = item.SponsorDob;
                     existing.SponsorRelationship = item.SponsorRelationship;
                 }
+                else if (parsedType == GovernmentIdType.PWD)
+                {
+                    existing.DisabilityType = item.DisabilityType;
+                }
+                else if (parsedType == GovernmentIdType.HMO)
+                {
+                    existing.HmoProvider = item.HmoProvider;
+                    existing.HmoPlanType = item.HmoPlanType;
+                }
             }
             else
             {
@@ -154,6 +169,9 @@ public sealed class PatientGovernmentIdsEndpoints : IEndpoint
                     SponsorSuffix = parsedType == GovernmentIdType.PhilHealth ? item.SponsorSuffix : null,
                     SponsorDob = parsedType == GovernmentIdType.PhilHealth ? item.SponsorDob : null,
                     SponsorRelationship = parsedType == GovernmentIdType.PhilHealth ? item.SponsorRelationship : null,
+                    DisabilityType = parsedType == GovernmentIdType.PWD ? item.DisabilityType : null,
+                    HmoProvider = parsedType == GovernmentIdType.HMO ? item.HmoProvider : null,
+                    HmoPlanType = parsedType == GovernmentIdType.HMO ? item.HmoPlanType : null,
                     CreatedAt = now,
                     UpdatedAt = now,
                 };
@@ -181,7 +199,10 @@ public sealed class PatientGovernmentIdsEndpoints : IEndpoint
                 g.SponsorMiddleName,
                 g.SponsorSuffix,
                 g.SponsorDob,
-                g.SponsorRelationship))
+                g.SponsorRelationship,
+                g.DisabilityType,
+                g.HmoProvider,
+                g.HmoPlanType))
             .ToListAsync(ct);
 
         return Results.Ok(ApiResponse<IReadOnlyList<PatientGovernmentIdDto>>.Success(

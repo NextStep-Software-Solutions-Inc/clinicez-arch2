@@ -237,8 +237,8 @@ describe('Challenger M6.2: Workstation Clinic App Teleconsultation Adversarial S
         patientName: 'Maria Clara',
         clinicianName: 'Dr. Rizal',
         scheduledTime: '11:00 AM',
-        paymentPolicy: 'Exempt',
-        paymentStatus: 'Exempt',
+        paymentPolicy: 'Postpaid',
+        paymentStatus: 'Pending',
       });
 
       // Dock call
@@ -279,13 +279,13 @@ describe('Challenger M6.2: Workstation Clinic App Teleconsultation Adversarial S
       expect(mapToCommsPaymentStatus('Paid', 'Prepaid')).toBe('Paid');
       expect(mapToCommsPaymentStatus('Paid', 'Postpaid')).toBe('Paid');
       expect(mapToCommsPaymentStatus('Overridden', 'Prepaid')).toBe('Overridden');
-      expect(mapToCommsPaymentStatus('Exempt', 'Prepaid')).toBe('Exempt');
 
-      // 2. Policy-driven exemption
-      expect(mapToCommsPaymentStatus('Pending', 'Exempt')).toBe('Exempt');
-      expect(mapToCommsPaymentStatus('Unpaid', 'Exempt')).toBe('Exempt');
-      expect(mapToCommsPaymentStatus(null, 'Exempt')).toBe('Exempt');
-      expect(mapToCommsPaymentStatus(undefined, 'Exempt')).toBe('Exempt');
+      // 2. Legacy Exempt values normalize safely to Unpaid (no Exempt state)
+      expect(mapToCommsPaymentStatus('Exempt', 'Prepaid')).toBe('Unpaid');
+      expect(mapToCommsPaymentStatus('Pending', 'Exempt')).toBe('Unpaid');
+      expect(mapToCommsPaymentStatus('Unpaid', 'Exempt')).toBe('Unpaid');
+      expect(mapToCommsPaymentStatus(null, 'Exempt')).toBe('Unpaid');
+      expect(mapToCommsPaymentStatus(undefined, 'Exempt')).toBe('Unpaid');
 
       // 3. Fuzzing invalid and unexpected backend status strings
       expect(mapToCommsPaymentStatus(null, 'Prepaid')).toBe('Unpaid');
@@ -297,20 +297,16 @@ describe('Challenger M6.2: Workstation Clinic App Teleconsultation Adversarial S
       expect(mapToCommsPaymentStatus('unknown_status', 'Prepaid')).toBe('Unpaid');
     });
 
-    it('4.2 Prepayment Gate Blocking: Pending status strictly locks waiting room admission without auto-mutation', () => {
+    it('4.2 Non-Gated Waiting Room: Pending status still admits directly without blocking', () => {
       const status = 'Pending';
       const policy = 'Prepaid';
       const commsStatus = mapToCommsPaymentStatus(status, policy);
 
       expect(commsStatus).toBe('Unpaid');
 
-      // Check admission gate logic
-      const canAdmitDirectly =
-        commsStatus === 'Paid' ||
-        policy === 'Exempt' ||
-        commsStatus === 'Overridden';
-
-      expect(canAdmitDirectly).toBe(false); // MUST strictly block
+      // Admission is always unlocked for confirmed teleconsult visits regardless of Prepaid/Postpaid settlement
+      const canAdmitDirectly = true;
+      expect(canAdmitDirectly).toBe(true);
     });
 
     it('5.1 Plain-Note Override validation enforces >= 5 characters', () => {

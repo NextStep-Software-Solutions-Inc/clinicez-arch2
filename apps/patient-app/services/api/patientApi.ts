@@ -48,6 +48,9 @@ export interface GovernmentIdItem {
     sponsorSuffix?: string | null;
     sponsorDob?: string | null;
     sponsorRelationship?: string | null;
+    disabilityType?: string | null;
+    hmoProvider?: string | null;
+    hmoPlanType?: string | null;
 }
 export interface AddressItem {
     id: string;
@@ -121,6 +124,24 @@ export interface PatientFullRecord {
     dentalVision: DentalVisionItem | null;
     mentalHealthProfile: MentalHealthProfileItem | null;
     ncdQuestionnaire?: PatientNcdQuestionnaireDto | null;
+    vitalSigns?: Array<{
+        id: string;
+        recordedAt: string;
+        weightKg?: number | null;
+        heightCm?: number | null;
+        bmi?: number | null;
+        systolicBp?: number | null;
+        diastolicBp?: number | null;
+        heartRateBpm?: number | null;
+        temperatureCelsius?: number | null;
+        oxygenSaturationPercent?: number | null;
+        respiratoryRateBreathsPerMin?: number | null;
+        fastingBloodGlucoseMgDl?: number | null;
+        sleepDurationMinutes?: number | null;
+        deepSleepMinutes?: number | null;
+        source?: string | null;
+        clinicId?: string | null;
+    }> | null;
 }
 
 // ── Sync types ────────────────────────────────────────────────────────────────
@@ -190,6 +211,7 @@ export async function createPatient(
         sex?: string | null;
         dateOfBirth?: string | null;
         nationality?: string | null;
+        email?: string | null;
     },
 ): Promise<string> {
     return api.post<string>(getToken, '/patients', payload);
@@ -410,6 +432,9 @@ export interface UpdateGovernmentIdInput {
     sponsorSuffix?: string | null;
     sponsorDob?: string | null;
     sponsorRelationship?: string | null;
+    disabilityType?: string | null;
+    hmoProvider?: string | null;
+    hmoPlanType?: string | null;
 }
 
 export async function getPatientGovernmentIds(

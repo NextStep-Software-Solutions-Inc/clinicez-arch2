@@ -76,12 +76,20 @@ export interface GeneralSettingsTabProps {
   setSlotDuration: (v: string) => void;
   consultationFee: string;
   setConsultationFee: (v: string) => void;
+  maxActiveBookings?: string;
+  setMaxActiveBookings?: (v: string) => void;
+  maxAdvanceBookingDays?: string;
+  setMaxAdvanceBookingDays?: (v: string) => void;
   letterheadHeader: string;
   setLetterheadHeader: (v: string) => void;
   letterheadAddress: string;
   setLetterheadAddress: (v: string) => void;
   letterheadContact: string;
   setLetterheadContact: (v: string) => void;
+  latitude?: number | null;
+  setLatitude?: (v: number | null) => void;
+  longitude?: number | null;
+  setLongitude?: (v: number | null) => void;
   savingSettings: boolean;
   onSavePreferences: () => Promise<void>;
   showSkeletons: boolean;
@@ -248,6 +256,10 @@ export default function GeneralSettingsTab(props: GeneralSettingsTabProps) {
             setLetterheadAddress={props.setLetterheadAddress}
             letterheadContact={props.letterheadContact}
             setLetterheadContact={props.setLetterheadContact}
+            latitude={props.latitude}
+            setLatitude={props.setLatitude}
+            longitude={props.longitude}
+            setLongitude={props.setLongitude}
             errorMessage={profileError}
             onRetry={onRefreshEod}
           />

@@ -232,7 +232,19 @@ public sealed class DocumentCommandsTests
         var payload = sent.GetPayload<ExternalPrescriptionDispensedEvent>();
         payload.ExternalPharmacyName.Should().Be("Watsons");
         payload.OfficialReceiptNumber.Should().Be("OR-77");
-        payload.ReceiptDocumentUrl.Should().StartWith("https://files.example.test/patients/");
+        payload.ReceiptDocumentUrl.Should().BeNull("receipt objects are stored encrypted as .cez rather than exposed via presigned plaintext URLs");
+        payload.ReceiptDocumentBase64.Should().Be(Convert.ToBase64String(new byte[] { 1, 2, 3 }));
+        payload.ReceiptFileName.Should().Be("receipt.png");
+        payload.ReceiptContentType.Should().Be("image/png");
+
+        await h.Storage.Received(1).SaveEncryptedAsync(
+            Arg.Is<string>(k =>
+                k.StartsWith($"patients/{patientId}/prescriptions/{prescriptionId}/receipt/", StringComparison.Ordinal) &&
+                k.EndsWith(".cez", StringComparison.Ordinal) &&
+                !k.Contains("receipt.png", StringComparison.OrdinalIgnoreCase)),
+            Arg.Is<byte[]>(cipher => !cipher.SequenceEqual(new byte[] { 1, 2, 3 })),
+            Arg.Any<CancellationToken>());
+        await h.Storage.DidNotReceive().UploadAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

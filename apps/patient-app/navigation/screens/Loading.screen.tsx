@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -9,7 +10,8 @@ import { AppIcon } from '@ui/Icon';
 
 export default function LoadingScreen() {
   const { colors, spacing, sizes } = useAppTheme();
-  const { verificationError, retryVerification, logout, isInitialized } = useAuth();
+  const layout = useScreenLayout();
+  const { verificationError, retryVerification, logout, isInitialized, isLoggingOut } = useAuth();
   const [isRetrying, setIsRetrying] = useState(false);
   const wasOfflineRef = useRef(false);
   const [isOffline, setIsOffline] = useState(false);
@@ -66,12 +68,12 @@ export default function LoadingScreen() {
     retryVerification();
   };
 
-  const isHalted = Boolean(verificationError) || (!isInitialized && isOffline);
+  const isHalted = !isLoggingOut && (Boolean(verificationError) || (!isInitialized && isOffline));
 
   if (isHalted) {
     return (
-      <View style={[styles.page, { backgroundColor: colors.background, padding: spacing['2xl'] }]}>
-        <View style={[styles.errorCard, { maxWidth: sizes.dialogWidth }]}>
+      <View style={[styles.page, { backgroundColor: colors.background, paddingHorizontal: layout.horizontalPadding, paddingVertical: spacing['2xl'] }]}>
+        <View style={[styles.errorCard, { maxWidth: SCREEN_MAX_WIDTH.dialog }]}>
           <AppIcon name="warning" size={sizes.iconXl * 1.5} color="warning" />
           <ThemedText
             variant="h2"

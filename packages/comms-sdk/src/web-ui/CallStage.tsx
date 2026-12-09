@@ -15,7 +15,8 @@ import {
   PhoneOffIcon,
   DockIcon,
   PipIcon,
-  RotateCwIcon,
+  PortraitIcon,
+  LandscapeIcon,
   FlipHorizontalIcon,
   CopyIcon,
   CheckIcon,
@@ -89,6 +90,7 @@ export const CallStage: React.FC<WebCallStageProps> = ({
   renderCustomVideoSurface,
   renderIcon,
   renderParticipantsIcon,
+  renderOrientationIcon,
   renderMirrorIcon,
   isParticipantsOpen = false,
   onToggleParticipants,
@@ -673,7 +675,9 @@ export const CallStage: React.FC<WebCallStageProps> = ({
             <div
               data-testid="call-duration-timer"
               aria-label={`Call duration ${formatDuration(effectiveCallDurationSeconds)}`}
-              className="pointer-events-none absolute top-3 left-3 sm:top-4 sm:left-4 mt-[env(safe-area-inset-top)] z-25 inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/85 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-slate-100 tabular-nums"
+              className={`pointer-events-none absolute top-3 left-3 sm:top-4 sm:left-4 mt-[env(safe-area-inset-top)] z-25 ${
+              isChatOpen || isParticipantsOpen ? 'hidden sm:inline-flex' : 'inline-flex'
+            } items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/85 backdrop-blur-md px-3 py-1.5 text-xs font-semibold text-slate-100 tabular-nums`}
               style={{ boxShadow: webShadows.sm }}
             >
               <span
@@ -1176,12 +1180,18 @@ export const CallStage: React.FC<WebCallStageProps> = ({
                     aria-label="Toggle camera orientation"
                     title="Toggle camera orientation"
                   >
-                    {renderIcon ? (
+                    {renderOrientationIcon ? (
+                      renderOrientationIcon({ size: 18, orientation: videoOrientation })
+                    ) : renderIcon ? (
                       renderIcon('rotate', { size: 18 })
                     ) : (
                       <>
-                        <span className="sr-only">ROTATE</span>
-                        <RotateCwIcon size={18} />
+                        <span className="sr-only">{videoOrientation === 'landscape' ? 'PORTRAIT' : 'LANDSCAPE'}</span>
+                        {videoOrientation === 'landscape' ? (
+                          <PortraitIcon size={18} />
+                        ) : (
+                          <LandscapeIcon size={18} />
+                        )}
                       </>
                     )}
                   </button>
@@ -1439,7 +1449,15 @@ export const CallStage: React.FC<WebCallStageProps> = ({
                         }}
                         className="min-h-[44px] w-full px-3 rounded-lg text-xs font-semibold text-white hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
                       >
-                        {renderIcon ? renderIcon('rotate', { size: 16 }) : <RotateCwIcon size={16} />}
+                        {renderOrientationIcon ? (
+                          renderOrientationIcon({ size: 16, orientation: videoOrientation })
+                        ) : renderIcon ? (
+                          renderIcon('rotate', { size: 16 })
+                        ) : videoOrientation === 'landscape' ? (
+                          <PortraitIcon size={16} />
+                        ) : (
+                          <LandscapeIcon size={16} />
+                        )}
                         <span>{videoOrientation === 'landscape' ? 'Portrait view' : 'Landscape view'}</span>
                       </button>
                     )}
@@ -1555,7 +1573,7 @@ export const CallStage: React.FC<WebCallStageProps> = ({
         {/* In-Call Chat Drawer (Rendered conditionally) */}
         {isChatOpen && renderChatDrawer && (
           <aside
-            className="fixed inset-0 z-40 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0"
+            className="fixed inset-0 z-50 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0"
             style={{ boxShadow: webShadows.lg }}
           >
             {renderChatDrawer()}
@@ -1568,8 +1586,8 @@ export const CallStage: React.FC<WebCallStageProps> = ({
             data-testid="panel-participants-roster"
             className={
               renderParticipantsDrawer
-                ? 'fixed inset-0 z-40 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-border bg-card text-card-foreground flex flex-col h-full pb-[env(safe-area-inset-bottom)] sm:pb-0'
-                : 'fixed inset-0 z-40 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0'
+                ? 'fixed inset-0 z-50 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-border bg-card text-card-foreground flex flex-col h-full pb-[env(safe-area-inset-bottom)] sm:pb-0'
+                : 'fixed inset-0 z-50 sm:static sm:z-auto w-full sm:w-80 lg:w-96 sm:border-l border-slate-800 bg-slate-900 flex flex-col h-full shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0'
             }
             style={renderParticipantsDrawer ? undefined : { boxShadow: webShadows.lg }}
           >

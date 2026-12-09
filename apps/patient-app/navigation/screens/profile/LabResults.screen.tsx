@@ -1,18 +1,17 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { FlatList, StyleSheet, View, Pressable, Modal, ScrollView } from 'react-native';
+import { StyleSheet, View, Pressable, Modal, ScrollView } from 'react-native';
 import ThemedText from '@ui/ThemedText';
 import Badge from '@ui/Badge';
 import { AppIcon } from '@ui/Icon';
-import Screen from 'components/layout/Screen';
+import DetailScreenScaffold from 'components/layout/DetailScreenScaffold';
 import SegmentedControl from 'components/appointments/SegmentedControl';
 import PatientLabTrendsView from 'components/clinical/PatientLabTrendsView';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from 'contexts/ThemeContext';
 import { useBreakpoint } from 'hooks/useBreakpoint';
 import { db } from '@db/index';
 import { labResults } from '@db/schema/labResults';
 import { eq, desc } from 'drizzle-orm';
-import ProfileReadOnlyField from 'components/profile/ProfileReadOnlyField';
-import { useClinicNameMap } from 'hooks/useClinicNameMap';
 import { usePatientId } from 'hooks/usePatientId';
 import * as Sharing from 'expo-sharing';
 import { dialog } from '@utils/dialog';
@@ -23,7 +22,6 @@ import { groupLabAnalyteTrends } from '@shared/safe';
 
 export default function LabResultsScreen() {
   const patientId = usePatientId();
-  const { getClinicName } = useClinicNameMap();
   const { colors, radii, spacing } = useAppTheme();
   const { isDesktop } = useBreakpoint();
 
@@ -86,180 +84,201 @@ export default function LabResultsScreen() {
   };
 
   return (
-    <Screen width="content" scroll={false} padded={false}>
-      {isLoading ? (
-        <RecordSkeletonList count={3} />
-      ) : viewMode === 'trends' && hasBiomarkerTrends ? (
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[
-            styles.content,
-            { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md },
-          ]}
-        >
-          <SegmentedControl
-            options={['Reports', 'Biomarker Trends']}
-            selectedIndex={1}
-            onChange={(idx) => setViewMode(idx === 1 ? 'trends' : 'reports')}
-          />
-          <PatientLabTrendsView seriesList={plottableTrends} />
-        </ScrollView>
-      ) : (
-        <FlatList
-          key={isDesktop ? 'grid-2' : 'list-1'}
-          numColumns={isDesktop ? 2 : 1}
-          data={records}
-          keyExtractor={(item) => item.id}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[
-            styles.content,
-            { padding: spacing.lg, paddingBottom: spacing['4xl'], gap: spacing.md },
-          ]}
-          columnWrapperStyle={isDesktop ? { gap: spacing.md } : undefined}
-          ListHeaderComponent={
-            <View style={{ gap: spacing.md }}>
-              {hasBiomarkerTrends ? (
-                <SegmentedControl
-                  options={['Reports', 'Biomarker Trends']}
-                  selectedIndex={0}
-                  onChange={(idx) => setViewMode(idx === 1 ? 'trends' : 'reports')}
-                />
-              ) : null}
-              <View
-                style={[
-                  styles.headerBanner,
-                  {
-                    backgroundColor: colors.successBg,
-                    borderColor: colors.successBorder,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    gap: spacing.xs,
-                  },
-                ]}
-              >
-                <View style={styles.bannerHeaderRow}>
-                  <AppIcon name="lab" color={colors.successText} size={20} />
-                  <ThemedText variant="title" style={{ color: colors.successText, fontWeight: '700' }}>
-                    Official Diagnostic Laboratory Results
-                  </ThemedText>
-                </View>
-                <ThemedText variant="caption" style={{ color: colors.textSecondary, lineHeight: 18 }}>
-                  Signed and verified clinical laboratory reports ordered by your healthcare providers. View analyte findings, reference ranges, and export certified records.
-                </ThemedText>
+    <DetailScreenScaffold
+      headerTitle="Lab Results"
+      maxWidth={isDesktop ? 1040 : 820}
+      refreshing={isLoading}
+      onRefresh={load}
+    >
+      <View style={{ gap: spacing.xl }}>
+        {/* Open-Canvas Editorial Hero */}
+        <View style={{ gap: spacing.xs }}>
+          <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
+            DIAGNOSTIC LABORATORY
+          </ThemedText>
+          <ThemedText variant="h1" color="text" style={editorialType.hero}>
+            Lab Results & Trends
+          </ThemedText>
+          <ThemedText variant="body" color="textSecondary" style={editorialType.body}>
+            Signed clinical laboratory reports ordered by your healthcare providers, with reference ranges and analyte trends.
+          </ThemedText>
+          {!isLoading && records.length > 0 ? (
+            <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+              {records.length} certified {records.length === 1 ? 'report' : 'reports'}
+              {hasBiomarkerTrends ? ` · ${plottableTrends.length} trackable ${plottableTrends.length === 1 ? 'biomarker' : 'biomarkers'}` : ''}
+            </ThemedText>
+          ) : null}
+        </View>
+
+        {isLoading ? (
+          <RecordSkeletonList count={3} />
+        ) : (
+          <View style={{ gap: spacing.lg }}>
+            {hasBiomarkerTrends ? (
+              <SegmentedControl
+                options={['Reports', 'Biomarker Trends']}
+                selectedIndex={viewMode === 'trends' ? 1 : 0}
+                onChange={(idx) => setViewMode(idx === 1 ? 'trends' : 'reports')}
+              />
+            ) : null}
+
+            {viewMode === 'trends' && hasBiomarkerTrends ? (
+              <PatientLabTrendsView seriesList={plottableTrends} />
+            ) : records.length === 0 ? (
+              <EmptyState
+                icon="clipboard"
+                title="No Diagnostic Results"
+                message="No verified diagnostic laboratory or imaging results recorded yet."
+              />
+            ) : (
+              <View style={[styles.cardsGrid, { gap: spacing.md }]}>
+                {records.map((item) => {
+                  const isCritical =
+                    item.flag?.toLowerCase().includes('panic') ||
+                    item.flag?.toLowerCase().includes('critical');
+                  const isAbnormal =
+                    item.flag?.toLowerCase().includes('high') ||
+                    item.flag?.toLowerCase().includes('low') ||
+                    item.flag?.toLowerCase().includes('abnormal');
+
+                  const badgeTone = isCritical ? 'danger' : isAbnormal ? 'warning' : 'success';
+                  const badgeLabel = isCritical ? 'Panic / Critical' : item.flag || 'Normal';
+
+                  return (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.card,
+                        {
+                          width: isDesktop ? '48.8%' : '100%',
+                          backgroundColor: colors.surfaceSubtle,
+                          borderRadius: radii.xl,
+                          padding: spacing.lg,
+                          gap: spacing.md,
+                        },
+                      ]}
+                    >
+                      {/* Header with Test Name & Flag Pill */}
+                      <View style={styles.cardHeaderRow}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <ThemedText variant="body" color="text" style={editorialType.rowTitle}>
+                            {item.testName ?? 'Lab Result'}
+                          </ThemedText>
+                          <ThemedText variant="caption" color="primaryText" style={editorialType.subtitle}>
+                            {item.category || 'Diagnostic Clinical Workup'}
+                          </ThemedText>
+                        </View>
+                        <Badge tone={badgeTone} label={badgeLabel} size="sm" />
+                      </View>
+
+                      {/* Primary Key Finding Inset */}
+                      <View
+                        style={[
+                          styles.keyFindingBox,
+                          {
+                            backgroundColor: colors.card,
+                            borderRadius: radii.lg,
+                            padding: spacing.md,
+                            gap: spacing.xxs,
+                          },
+                        ]}
+                      >
+                        <ThemedText variant="caption" color="textMuted" style={editorialType.eyebrow}>
+                          {item.componentParameter ?? 'Primary Parameter'}
+                        </ThemedText>
+                        <View style={styles.valueRow}>
+                          <ThemedText variant="h2" color="text" style={editorialType.metricValue}>
+                            {item.resultValue || '—'}
+                          </ThemedText>
+                          {item.unit ? (
+                            <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+                              {item.unit}
+                            </ThemedText>
+                          ) : null}
+                        </View>
+                        {item.referenceRange ? (
+                          <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                            Reference: {item.referenceRange}
+                          </ThemedText>
+                        ) : null}
+                      </View>
+
+                      {/* Clean Hairline Metadata Rows */}
+                      <View>
+                        {[
+                          { label: 'Ordered Date', value: item.dateOrdered },
+                          { label: 'Result Date', value: item.dateResulted },
+                          {
+                            label: 'Accredited Laboratory',
+                            value: item.laboratory ?? 'Accredited Diagnostic Facility',
+                          },
+                          {
+                            label: 'Ordering Physician',
+                            value: item.orderingPhysician ?? 'Attending Physician',
+                          },
+                        ].map((meta, idx, arr) => (
+                          <View
+                            key={meta.label}
+                            style={[
+                              styles.metaRow,
+                              {
+                                paddingVertical: spacing.xs,
+                                borderBottomColor: colors.borderLight,
+                                borderBottomWidth: idx < arr.length - 1 ? StyleSheet.hairlineWidth : 0,
+                                gap: spacing.sm,
+                              },
+                            ]}
+                          >
+                            <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
+                              {meta.label}
+                            </ThemedText>
+                            <ThemedText
+                              variant="small"
+                              color="text"
+                              style={[editorialType.subtitle, styles.metaValue]}
+                              numberOfLines={1}
+                            >
+                              {meta.value || '—'}
+                            </ThemedText>
+                          </View>
+                        ))}
+                      </View>
+
+                      {/* Action */}
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.viewReportBtn,
+                          {
+                            backgroundColor: colors.primary,
+                            borderRadius: radii.full,
+                            paddingVertical: spacing.sm,
+                            paddingHorizontal: spacing.lg,
+                            opacity: pressed ? 0.85 : 1,
+                          },
+                        ]}
+                        onPress={() => handleOpenReport(item)}
+                        accessibilityRole="button"
+                      >
+                        <ThemedText variant="small" style={[editorialType.actionLabel, { color: colors.onPrimary }]}>
+                          View Certified Diagnostic Report
+                        </ThemedText>
+                      </Pressable>
+                    </View>
+                  );
+                })}
               </View>
-            </View>
-          }
-          ListEmptyComponent={
-            <EmptyState
-              icon="clipboard"
-              title="No Diagnostic Results"
-              message="No verified diagnostic laboratory or imaging results recorded yet."
-            />
-          }
-        renderItem={({ item }) => {
-          const isCritical = item.flag?.toLowerCase().includes('panic') || item.flag?.toLowerCase().includes('critical');
-          const isAbnormal = item.flag?.toLowerCase().includes('high') || item.flag?.toLowerCase().includes('low') || item.flag?.toLowerCase().includes('abnormal');
-
-          const badgeTone = isCritical ? 'danger' : isAbnormal ? 'warning' : 'success';
-          const badgeIcon = isCritical ? 'alert' : isAbnormal ? 'activity' : 'check';
-          const badgeLabel = isCritical ? 'Panic / Critical' : (item.flag || 'Normal');
-
-          return (
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.sm,
-                  flex: 1,
-                },
-              ]}
-            >
-              {/* Header with Test Name & Flag Pill */}
-              <View style={styles.cardHeaderRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <ThemedText variant="title" style={{ color: colors.text, fontWeight: '700' }}>
-                    {item.testName ?? 'Lab Result'}
-                  </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.primary, fontWeight: '600' }}>
-                    {item.category || 'Diagnostic Clinical Workup'}
-                  </ThemedText>
-                </View>
-
-                {/* Status / Flag Badge */}
-                <Badge tone={badgeTone} label={badgeLabel} icon={badgeIcon} size="sm" />
-              </View>
-
-              {/* Primary Key Finding Display */}
-              <View
-                style={[
-                  styles.keyFindingBox,
-                  {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
-                    borderRadius: radii.md,
-                    padding: spacing.sm,
-                    gap: 2,
-                  },
-                ]}
-              >
-                <ThemedText variant="caption" style={{ color: colors.textMuted, textTransform: 'uppercase', fontWeight: '700' }}>
-                  Primary Parameter:
-                </ThemedText>
-                <ThemedText variant="body" style={{ color: colors.text }}>
-                  {item.componentParameter ?? 'Primary Analyte'}:{' '}
-                  <ThemedText variant="bodyBold" style={{ color: colors.text }}>
-                    {item.resultValue} {item.unit}
-                  </ThemedText>
-                </ThemedText>
-                <ThemedText variant="caption" style={{ color: colors.textSecondary, fontStyle: 'italic' }}>
-                  Normal Reference: {item.referenceRange}
-                </ThemedText>
-              </View>
-
-              {/* Details Grid */}
-              <View style={{ gap: spacing.xs }}>
-                <ProfileReadOnlyField label="Ordered Date" value={item.dateOrdered} />
-                <ProfileReadOnlyField label="Result Date" value={item.dateResulted} />
-                <ProfileReadOnlyField
-                  label="Accredited Laboratory"
-                  value={item.laboratory ?? 'Accredited Diagnostic Facility'}
-                />
-                <ProfileReadOnlyField label="Ordering Physician" value={item.orderingPhysician ?? 'Attending Physician'} />
-              </View>
-
-              {/* Actions */}
-              <View style={[styles.actionsRow, { borderTopColor: colors.borderLight, paddingTop: spacing.sm }]}>
-                <Pressable
-                  style={[
-                    styles.viewReportBtn,
-                    {
-                      backgroundColor: colors.primary,
-                      borderRadius: radii.md,
-                      paddingVertical: spacing.sm,
-                      paddingHorizontal: spacing.md,
-                      gap: spacing.xs,
-                    },
-                  ]}
-                  onPress={() => handleOpenReport(item)}
-                >
-                  <AppIcon name="document" color={colors.onPrimary} size={16} />
-                  <ThemedText variant="caption" style={{ color: colors.onPrimary, fontWeight: '700' }}>
-                    View Certified Diagnostic Report
-                  </ThemedText>
-                </Pressable>
-              </View>
-            </View>
-          );
-        }}
-      />
-      )}
+            )}
+          </View>
+        )}
+      </View>
 
       {/* Official Diagnostic Report Modal */}
-      <Modal visible={reportModalVisible} transparent animationType="slide">
+      <Modal
+        visible={reportModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReportModalVisible(false)}
+      >
         <View style={[styles.modalOverlay, { backgroundColor: colors.overlay, padding: spacing.md }]}>
           <View
             style={[
@@ -281,10 +300,16 @@ export default function LabResultsScreen() {
                 },
               ]}
             >
-              <ThemedText variant="title" style={{ color: colors.text, fontWeight: '700' }}>
+              <ThemedText variant="h3" color="text" style={editorialType.sectionTitle}>
                 Official Laboratory Certificate
               </ThemedText>
-              <Pressable onPress={() => setReportModalVisible(false)} hitSlop={8} style={styles.closeModalBtn}>
+              <Pressable
+                onPress={() => setReportModalVisible(false)}
+                hitSlop={8}
+                style={styles.closeModalBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close report modal"
+              >
                 <AppIcon name="close" color={colors.textSecondary} size={20} />
               </Pressable>
             </View>
@@ -292,26 +317,25 @@ export default function LabResultsScreen() {
             <ScrollView
               contentContainerStyle={[
                 styles.reportScrollContent,
-                { padding: spacing.lg, gap: spacing.md },
+                { padding: spacing.lg, gap: spacing.lg },
               ]}
             >
               {/* Header Letterhead */}
-              <View style={[styles.reportHeader, { borderBottomColor: colors.borderLight, paddingBottom: spacing.sm }]}>
-                <ThemedText variant="title" style={{ color: colors.text, textAlign: 'center', fontWeight: '800' }}>
-                  {selectedReport?.laboratory || 'ACCREDITED DIAGNOSTIC LABORATORY'}
-                </ThemedText>
-                <View style={[styles.divider, { backgroundColor: colors.borderLight, marginVertical: spacing.sm }]} />
-                <ThemedText variant="caption" style={{ color: colors.primary, letterSpacing: 1, textTransform: 'uppercase', fontWeight: '800' }}>
+              <View style={[styles.reportHeader, { borderBottomColor: colors.borderLight, paddingBottom: spacing.md, gap: spacing.xs }]}>
+                <ThemedText variant="caption" color="primaryText" style={editorialType.eyebrow}>
                   OFFICIAL CLINICAL LABORATORY REPORT
                 </ThemedText>
+                <ThemedText variant="h3" color="text" style={[editorialType.sectionTitle, { textAlign: 'center' }]}>
+                  {selectedReport?.laboratory || 'ACCREDITED DIAGNOSTIC LABORATORY'}
+                </ThemedText>
                 <View style={[styles.reportMetaRow, { marginTop: spacing.xs }]}>
-                  <ThemedText variant="caption" style={{ color: colors.textSecondary }}>
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.subtitle}>
                     Report No:{' '}
-                    <ThemedText variant="caption" style={{ color: colors.primary, fontWeight: '700' }}>
+                    <ThemedText variant="caption" color="primaryText" style={editorialType.actionLabel}>
                       {selectedReport?.reportNumber || '—'}
                     </ThemedText>
                   </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.textSecondary }}>
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.subtitle}>
                     Date: {selectedReport?.dateResulted || '—'}
                   </ThemedText>
                 </View>
@@ -323,34 +347,33 @@ export default function LabResultsScreen() {
                   styles.infoBox,
                   {
                     backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderLight,
-                    borderRadius: radii.md,
-                    padding: spacing.sm,
+                    borderRadius: radii.lg,
+                    padding: spacing.md,
                     gap: spacing.xs,
                   },
                 ]}
               >
                 <View style={styles.infoRow}>
-                  <ThemedText variant="caption" style={{ color: colors.textSecondary, fontWeight: '700' }}>
-                    Ordering Physician:
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+                    Ordering Physician
                   </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.text, fontWeight: '600' }}>
+                  <ThemedText variant="caption" color="text" style={editorialType.actionLabel}>
                     {selectedReport?.orderingPhysician || 'Attending Physician'}
                   </ThemedText>
                 </View>
                 <View style={styles.infoRow}>
-                  <ThemedText variant="caption" style={{ color: colors.textSecondary, fontWeight: '700' }}>
-                    Specimen / Test:
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+                    Specimen / Test
                   </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.text, fontWeight: '600' }}>
+                  <ThemedText variant="caption" color="text" style={editorialType.actionLabel}>
                     {selectedReport?.testName || 'Diagnostic Laboratory Test'}
                   </ThemedText>
                 </View>
                 <View style={styles.infoRow}>
-                  <ThemedText variant="caption" style={{ color: colors.textSecondary, fontWeight: '700' }}>
-                    Diagnostic Section:
+                  <ThemedText variant="caption" color="textSecondary" style={editorialType.metricLabel}>
+                    Diagnostic Section
                   </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.text, fontWeight: '600' }}>
+                  <ThemedText variant="caption" color="text" style={editorialType.actionLabel}>
                     {selectedReport?.category || 'Clinical Pathology'}
                   </ThemedText>
                 </View>
@@ -361,8 +384,8 @@ export default function LabResultsScreen() {
                 style={[
                   styles.tableCard,
                   {
-                    borderColor: colors.border,
-                    borderRadius: radii.md,
+                    backgroundColor: colors.surfaceSubtle,
+                    borderRadius: radii.lg,
                   },
                 ]}
               >
@@ -370,29 +393,34 @@ export default function LabResultsScreen() {
                   style={[
                     styles.tableHeaderRow,
                     {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderBottomColor: colors.border,
+                      borderBottomColor: colors.borderLight,
                       paddingVertical: spacing.sm,
-                      paddingHorizontal: spacing.sm,
+                      paddingHorizontal: spacing.md,
                     },
                   ]}
                 >
-                  <ThemedText variant="caption" style={[styles.thCell, { flex: 2, color: colors.textSecondary, fontWeight: '700' }]}>
+                  <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, { flex: 2 }]}>
                     Analyte / Parameter
                   </ThemedText>
-                  <ThemedText variant="caption" style={[styles.thCell, { flex: 1, textAlign: 'center', color: colors.textSecondary, fontWeight: '700' }]}>
+                  <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, { flex: 1, textAlign: 'center' }]}>
                     Result
                   </ThemedText>
-                  <ThemedText variant="caption" style={[styles.thCell, { flex: 1, textAlign: 'center', color: colors.textSecondary, fontWeight: '700' }]}>
+                  <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, { flex: 1, textAlign: 'center' }]}>
                     Range
                   </ThemedText>
-                  <ThemedText variant="caption" style={[styles.thCell, { width: 50, textAlign: 'center', color: colors.textSecondary, fontWeight: '700' }]}>
+                  <ThemedText variant="caption" color="textSecondary" style={[editorialType.eyebrow, styles.flagCol]}>
                     Flag
                   </ThemedText>
                 </View>
 
                 {(selectedReport?.components || [
-                  { parameter: selectedReport?.componentParameter, value: selectedReport?.resultValue, unit: selectedReport?.unit, range: selectedReport?.referenceRange, flag: selectedReport?.flag }
+                  {
+                    parameter: selectedReport?.componentParameter,
+                    value: selectedReport?.resultValue,
+                    unit: selectedReport?.unit,
+                    range: selectedReport?.referenceRange,
+                    flag: selectedReport?.flag,
+                  },
                 ]).map((comp: any, idx: number) => {
                   const isHigh = comp.flag?.toLowerCase().includes('high');
                   const isLow = comp.flag?.toLowerCase().includes('low');
@@ -403,41 +431,48 @@ export default function LabResultsScreen() {
                         styles.tableDataRow,
                         {
                           paddingVertical: spacing.sm,
-                          paddingHorizontal: spacing.sm,
-                          backgroundColor: idx % 2 === 1 ? colors.surfaceSubtle : undefined,
+                          paddingHorizontal: spacing.md,
+                          backgroundColor: idx % 2 === 1 ? colors.card : undefined,
                         },
                       ]}
                     >
                       <View style={{ flex: 2 }}>
-                        <ThemedText variant="caption" style={{ color: colors.text, fontWeight: '700' }}>
+                        <ThemedText variant="caption" color="text" style={editorialType.rowTitle}>
                           {comp.parameter}
                         </ThemedText>
-                        <ThemedText variant="caption" style={{ color: colors.textSecondary }}>
+                        <ThemedText variant="caption" color="textMuted" style={editorialType.metricLabel}>
                           {comp.unit}
                         </ThemedText>
                       </View>
                       <ThemedText
                         variant="caption"
-                        style={{
-                          flex: 1,
-                          textAlign: 'center',
-                          fontWeight: '700',
-                          color: (isHigh || isLow) ? colors.warningText : colors.text,
-                        }}
+                        style={[
+                          editorialType.actionLabel,
+                          {
+                            flex: 1,
+                            textAlign: 'center',
+                            color: isHigh || isLow ? colors.warningText : colors.text,
+                          },
+                        ]}
                       >
                         {comp.value}
                       </ThemedText>
-                      <ThemedText variant="caption" style={{ flex: 1, textAlign: 'center', color: colors.textSecondary }}>
+                      <ThemedText
+                        variant="caption"
+                        color="textSecondary"
+                        style={[editorialType.metricLabel, { flex: 1, textAlign: 'center' }]}
+                      >
                         {comp.range}
                       </ThemedText>
                       <ThemedText
                         variant="caption"
-                        style={{
-                          width: 50,
-                          textAlign: 'center',
-                          fontWeight: '700',
-                          color: (isHigh || isLow) ? colors.warningText : colors.successText,
-                        }}
+                        style={[
+                          editorialType.actionLabel,
+                          styles.flagCol,
+                          {
+                            color: isHigh || isLow ? colors.warningText : colors.successText,
+                          },
+                        ]}
                       >
                         {comp.flag === 'Normal' ? 'OK' : comp.flag}
                       </ThemedText>
@@ -447,64 +482,56 @@ export default function LabResultsScreen() {
               </View>
 
               {/* Official Laboratory Signatures */}
-              <View style={[styles.signaturesRow, { gap: spacing.sm, marginTop: spacing.xs }]}>
+              <View style={[styles.signaturesRow, { gap: spacing.sm }]}>
                 <View
                   style={[
                     styles.sigBox,
                     {
                       backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderLight,
-                      borderRadius: radii.md,
-                      padding: spacing.sm,
+                      borderRadius: radii.lg,
+                      padding: spacing.md,
                     },
                   ]}
                 >
-                  <ThemedText variant="caption" style={{ color: colors.textMuted, textTransform: 'uppercase', fontWeight: '700' }}>
-                    Registered Medical Technologist
+                  <ThemedText variant="caption" color="textMuted" style={editorialType.eyebrow}>
+                    Medical Technologist
                   </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.text, textAlign: 'center', marginTop: 2, fontWeight: '700' }}>
+                  <ThemedText variant="caption" color="text" style={[editorialType.rowTitle, { textAlign: 'center', marginTop: 4 }]}>
                     {selectedReport?.medtech || 'Attending Medical Technologist'}
                   </ThemedText>
                   {selectedReport?.medtechPrcLicense ? (
-                    <ThemedText variant="caption" style={{ color: colors.textSecondary, marginTop: 1 }}>
+                    <ThemedText variant="caption" color="textSecondary" style={[editorialType.metricLabel, { marginTop: 2 }]}>
                       PRC License No. {selectedReport.medtechPrcLicense}
                     </ThemedText>
                   ) : null}
-                  <View style={[styles.sigStatusRow, { marginTop: spacing.xs }]}>
-                    <AppIcon name="check" size={14} color={colors.successText} />
-                    <ThemedText variant="caption" style={{ color: colors.successText, marginLeft: 4, fontWeight: '700' }}>
-                      Digitally Performed & Validated
-                    </ThemedText>
-                  </View>
+                  <ThemedText variant="caption" style={[editorialType.metricLabel, { color: colors.successText, marginTop: spacing.xs }]}>
+                    Digitally Validated
+                  </ThemedText>
                 </View>
                 <View
                   style={[
                     styles.sigBox,
                     {
                       backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderLight,
-                      borderRadius: radii.md,
-                      padding: spacing.sm,
+                      borderRadius: radii.lg,
+                      padding: spacing.md,
                     },
                   ]}
                 >
-                  <ThemedText variant="caption" style={{ color: colors.textMuted, textTransform: 'uppercase', fontWeight: '700' }}>
-                    Pathologist / Laboratory Director
+                  <ThemedText variant="caption" color="textMuted" style={editorialType.eyebrow}>
+                    Pathologist / Director
                   </ThemedText>
-                  <ThemedText variant="caption" style={{ color: colors.text, textAlign: 'center', marginTop: 2, fontWeight: '700' }}>
+                  <ThemedText variant="caption" color="text" style={[editorialType.rowTitle, { textAlign: 'center', marginTop: 4 }]}>
                     {selectedReport?.pathologist || 'Attending Pathologist'}
                   </ThemedText>
                   {selectedReport?.pathologistPrcLicense ? (
-                    <ThemedText variant="caption" style={{ color: colors.textSecondary, marginTop: 1 }}>
+                    <ThemedText variant="caption" color="textSecondary" style={[editorialType.metricLabel, { marginTop: 2 }]}>
                       PRC License No. {selectedReport.pathologistPrcLicense}
                     </ThemedText>
                   ) : null}
-                  <View style={[styles.sigStatusRow, { marginTop: spacing.xs }]}>
-                    <AppIcon name="check" size={14} color={colors.successText} />
-                    <ThemedText variant="caption" style={{ color: colors.successText, marginLeft: 4, fontWeight: '700' }}>
-                      Digitally Signed & Released
-                    </ThemedText>
-                  </View>
+                  <ThemedText variant="caption" style={[editorialType.metricLabel, { color: colors.successText, marginTop: spacing.xs }]}>
+                    Digitally Signed & Released
+                  </ThemedText>
                 </View>
               </View>
             </ScrollView>
@@ -526,17 +553,18 @@ export default function LabResultsScreen() {
                   styles.shareBtn,
                   {
                     backgroundColor: colors.primary,
-                    borderRadius: radii.md,
+                    borderRadius: radii.full,
                     paddingVertical: spacing.sm,
-                    paddingHorizontal: spacing.md,
+                    paddingHorizontal: spacing.lg,
                     gap: spacing.xs,
                   },
                 ]}
                 onPress={handleShareReport}
+                accessibilityRole="button"
               >
-                <AppIcon name="share" color={colors.onPrimary} size={16} />
-                <ThemedText variant="caption" style={{ color: colors.onPrimary, fontWeight: '700' }}>
-                  Export / Share PDF
+                <AppIcon name="share" color={colors.onPrimary} size={15} />
+                <ThemedText variant="caption" style={[editorialType.actionLabel, { color: colors.onPrimary }]}>
+                  Export / Share Report
                 </ThemedText>
               </Pressable>
               <Pressable
@@ -544,15 +572,15 @@ export default function LabResultsScreen() {
                   styles.closeFullBtn,
                   {
                     backgroundColor: colors.card,
-                    borderColor: colors.border,
-                    borderRadius: radii.md,
+                    borderRadius: radii.full,
                     paddingVertical: spacing.sm,
-                    paddingHorizontal: spacing.md,
+                    paddingHorizontal: spacing.lg,
                   },
                 ]}
                 onPress={() => setReportModalVisible(false)}
+                accessibilityRole="button"
               >
-                <ThemedText variant="caption" style={{ color: colors.textSecondary, fontWeight: '700' }}>
+                <ThemedText variant="caption" color="textSecondary" style={editorialType.actionLabel}>
                   Close Report
                 </ThemedText>
               </Pressable>
@@ -560,34 +588,36 @@ export default function LabResultsScreen() {
           </View>
         </View>
       </Modal>
-    </Screen>
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {},
-  headerBanner: {
-    borderWidth: 1,
-  },
-  bannerHeaderRow: {
+  cardsGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    flexWrap: 'wrap',
   },
-  card: {
-    borderWidth: StyleSheet.hairlineWidth,
-  },
+  card: {},
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: 8,
   },
-  keyFindingBox: {
-    borderWidth: 1,
+  keyFindingBox: {},
+  valueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
   },
-  actionsRow: {
-    borderTopWidth: StyleSheet.hairlineWidth,
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  metaValue: {
+    flexShrink: 1,
+    textAlign: 'right',
   },
   viewReportBtn: {
     flexDirection: 'row',
@@ -609,7 +639,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   closeModalBtn: {
     padding: 4,
@@ -617,51 +647,43 @@ const styles = StyleSheet.create({
   reportScrollContent: {},
   reportHeader: {
     alignItems: 'center',
-    borderBottomWidth: 1,
-  },
-  divider: {
-    height: 1,
-    width: '100%',
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   reportMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     width: '100%',
   },
-  infoBox: {
-    borderWidth: 1,
-  },
+  infoBox: {},
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 12,
   },
   tableCard: {
-    borderWidth: 1,
     overflow: 'hidden',
   },
   tableHeaderRow: {
     flexDirection: 'row',
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  thCell: {},
   tableDataRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  flagCol: {
+    width: 50,
+    textAlign: 'center',
   },
   signaturesRow: {
     flexDirection: 'row',
   },
   sigBox: {
     flex: 1,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  sigStatusRow: {
-    flexDirection: 'row',
     alignItems: 'center',
   },
   modalFooter: {
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'flex-end',
   },
@@ -670,7 +692,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   closeFullBtn: {
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

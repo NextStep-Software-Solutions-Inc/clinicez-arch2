@@ -48,6 +48,7 @@ public sealed class FacilitySettingsConfiguration : IEntityTypeConfiguration<Fac
             entity.Property(e => e.CashierMode).HasMaxLength(50).HasDefaultValue("ClinicDesk");
             entity.Property(e => e.PreferredChartLayout).HasMaxLength(50).HasDefaultValue("modal");
             entity.Property(e => e.IsJoinEnabled).HasDefaultValue(true);
+            entity.Property(e => e.IsMembersOnly).HasDefaultValue(false);
             entity.Property(e => e.JoinCode).HasMaxLength(50);
             entity.Property(e => e.JoinCodeExpiresAt);
             entity.Property(e => e.PatientSearchDisplayFieldsJson).HasColumnType("text");
@@ -95,6 +96,8 @@ public sealed class FacilitySettingsConfiguration : IEntityTypeConfiguration<Fac
             entity.Property(e => e.IdleLockMinutes).HasDefaultValue(15);
             entity.Property(e => e.MaxLockedSessionHours).HasDefaultValue(8);
             entity.Property(e => e.AllowStaffPinUnlock).HasDefaultValue(true);
+            entity.Property(e => e.MaxActiveBookingsPerPatient).HasDefaultValue(2);
+            entity.Property(e => e.MaxAdvanceBookingDays).HasDefaultValue(30);
 
             entity.HasIndex(e => new { e.TenantId, e.ClinicId })
                 .IsUnique()

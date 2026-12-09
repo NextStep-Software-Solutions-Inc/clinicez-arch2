@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { joinApiUrl, stripMarkdownSingleLine, type EhrOptionDescriptor } from '@shared/safe';
-import { getPortalApiUrl } from '@/utils/domain';
+import { getPortalApiUrl, MissingEnvironmentVariableError } from '@/utils/domain';
 import { useEhrOptions } from '@/hooks/useEhrOptions';
 import { SelectField } from '@/components/ui/select';
 import { ClinicEzMark } from '@/components/ClinicEzLogo';
@@ -316,6 +316,9 @@ export default function RxVerifyClient({
 
       setSubmitSuccess(true);
     } catch (err: any) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error('[RxVerifyClient] Configuration error:', err.message);
+      }
       setSubmitError(
         err?.message || 'Unable to record prescription fulfillment. Please check network connectivity and try again.'
       );

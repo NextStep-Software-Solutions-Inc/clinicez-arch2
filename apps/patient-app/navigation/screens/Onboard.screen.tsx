@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useScreenLayout } from '../../hooks/useScreenLayout';
 import { useOnboarding } from '../../contexts/OnboardingContext';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
@@ -49,6 +50,7 @@ const slides: Slide[] = [
 export default function OnboardScreen() {
   const { width, height } = useWindowDimensions();
   const { colors, spacing, radii, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const { complete } = useOnboarding();
   const scrollRef = useRef<ScrollView | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -97,7 +99,7 @@ export default function OnboardScreen() {
               style={[
                 styles.content,
                 {
-                  paddingHorizontal: spacing.xl,
+                  paddingHorizontal: layout.horizontalPadding,
                   paddingTop: spacing['5xl'],
                   paddingBottom: spacing['5xl'] * 3,
                 },
@@ -143,7 +145,7 @@ export default function OnboardScreen() {
         style={[
           styles.footer,
           {
-            paddingHorizontal: spacing.xl,
+            paddingHorizontal: layout.horizontalPadding,
             paddingBottom: spacing['3xl'],
             paddingTop: spacing.lg,
           },

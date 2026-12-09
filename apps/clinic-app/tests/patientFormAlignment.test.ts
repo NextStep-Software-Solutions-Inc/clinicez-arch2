@@ -80,6 +80,7 @@ mock.module('../components/ui/Icon', () => ({
 mock.module('../services/apiClient', () => ({
   clinicApiClient: { get: async () => [null, null], post: async () => [null, null] },
   clinicApiUrl: (p: string) => p,
+  clinicApiV1Url: (p: string) => p,
 }));
 
 const { theme } = await import('../constants/theme');

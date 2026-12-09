@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Pressable, Platform } from 'react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemedText from '@ui/ThemedText';
 import NumericKeypad from '@ui/NumericKeypad';
@@ -35,6 +36,7 @@ function PINDots({ filled, shaking }: { filled: number; shaking: boolean }) {
 
 export default function UnlockScreen() {
   const { colors, spacing, sizes } = useAppTheme();
+  const layout = useScreenLayout();
   const { verifyPin, biometricsEnabled, authenticateWithBiometrics } = useAuth();
   const [currentInput, setCurrentInput] = useState('');
   const [error, setError] = useState('');
@@ -103,9 +105,9 @@ export default function UnlockScreen() {
         style={[
           styles.container,
           {
-            maxWidth: sizes.dialogWidth,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.dialog),
             gap: spacing.xl,
-            paddingHorizontal: spacing.xl,
+            paddingHorizontal: layout.horizontalPadding,
           },
         ]}
       >

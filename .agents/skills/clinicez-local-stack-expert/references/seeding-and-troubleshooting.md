@@ -66,7 +66,7 @@ docker exec clinicez-local-pg17 psql -U clinicez_local -d "CLINICEZ-PORTAL_DB" \
 - Inspect captured mail at `http://localhost:8025` or via `./scripts/local-stack.sh mailpit`.
 
 ### Switching to Live Resend (Only When Explicitly Requested by the User)
-1. Ask the user for their Resend API key (`re_...`) if `SMTP_PASSWORD` is blank in `configuration.txt`.
+1. Ask the user for their Resend API key (`re_...`) if `SMTP_PASSWORD` is blank in `~/.config/clinicez/configuration.txt`.
 2. Add `Smtp__Username=resend` and `Smtp__Password=<RESEND_API_KEY>` to `/tmp/clinicez-local-stack/portal-api.local.env` and recreate `clinicez-local-portal-api`.
 3. Update `CLINICEZ-PORTAL_DB` `"SystemSettings"` to `Mailer:SmtpHost=smtp.resend.com`, `Mailer:SmtpPort=587`, `Mailer:SmtpSecurity=StartTls`.
 

@@ -45,6 +45,12 @@ public sealed record PatientConversationDetailDto(
     DateTime? ClosedAtUtc,
     IReadOnlyList<PatientMessageDto> Messages);
 
+public sealed record PaginatedPatientMessagesDto(
+    IReadOnlyList<PatientMessageDto> Items,
+    bool HasMore,
+    long? NextBeforeSeq,
+    Guid? NextBeforeMessageId);
+
 public sealed record PatientMessageDto(
     Guid Id,
     Guid ConversationId,

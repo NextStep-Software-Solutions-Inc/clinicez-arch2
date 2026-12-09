@@ -422,7 +422,7 @@ public class Tier2_AdmissionOverrideBoundaryTests
     }
 
     [Fact]
-    public void F8_B2_SwitchFromPostpaidToExempt_UpdatesStatusToExempt()
+    public void F8_B2_SwitchFromPrepaidToPostpaid_UpdatesPolicyAndKeepsPending()
     {
         var apt = new Appointment
         {
@@ -430,17 +430,17 @@ public class Tier2_AdmissionOverrideBoundaryTests
             TenantId = _tenantId,
             ClinicId = _clinicId,
             PatientId = _patientId,
-            PatientName = "Exempt Switch Patient",
+            PatientName = "Postpaid Switch Patient",
             ScheduledAt = DateTime.UtcNow,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentPolicy = TeleconsultPaymentPolicy.Prepaid,
             PaymentStatus = TeleconsultPaymentStatus.Pending
         };
 
-        var result = PaymentPolicySwitchEngine.SwitchPolicy(apt, "Exempt", new List<Invoice>());
+        var result = PaymentPolicySwitchEngine.SwitchPolicy(apt, "Postpaid", new List<Invoice>());
 
-        result.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        result.UpdatedStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
+        result.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        result.UpdatedStatus.Should().Be(TeleconsultPaymentStatus.Pending);
     }
 
     [Theory]
@@ -482,9 +482,9 @@ public class Tier2_AdmissionOverrideBoundaryTests
             PaymentStatus = TeleconsultPaymentStatus.Pending
         };
 
-        var result = PaymentPolicySwitchEngine.SwitchPolicy(apt, "eXeMpT", new List<Invoice>());
+        var result = PaymentPolicySwitchEngine.SwitchPolicy(apt, "pOsTpAiD", new List<Invoice>());
 
-        result.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
+        result.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
     }
 
     [Fact]

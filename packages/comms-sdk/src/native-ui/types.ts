@@ -110,6 +110,12 @@ export interface AttachmentPreviewModalProps {
   onOpenInNewTab?: (attachment: ThreadAttachment, preview: AttachmentPreviewData) => void | Promise<void>;
   /** Optional native PDF renderer (e.g. react-native-pdf on iOS/Android). */
   renderNativePdf?: (uri: string, fileName: string) => React.ReactNode;
+  /** Optional native zoomable image renderer (e.g. GestureHandler + Reanimated ZoomableImage). */
+  renderNativeImage?: (uri: string, fileName: string) => React.ReactNode;
+  /** Optional custom icon renderer for header Download action. */
+  renderDownloadIcon?: () => React.ReactNode;
+  /** Optional custom icon renderer for header Open in New Tab action. */
+  renderOpenInNewTabIcon?: () => React.ReactNode;
   /** Optional host-provided canonical modal container wrapper. */
   renderContainer?: (params: {
     visible: boolean;
@@ -124,6 +130,8 @@ export interface AttachmentPreviewModalProps {
     onPrepareOpenInNewTab?: () => void;
     children: React.ReactNode;
   }) => React.ReactNode;
+  /** Optional presentation mode override (`auto` adapts via viewport width). */
+  presentation?: 'auto' | 'sheet' | 'dialog';
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
   testID?: string;
@@ -138,6 +146,7 @@ export interface ThreadMessage {
   senderId?: string;
   senderDisplayName: string;
   senderRole?: string;
+  senderAvatarUrl?: string | null;
   contentText: string;
   visibility: 'Public' | 'Internal';
   state: 'Sending' | 'Waiting' | 'Received' | 'NotReceived';
@@ -166,6 +175,12 @@ export interface MessageThreadProps {
   loadAttachmentPreview?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   loadAttachmentThumbnail?: (attachment: ThreadAttachment) => Promise<AttachmentPreviewData>;
   onPickAttachment?: () => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  onPasteFiles?: (files: File[]) => Promise<ThreadAttachment | ThreadAttachment[] | null>;
+  maxAttachments?: number;
+  onAttachmentLimitReached?: (maxAttachments: number) => void;
+  enableEmojiPicker?: boolean;
+  renderEmojiIcon?: (isOpen: boolean) => React.ReactNode;
+  onRemovePendingAttachment?: (attachment: ThreadAttachment) => Promise<void> | void;
   isRecordingVoice?: boolean;
   isUploadingVoice?: boolean;
   recordingDurationSec?: number;
@@ -207,6 +222,10 @@ export interface MessageThreadProps {
     onPress: () => void;
     disabled: boolean;
   }) => React.ReactNode;
+  /** Layout mode for the message composer bar (`floating` overlays scroll content; `docked` fixes flush at bottom). */
+  composerVariant?: 'floating' | 'docked';
+  /** Bottom safe-area padding applied when `composerVariant` is `docked`. */
+  composerBottomInset?: number;
   /** Optional quick-action strip rendered directly above the floating composer box. */
   composerTopSlot?: React.ReactNode;
   /** Optional avatar renderer shown beside incoming messages in the thread. */
@@ -321,13 +340,9 @@ export interface CallWaitingRoomProps {
   patientName: string;
   clinicianName: string;
   scheduledTime: string;
-  paymentPolicy: 'Prepaid' | 'Postpaid' | 'Exempt';
-  paymentStatus: 'Unpaid' | 'Paid' | 'Exempt' | 'Overridden';
-  hasActiveYakapEnlistment?: boolean;
-  isYakapExempt?: boolean;
-  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => Promise<void>;
-  onStaffPaymentOverride?: (reasonNote: string) => Promise<void>;
-  onEmergencyPaymentOverride?: (reason: string) => Promise<void>;
+  paymentPolicy: 'Prepaid' | 'Postpaid';
+  paymentStatus: 'Unpaid' | 'Paid' | 'Overridden';
+  onChangePaymentPolicy?: (policy: 'Prepaid' | 'Postpaid') => Promise<void>;
   isReadyToAdmit: boolean;
   recordingConsentStatus: 'Pending' | 'Approved' | 'Rejected' | 'Disabled';
   onAdmitPatient?: () => Promise<void>;
@@ -343,9 +358,9 @@ export interface CallWaitingRoomProps {
   micBands?: readonly number[];
   /** Optional host-provided canonical segmented slider for Facility Payment Policy. */
   renderPaymentPolicyControl?: (params: {
-    value: 'Prepaid' | 'Postpaid' | 'Exempt';
+    value: 'Prepaid' | 'Postpaid';
     disabled: boolean;
-    onChange: (policy: 'Prepaid' | 'Postpaid' | 'Exempt') => void;
+    onChange: (policy: 'Prepaid' | 'Postpaid') => void;
   }) => React.ReactNode;
   /** Optional host-provided canonical footer actions (Cancel / Leave + Admit / Retry). */
   renderFooterActions?: (params: {
@@ -362,10 +377,13 @@ export interface CallWaitingRoomProps {
     onEnterCall: () => void;
     onRetryVideoServer: () => void;
   }) => React.ReactNode;
-  /** Optional host-provided canonical button for Staff Admission Override. */
-  renderOverrideAction?: (params: { onPress: () => void }) => React.ReactNode;
   renderVideoPreview?: () => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
+  renderOrientationIcon?: (props?: {
+    color?: string;
+    size?: number;
+    orientation?: 'portrait' | 'landscape';
+  }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   hideHeader?: boolean;
   mediaModeLabel?: string;
@@ -437,6 +455,11 @@ export interface CallStageProps {
   renderCustomVideoSurface?: (trackType: 'remote' | 'local') => React.ReactNode;
   renderIcon?: (name: CommsCallIconName, props?: { color?: string; size?: number }) => React.ReactNode;
   renderParticipantsIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
+  renderOrientationIcon?: (props?: {
+    color?: string;
+    size?: number;
+    orientation?: 'portrait' | 'landscape';
+  }) => React.ReactNode;
   renderMirrorIcon?: (props?: { color?: string; size?: number }) => React.ReactNode;
   isParticipantsOpen?: boolean;
   onToggleParticipants?: () => void;
@@ -474,6 +497,13 @@ export interface CallStageProps {
   recordButtonTooltip?: string;
   /** When true, groups secondary layout/video controls (Orientation, Mirror, PiP, Dock, Switch Camera) inside the More menu on all screen sizes to keep the main toolbar uncluttered. */
   groupSecondaryControls?: boolean;
+  /** Optional safe-area insets (e.g. from useSafeAreaInsets) to keep overlays and controls clear of native system bars. */
+  safeAreaInsets?: {
+    top?: number;
+    bottom?: number;
+    left?: number;
+    right?: number;
+  };
   colors?: CommsThemeColors;
   shadows?: CommsThemeShadows;
 }

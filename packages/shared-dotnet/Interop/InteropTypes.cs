@@ -62,6 +62,8 @@ public static class InteropTypes
     // Patient <-> clinic
     /// <summary>Patient-api -> clinic. Payload: <c>AppointmentBookedEvent</c> (scope-filtered).</summary>
     public const string PatientAppointmentBooked = "patient.appointment.booked";
+    /// <summary>Patient-api -> clinic. Payload: <c>AppointmentCancelledEvent</c> (patient-initiated cancellation).</summary>
+    public const string PatientAppointmentCancelled = "patient.appointment.cancelled";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicAppointmentUpdatedEvent</c>.</summary>
     public const string ClinicAppointmentUpdated = "clinic.appointment.updated";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicRecordVerifiedEvent</c>.</summary>
@@ -77,14 +79,30 @@ public static class InteropTypes
     public const string ClinicalImmunizationAdministered = "clinical.immunization.administered";
     /// <summary>Portal -> clinic. Payload: <c>PatientJoinRequestedPayload</c> (public join link registration request with document quarantine).</summary>
     public const string PatientJoinRequested = "patient.join.requested";
+    /// <summary>Portal -> clinic. Queries assigned PatientCode and QueueNumber by join TrackingId. Reply type: <see cref="PatientJoinStatusResponded"/>.</summary>
+    public const string PatientJoinStatusRequested = "patient.join.status.requested";
+    /// <summary>Clinic -> portal. Zero-PHI assignment status for a join request. Payload: <c>PatientJoinStatusRespondedPayload</c>.</summary>
+    public const string PatientJoinStatusResponded = "patient.join.status.responded";
+    /// <summary>Patient-api -> clinic. Payload: <c>PatientClaimReconciledPayload</c> (binds claimed CloudPatientId/ClinicEzId to a clinic's join request patient record).</summary>
+    public const string PatientClaimReconciled = "patient.claim.reconciled";
     /// <summary>Patient-api -> clinic. Payload: <c>PatientLinkRequestedPayload</c> (staff-verified patient-to-clinic chart linkage request).</summary>
     public const string PatientLinkRequested = "patient.link.requested";
     /// <summary>Clinic -> patient-api. Payload: <c>ClinicLinkResolvedPayload</c> (staff approval or rejection of a chart linkage request).</summary>
     public const string ClinicLinkResolved = "clinic.link.resolved";
-    /// <summary>Clinic -> patient-api. Payload: <c>PatientQueueAlertPayload</c> (called to room or approaching turn queue alert).</summary>
+    /// <summary>Clinic -> patient-api. Payload: <c>ClinicPatientCloudUnlinkedPayload</c> (clinic staff unlinked a mobile account from a clinic chart).</summary>
+    public const string ClinicPatientCloudUnlinked = "clinic.patient.cloud-unlinked";
+    /// <summary>Clinic -> patient-api. Payload: <c>PatientQueueAlertPayload</c> (ticket issued, called, approaching, cancelled, no-show, or on-hold queue alert).</summary>
     public const string PatientQueueAlert = "patient.queue.alert";
     /// <summary>Clinic -> patient-api. Payload: <c>PatientAppointmentAlertPayload</c> (appointment lifecycle and reminder push alert).</summary>
     public const string PatientAppointmentAlert = "patient.appointment.alert";
+    /// <summary>Patient-api -> clinic. Queries live clinic capabilities, active services, doctor duty status, and open slots. Reply type: <see cref="ClinicBookingCapabilitiesResponded"/>.</summary>
+    public const string ClinicBookingCapabilitiesRequested = "clinic.booking.capabilities.requested";
+    /// <summary>Clinic -> patient-api. Returns live clinic capabilities, teleconsult support, and available slots. Payload: <c>ClinicBookingCapabilitiesRespondedPayload</c>.</summary>
+    public const string ClinicBookingCapabilitiesResponded = "clinic.booking.capabilities.responded";
+    /// <summary>Patient-api -> clinic. Validates an appointment booking/reschedule against live clinic rules, teleconsult entitlement, and slot availability. Reply type: <see cref="ClinicBookingValidationResponded"/>.</summary>
+    public const string ClinicBookingValidationRequested = "clinic.booking.validation.requested";
+    /// <summary>Clinic -> patient-api. Returns live booking validation result. Payload: <c>ClinicBookingValidationRespondedPayload</c>.</summary>
+    public const string ClinicBookingValidationResponded = "clinic.booking.validation.responded";
 
     // Laboratory
     public const string LabOrderIssued = "lab.order.issued";
@@ -128,8 +146,10 @@ public static class InteropTypes
     /// <summary>Billing -> requesting facility and portal. Payload: <c>BillingInvoiceVoidedPayload</c> (void of an unpaid invoice, or refund of a paid one).</summary>
     public const string BillingInvoiceVoided = "billing.invoice.voided";
 
-    // Notifications (any facility -> portal mail)
+    // Notifications (any facility -> portal mail, and portal -> facility delivery status callback)
     public const string NotificationEmailRequested = "notification.email.requested";
+    /// <summary>Portal -> requesting facility. Payload: <c>NotificationEmailStatusPayload</c> (async delivery result: Sent or Failed).</summary>
+    public const string NotificationEmailStatus = "notification.email.status";
 
     // PhilHealth YAKAP 2.0 Submissions (Portal <-> Clinic request/reply through the hub)
     /// <summary>Portal -> clinic. Payload: <c>YakapSubmissionRequestedPayload</c>. Reply type: <see cref="YakapSubmissionResponded"/>.</summary>

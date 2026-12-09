@@ -244,10 +244,20 @@ public class GetLabResultFileQueryHandler :
 
         var result = await _resultRepo.Query(r => r.LabOrderId == request.OrderId
                                                   && r.Source == ResultSource.ClinicEzLab
+                                                  && r.Verification != VerificationState.Rejected
                                                   && r.StorageKey != null)
             .AsNoTracking()
-            .OrderByDescending(r => r.SubmittedAt)
+            .OrderByDescending(r => r.Verification == VerificationState.Verified)
+            .ThenByDescending(r => r.SubmittedAt)
             .FirstOrDefaultAsync(cancellationToken)
+            ?? await _resultRepo.Query(r => r.LabOrderId == request.OrderId
+                                            && r.Source == ResultSource.ExternalLab
+                                            && r.Verification != VerificationState.Rejected
+                                            && r.StorageKey != null)
+                .AsNoTracking()
+                .OrderByDescending(r => r.Verification == VerificationState.Verified)
+                .ThenByDescending(r => r.SubmittedAt)
+                .FirstOrDefaultAsync(cancellationToken)
             ?? throw new NotFoundException("Official signed PDF report is not yet available for this order.");
 
         return await ReadAsync(result, cancellationToken);

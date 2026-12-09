@@ -138,7 +138,7 @@ describe('Milestone 4 Challenger Empirical Suite — Dashboard.screen.tsx', () =
     });
 
     test('1.4 queue toolbar contains zero legacy toolbar button elements', () => {
-      const match = dashboardContent.match(/<View style=\{styles\.queueActionsRow\}[\s\S]*?<\/View>\s*\n\s*\{showSkeleton/);
+      const match = dashboardContent.match(/<View style=\{styles\.queueActionsRow\}[\s\S]*?<\/View>\s*\n\s*(?:<TourTarget[^>]*>\s*\n\s*)?\{showSkeleton/);
       expect(match).not.toBeNull();
       const wrapBlock = match![0];
       expect(wrapBlock).not.toContain('<Button');

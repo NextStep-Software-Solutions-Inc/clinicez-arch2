@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { AppIcon } from '../ui/Icon';
 import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { LogPatientVitalsRequestDto } from '../../services/api/homeApi';
 
 export interface LogVitalsModalProps {
@@ -28,6 +29,7 @@ function LogVitalsModalComponent({
   onSubmit,
 }: LogVitalsModalProps) {
   const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { isWorkstation } = useBreakpoint();
 
   const [heartRate, setHeartRate] = useState('');
   const [systolic, setSystolic] = useState('');
@@ -45,11 +47,16 @@ function LogVitalsModalComponent({
     const glu = glucose.trim() ? Number.parseFloat(glucose.trim()) : null;
     const sh = sleepHours.trim() ? Number.parseInt(sleepHours.trim(), 10) : 0;
     const sm = sleepMinutes.trim() ? Number.parseInt(sleepMinutes.trim(), 10) : 0;
-    const totalSleep =
-      sleepHours.trim() || sleepMinutes.trim() ? Math.max(0, sh * 60 + sm) : null;
+    const hasSleepInput = Boolean(sleepHours.trim() || sleepMinutes.trim());
+    const totalSleep = hasSleepInput ? sh * 60 + sm : null;
 
     if (hr == null && sys == null && dia == null && glu == null && totalSleep == null) {
-      setValidationError('Enter at least one vital sign reading to save.');
+      setValidationError('Enter at least one health reading to save.');
+      return;
+    }
+
+    if (hr != null && (Number.isNaN(hr) || hr < 30 || hr > 250)) {
+      setValidationError('Heart rate should be between 30 and 250 bpm.');
       return;
     }
 
@@ -58,37 +65,69 @@ function LogVitalsModalComponent({
       return;
     }
 
-    await onSubmit({
-      heartRateBpm: hr && !Number.isNaN(hr) ? hr : null,
-      systolicBp: sys && !Number.isNaN(sys) ? sys : null,
-      diastolicBp: dia && !Number.isNaN(dia) ? dia : null,
-      fastingBloodGlucoseMgDl: glu && !Number.isNaN(glu) ? glu : null,
-      sleepDurationMinutes: totalSleep && !Number.isNaN(totalSleep) ? totalSleep : null,
-      deepSleepMinutes:
-        totalSleep && !Number.isNaN(totalSleep) ? Math.round(totalSleep * 0.28) : null,
-      source: Platform.OS === 'ios' ? 'Apple Health' : 'Manual Log',
-    });
+    if (sys != null && dia != null) {
+      if (Number.isNaN(sys) || Number.isNaN(dia) || sys < 60 || sys > 260 || dia < 30 || dia > 160) {
+        setValidationError('Enter a valid blood pressure reading (60–260 / 30–160 mmHg).');
+        return;
+      }
+      if (dia >= sys) {
+        setValidationError('Systolic pressure should be higher than Diastolic pressure.');
+        return;
+      }
+    }
 
-    setHeartRate('');
-    setSystolic('');
-    setDiastolic('');
-    setGlucose('');
-    setSleepHours('');
-    setSleepMinutes('');
+    if (glu != null && (Number.isNaN(glu) || glu < 20 || glu > 600)) {
+      setValidationError('Fasting blood glucose should be between 20 and 600 mg/dL.');
+      return;
+    }
+
+    if (totalSleep != null && (Number.isNaN(totalSleep) || totalSleep < 1 || totalSleep > 1440)) {
+      setValidationError('Sleep duration should be between 1 minute and 24 hours.');
+      return;
+    }
+
+    try {
+      await onSubmit({
+        heartRateBpm: hr,
+        systolicBp: sys,
+        diastolicBp: dia,
+        fastingBloodGlucoseMgDl: glu,
+        sleepDurationMinutes: totalSleep,
+        deepSleepMinutes: null,
+        source: 'Manual Log',
+      });
+
+      setHeartRate('');
+      setSystolic('');
+      setDiastolic('');
+      setGlucose('');
+      setSleepHours('');
+      setSleepMinutes('');
+    } catch {
+      setValidationError('Could not save readings right now. Please try again.');
+    }
   };
 
   return (
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
+      animationType={isWorkstation ? 'fade' : 'slide'}
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.backdrop, { backgroundColor: colors.backdropScrim }]}
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.backdropScrim,
+            justifyContent: isWorkstation ? 'center' : 'flex-end',
+            paddingHorizontal: isWorkstation ? spacing.lg : 0,
+            paddingVertical: isWorkstation ? spacing.lg : 0,
+          },
+        ]}
       >
-        <Pressable style={styles.dismissArea} onPress={onClose} />
+        {!isWorkstation ? <Pressable style={styles.dismissArea} onPress={onClose} /> : null}
 
         <View
           style={[
@@ -96,6 +135,7 @@ function LogVitalsModalComponent({
             elevation.floatingBanner,
             {
               backgroundColor: colors.surface,
+              borderRadius: isWorkstation ? radii.xl : undefined,
               borderTopLeftRadius: radii.xxl,
               borderTopRightRadius: radii.xxl,
               padding: spacing.lg,
@@ -104,19 +144,19 @@ function LogVitalsModalComponent({
           ]}
         >
           <View style={styles.sheetHeader}>
-            <View style={{ gap: spacing.xxs }}>
+            <View style={styles.headerCopy}>
               <Text style={[typography.headlineSm, { color: colors.navyText }]}>
-                Log Vital Telemetry
+                Log Vital Signs
               </Text>
               <Text style={[typography.bodySm, { color: colors.mutedText }]}>
-                Record today&apos;s readings directly to your health record
+                Add today&apos;s numbers to your health record
               </Text>
             </View>
 
             <Pressable
               onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel="Close vitals modal"
+              accessibilityLabel="Close readings modal"
               hitSlop={8}
               style={[
                 styles.closeBtn,
@@ -136,7 +176,7 @@ function LogVitalsModalComponent({
           >
             <View style={{ gap: spacing.xs }}>
               <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                Resting Heart Rate (bpm)
+                Heart Rate (bpm)
               </Text>
               <TextInput
                 value={heartRate}
@@ -160,7 +200,7 @@ function LogVitalsModalComponent({
 
             <View style={{ gap: spacing.xs }}>
               <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                Blood Pressure (Systolic / Diastolic mmHg)
+                Blood Pressure (Systolic / Diastolic, mmHg)
               </Text>
               <View style={[styles.twoCol, { gap: spacing.sm }]}>
                 <TextInput
@@ -230,7 +270,7 @@ function LogVitalsModalComponent({
 
             <View style={{ gap: spacing.xs }}>
               <Text style={[typography.labelMd, { color: colors.navyText }]}>
-                Sleep Duration (Hours & Minutes)
+                Sleep (Hours & Minutes)
               </Text>
               <View style={[styles.twoCol, { gap: spacing.sm }]}>
                 <TextInput
@@ -284,7 +324,7 @@ function LogVitalsModalComponent({
               onPress={handleSave}
               disabled={isSubmitting}
               accessibilityRole="button"
-              accessibilityLabel="Save Vital Readings"
+              accessibilityLabel="Save Readings"
               style={({ pressed }) => [
                 styles.saveBtn,
                 {
@@ -296,7 +336,7 @@ function LogVitalsModalComponent({
               ]}
             >
               <Text style={[typography.labelLg, { color: colors.onPrimary }]}>
-                {isSubmitting ? 'Saving Readings...' : 'Save Readings'}
+                {isSubmitting ? 'Saving...' : 'Save Readings'}
               </Text>
             </Pressable>
           </ScrollView>
@@ -309,14 +349,13 @@ function LogVitalsModalComponent({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    justifyContent: 'flex-end',
   },
   dismissArea: {
     flex: 1,
   },
   sheet: {
     width: '100%',
-    maxWidth: 560,
+    maxWidth: 520,
     alignSelf: 'center',
     maxHeight: '88%',
   },
@@ -324,6 +363,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
+  },
+  headerCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   closeBtn: {
     width: 34,
@@ -336,14 +380,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   input: {
-    minHeight: 48,
+    minHeight: 46,
     borderWidth: 1,
   },
   flexInput: {
     flex: 1,
   },
   saveBtn: {
-    minHeight: 48,
+    minHeight: 46,
     alignItems: 'center',
     justifyContent: 'center',
   },

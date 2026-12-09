@@ -3,6 +3,7 @@ import { ScrollView } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useAppTheme } from '../../../contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../../hooks/useScreenLayout';
 import { SettingsRow, SettingsSection } from '@ui/SettingsItem';
 import { dialog } from '@utils/dialog';
 
@@ -18,7 +19,8 @@ type LockTimeoutValue = (typeof LOCK_TIMEOUT_OPTIONS)[number]['value'];
 
 export default function SecuritySettingsScreenWeb() {
   const navigation = useNavigation<any>();
-  const { colors, spacing, sizes } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
   const { hasPIN, lockTimeout, setLockTimeout, lock } = useAuth();
 
   const handleLockNow = () => {
@@ -44,8 +46,10 @@ export default function SecuritySettingsScreenWeb() {
     return (
       <ScrollView
         contentContainerStyle={{
-          padding: spacing.xl,
-          maxWidth: sizes.formMaxWidth,
+          paddingHorizontal: layout.horizontalPadding,
+          paddingTop: layout.pageTopPadding,
+          paddingBottom: layout.pageBottomPadding,
+          maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
           alignSelf: 'center',
           width: '100%',
         }}
@@ -69,8 +73,10 @@ export default function SecuritySettingsScreenWeb() {
   return (
     <ScrollView
       contentContainerStyle={{
-        padding: spacing.xl,
-        maxWidth: sizes.formMaxWidth,
+        paddingHorizontal: layout.horizontalPadding,
+        paddingTop: layout.pageTopPadding,
+        paddingBottom: layout.pageBottomPadding,
+        maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
         alignSelf: 'center',
         width: '100%',
       }}

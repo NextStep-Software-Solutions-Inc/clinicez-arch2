@@ -13,9 +13,18 @@ import { bookingDrafts } from '@db/schema/bookingDrafts';
 import { clinics } from '@db/schema/clinics';
 // No mock imports
 import { getClinicDetailOnline, listClinics } from '../discovery/discoveryService';
-import { fetchAppointmentsLive } from '../api/appointmentsApi';
+import {
+    fetchAppointmentsLive,
+    fetchAvailableSlotsLive,
+    rescheduleAppointmentLive,
+    cancelAppointmentLive,
+    checkInAppointmentLive,
+} from '../api/appointmentsApi';
 import type { RemoteAppointment } from '../api/appointmentsApi';
+import { safeRun } from '@shared/safe';
 import { localAppointmentStatus } from './statusMap';
+import { getManilaTimeParts } from './slotUtils';
+import { isConcreteProviderName } from '../../components/appointments/prepGuideModel';
 import type {
     AppointmentItem,
     AvailableSlotsResponse,
@@ -31,12 +40,83 @@ export interface FetchAppointmentsResult {
 
 // ── Local booking helpers (bookingDrafts with status='ready') ────────────────
 
+const LEGACY_MATCH_WINDOW_MS = 60_000;
+
+function pad2(n: number): string {
+    return String(n).padStart(2, '0');
+}
+
+function normalizeId(value: string | null | undefined): string {
+    return (value ?? '').trim().toLowerCase();
+}
+
+/**
+ * Parses a clinic-local (Asia/Manila, UTC+8) preferredDate + preferredTime pair into an ISO-8601 UTC string.
+ * Supports 24-hour ("11:00", "9:30", "11:00:00") and 12-hour ("11:00 AM", "2:30 PM") wall-clock strings.
+ */
+export function parseManilaDraftScheduledAt(
+    preferredDate: string | null | undefined,
+    preferredTime: string | null | undefined,
+): string {
+    const rawDate = (preferredDate ?? '').trim().slice(0, 10);
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getManilaTimeParts().dateStr;
+
+    let hour = 9;
+    let minute = 0;
+    const rawTime = (preferredTime ?? '').trim();
+    if (rawTime) {
+        const amPmMatch = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(rawTime);
+        if (amPmMatch) {
+            let parsedHour = parseInt(amPmMatch[1], 10);
+            const parsedMinute = parseInt(amPmMatch[2], 10);
+            const meridiem = amPmMatch[3].toUpperCase();
+            if (parsedHour >= 1 && parsedHour <= 12 && parsedMinute >= 0 && parsedMinute <= 59) {
+                if (meridiem === 'AM') {
+                    if (parsedHour === 12) parsedHour = 0;
+                } else if (parsedHour !== 12) {
+                    parsedHour += 12;
+                }
+                hour = parsedHour;
+                minute = parsedMinute;
+            }
+        } else {
+            const h24Match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(rawTime);
+            if (h24Match) {
+                const parsedHour = parseInt(h24Match[1], 10);
+                const parsedMinute = parseInt(h24Match[2], 10);
+                if (parsedHour >= 0 && parsedHour <= 23 && parsedMinute >= 0 && parsedMinute <= 59) {
+                    hour = parsedHour;
+                    minute = parsedMinute;
+                }
+            }
+        }
+    }
+
+    const [result, error] = safeRun(() => new Date(`${dateStr}T${pad2(hour)}:${pad2(minute)}:00+08:00`));
+    if (error || result === null || Number.isNaN(result.getTime())) {
+        return new Date().toISOString();
+    }
+    return result.toISOString();
+}
+
+/**
+ * Extracts a selected provider's name from structured draft notes ("Provider: Dr. ...")
+ * as a backwards-compatible fallback for rows saved before provider_name column existed.
+ */
+export function extractProviderNameFromDraftNotes(notes: string | null | undefined): string | null {
+    if (!notes) return null;
+    const stripped = notes.replace(/^\[\[service:[^\]]+\]\]\n?/, '');
+    const match = /^Provider:\s*(.+)$/im.exec(stripped);
+    const candidate = match?.[1]?.trim() ?? '';
+    return candidate.length > 0 ? candidate : null;
+}
+
 /**
  * Converts a confirmed local booking (bookingDrafts row with status='ready')
  * into an AppointmentItem so it can be displayed in the Appointments screen
  * before the server has synced it.
  */
-function localBookingToAppointmentItem(
+export function localBookingToAppointmentItem(
     draft: typeof bookingDrafts.$inferSelect,
     clinic: typeof clinics.$inferSelect | undefined,
 ): AppointmentItem {
@@ -47,16 +127,18 @@ function localBookingToAppointmentItem(
     // Strip metadata prefix from notes for display
     const cleanNotes = draft.notes?.replace(/^\[\[service:[^\]]+\]\]\n?/, '').trim() || null;
 
-    const dateStr = draft.preferredDate ?? new Date().toISOString().slice(0, 10);
-    const timeStr = draft.preferredTime ?? '09:00';
-    const scheduledAt = (() => {
-        const [result, error] = safeRun(() => new Date(`${dateStr}T${timeStr}:00`))
-        if (error || result === null) return new Date().toISOString();
-        return result.toISOString();
-    })();
+    const scheduledAt = parseManilaDraftScheduledAt(draft.preferredDate, draft.preferredTime);
+
+    const resolvedProviderName =
+        draft.providerName?.trim() ||
+        extractProviderNameFromDraftNotes(draft.notes) ||
+        'To be assigned';
+    const resolvedProviderId = draft.providerId?.trim() || 'local-pending';
+    const hasSelectedProvider = isConcreteProviderName(resolvedProviderName);
 
     return {
         id: draft.id,
+        draftId: draft.id,
         patientId: draft.patientId,
         clinic: {
             id: draft.clinicId,
@@ -67,11 +149,13 @@ function localBookingToAppointmentItem(
             phoneNumber: null,
         },
         provider: {
-            id: 'local-pending',
-            name: 'To be assigned',
+            id: resolvedProviderId,
+            name: resolvedProviderName,
             specialty: '',
             avatarUrl: null,
-            bio: 'The clinic will assign a provider once the appointment is confirmed.',
+            bio: hasSelectedProvider
+                ? ''
+                : 'The clinic will assign a provider once the appointment is confirmed.',
             credentials: [],
             affiliatedClinics: [],
             rating: 0,
@@ -79,6 +163,7 @@ function localBookingToAppointmentItem(
         serviceType: serviceName,
         scheduledAt,
         durationMinutes: 30,
+        isTimeSlotUnassigned: !draft.preferredTime?.trim(),
         status: 'pending',
         notes: cleanNotes,
         attachedDocuments: [],
@@ -93,12 +178,13 @@ function localBookingToAppointmentItem(
 function remoteToLocalItem(remote: RemoteAppointment, patientId = ''): AppointmentItem {
     return {
         id: remote.id,
+        draftId: remote.draftId ?? null,
         patientId,
         clinic: {
             id: remote.clinicId,
             name: remote.clinicName,
-            address: '',
-            logoUrl: null,
+            address: remote.clinicAddress ?? '',
+            logoUrl: remote.clinicLogoUrl ?? null,
             coverImageUrl: null,
             phoneNumber: '',
         },
@@ -115,6 +201,8 @@ function remoteToLocalItem(remote: RemoteAppointment, patientId = ''): Appointme
         serviceType: remote.serviceType ?? 'Consultation',
         scheduledAt: remote.scheduledAt,
         durationMinutes: remote.durationMinutes,
+        isTimeSlotUnassigned: Boolean(remote.isTimeSlotUnassigned),
+        checkedInAt: remote.checkedInAt ?? null,
         status: localAppointmentStatus(remote.status),
         notes: remote.notes ?? null,
         subject: remote.subject ?? null,
@@ -170,18 +258,122 @@ async function loadLocalBookings(
 }
 
 /**
- * Merges local confirmed bookings with server/cache items.
- * Local items take precedence when IDs match (shouldn't happen in practice
- * since local IDs are UUIDs and server IDs are server-assigned).
+ * Identifies local booking draft IDs that are already represented by a synced remote appointment.
+ *
+ * Pass 1 (authoritative): exact case-insensitive match on remote.id === local.id OR remote.draftId === local.id.
+ *   This also reconciles pre-existing stuck local drafts whose remote appointments had the legacy +8h offset.
+ * Pass 2 (legacy fallback): only for remote appointments without a draftId, performs a strict 1-to-1 match on
+ *   same clinicId + scheduledAt within 60 seconds (+ compatible concrete provider name when both are present).
+ */
+export function findMatchedLocalBookingIds(
+    local: AppointmentItem[],
+    remote: AppointmentItem[],
+): Set<string> {
+    const matchedLocalIds = new Set<string>();
+    const claimedRemoteIndexes = new Set<number>();
+
+    const remoteIndexById = new Map<string, number>();
+    const remoteIndexByDraftId = new Map<string, number>();
+
+    remote.forEach((item, index) => {
+        const idKey = normalizeId(item.id);
+        if (idKey && !remoteIndexById.has(idKey)) {
+            remoteIndexById.set(idKey, index);
+        }
+        const draftKey = normalizeId(item.draftId);
+        if (draftKey && !remoteIndexByDraftId.has(draftKey)) {
+            remoteIndexByDraftId.set(draftKey, index);
+        }
+    });
+
+    // Pass 1: Authoritative id / draftId reconciliation
+    for (const localItem of local) {
+        const localKey = normalizeId(localItem.id);
+        if (!localKey) continue;
+
+        const matchedIdx = remoteIndexById.get(localKey) ?? remoteIndexByDraftId.get(localKey);
+        if (matchedIdx !== undefined) {
+            matchedLocalIds.add(localItem.id);
+            claimedRemoteIndexes.add(matchedIdx);
+        }
+    }
+
+    // Pass 2: Legacy fallback when remote appointment lacks draftId
+    for (const localItem of local) {
+        if (matchedLocalIds.has(localItem.id)) continue;
+
+        const localClinicKey = normalizeId(localItem.clinic.id);
+        const localMs = Date.parse(localItem.scheduledAt);
+        if (!localClinicKey || !Number.isFinite(localMs)) continue;
+
+        const localProviderConcrete = isConcreteProviderName(localItem.provider.name)
+            ? localItem.provider.name.trim().toLowerCase()
+            : null;
+
+        const matchedIdx = remote.findIndex((remoteItem, idx) => {
+            if (claimedRemoteIndexes.has(idx)) return false;
+            if (normalizeId(remoteItem.draftId)) return false;
+            if (normalizeId(remoteItem.clinic.id) !== localClinicKey) return false;
+
+            const remoteMs = Date.parse(remoteItem.scheduledAt);
+            if (!Number.isFinite(remoteMs) || Math.abs(remoteMs - localMs) > LEGACY_MATCH_WINDOW_MS) {
+                return false;
+            }
+
+            if (localProviderConcrete && isConcreteProviderName(remoteItem.provider.name)) {
+                return remoteItem.provider.name.trim().toLowerCase() === localProviderConcrete;
+            }
+            return true;
+        });
+
+        if (matchedIdx !== -1) {
+            matchedLocalIds.add(localItem.id);
+            claimedRemoteIndexes.add(matchedIdx);
+        }
+    }
+
+    return matchedLocalIds;
+}
+
+/**
+ * Merges unsynced local confirmed bookings with server/cache items.
+ * Remote/synced appointments always take precedence over matched local drafts.
  * Result is sorted newest scheduledAt first.
  */
-function mergeWithLocalBookings(
+export function mergeWithLocalBookings(
     local: AppointmentItem[],
     remote: AppointmentItem[],
 ): AppointmentItem[] {
-    const localIds = new Set(local.map(a => a.id));
-    const merged = [...local, ...remote.filter(a => !localIds.has(a.id))];
-    return merged.sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt));
+    const matchedLocalIds = findMatchedLocalBookingIds(local, remote);
+    const pendingUnmatchedLocal = local.filter((a) => !matchedLocalIds.has(a.id));
+    const merged = [...remote, ...pendingUnmatchedLocal];
+    return merged.sort((a, b) => {
+        const msA = Date.parse(a.scheduledAt);
+        const msB = Date.parse(b.scheduledAt);
+        if (Number.isFinite(msA) && Number.isFinite(msB) && msA !== msB) {
+            return msB - msA;
+        }
+        return b.scheduledAt.localeCompare(a.scheduledAt);
+    });
+}
+
+async function pruneSyncedLocalBookings(
+    db: ExpoSQLiteDatabase<any>,
+    patientId: string,
+    matchedLocalIds: Set<string>,
+): Promise<void> {
+    if (matchedLocalIds.size === 0) return;
+    try {
+        await db
+            .delete(bookingDrafts)
+            .where(and(
+                eq(bookingDrafts.patientId, patientId),
+                eq(bookingDrafts.status, 'ready'),
+                inArray(bookingDrafts.id, [...matchedLocalIds]),
+            ));
+    } catch (err) {
+        console.warn('[appointmentsService] Failed to prune synced local booking drafts:', err);
+    }
 }
 
 // ── Cache helpers ─────────────────────────────────────────────────────────────
@@ -276,13 +468,35 @@ export async function fetchAppointments(
 
     try {
         const res = await fetchAppointmentsLive(getToken, patientId);
-        const apiItems = res.items.map((item) => remoteToLocalItem(item, patientId));
+        const rawItems = res.items.map((item) => remoteToLocalItem(item, patientId));
+        const clinicIds = [...new Set(rawItems.map((i) => i.clinic.id).filter(Boolean))];
+        const cachedClinicRows =
+            clinicIds.length > 0
+                ? await db.select().from(clinics).where(inArray(clinics.id, clinicIds))
+                : [];
+        const clinicById = new Map(cachedClinicRows.map((c) => [c.id, c]));
+        const apiItems = rawItems.map((item) => {
+            const cachedClinic = clinicById.get(item.clinic.id);
+            if (!cachedClinic) return item;
+            return {
+                ...item,
+                clinic: {
+                    ...item.clinic,
+                    address: item.clinic.address || cachedClinic.address || '',
+                    logoUrl: item.clinic.logoUrl ?? cachedClinic.logoUrl ?? null,
+                    coverImageUrl: item.clinic.coverImageUrl ?? cachedClinic.coverImageUrl ?? null,
+                },
+            };
+        });
 
         apiItems.sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime());
 
         await persistToCache(db, patientId, apiItems);
+        const matchedLocalIds = findMatchedLocalBookingIds(localBookings, apiItems);
+        await pruneSyncedLocalBookings(db, patientId, matchedLocalIds);
+        const remainingLocal = localBookings.filter((a) => !matchedLocalIds.has(a.id));
         return {
-            items: mergeWithLocalBookings(localBookings, apiItems),
+            items: mergeWithLocalBookings(remainingLocal, apiItems),
             isFromCache: false,
             cachedAt: new Date().toISOString(),
         };
@@ -336,7 +550,42 @@ export async function getAppointmentDetail(
         .from(appointments)
         .where(eq(appointments.id, appointmentId));
 
-    if (rows.length > 0) return rowToItem(rows[0]);
+    if (rows.length > 0) {
+        const item = rowToItem(rows[0]);
+        if (item.clinic.id && (!item.clinic.address || !item.clinic.logoUrl)) {
+            const clinicRows = await db.select().from(clinics).where(eq(clinics.id, item.clinic.id));
+            const cachedClinic = clinicRows[0];
+            if (cachedClinic) {
+                return {
+                    ...item,
+                    clinic: {
+                        ...item.clinic,
+                        address: item.clinic.address || cachedClinic.address || '',
+                        logoUrl: item.clinic.logoUrl ?? cachedClinic.logoUrl ?? null,
+                        coverImageUrl: item.clinic.coverImageUrl ?? cachedClinic.coverImageUrl ?? null,
+                    },
+                };
+            }
+        }
+        return item;
+    }
+
+    // 1b. If caller holds a draftId (e.g. tapped a pending card or deep-link after sync pruned the draft),
+    //     resolve the synced appointment whose rawJson carries that draftId.
+    const normalizedId = normalizeId(appointmentId);
+    if (normalizedId) {
+        const cachedRows = await db.select().from(appointments);
+        for (const cachedRow of cachedRows) {
+            try {
+                const parsed = rowToItem(cachedRow);
+                if (normalizeId(parsed.draftId) === normalizedId) {
+                    return parsed;
+                }
+            } catch {
+                // Ignore malformed cached rawJson
+            }
+        }
+    }
 
     // 2. Fall back to locally-confirmed bookings not yet synced to server
     const draftRows = await db
@@ -370,6 +619,7 @@ export async function rescheduleAppointment(
     db: ExpoSQLiteDatabase<any>,
     getToken?: () => Promise<string | null>,
     patientId?: string,
+    isTimeSlotUnassigned = false,
 ): Promise<AppointmentItem | null> {
     const network = await NetInfo.fetch();
     if (!network.isConnected) {
@@ -397,6 +647,7 @@ export async function rescheduleAppointment(
             appointmentId,
             newScheduledAt,
             reason.trim(),
+            isTimeSlotUnassigned,
         );
     }
 
@@ -413,6 +664,7 @@ export async function rescheduleAppointment(
         ...existing,
         patientId: resolvedPatientId || existing.patientId,
         scheduledAt: newScheduledAt,
+        isTimeSlotUnassigned,
         status: 'pending',
         notes: updatedNotes,
         cachedAt: now,
@@ -431,14 +683,17 @@ export async function rescheduleAppointment(
         .where(eq(appointments.id, appointmentId));
 
     // 2. Also update bookingDrafts for locally-confirmed bookings that
-    //    haven't synced yet (their id matches appointmentId in that table)
-    const dateStr = newScheduledAt.slice(0, 10);       // YYYY-MM-DD
-    const timeStr = newScheduledAt.slice(11, 16);       // HH:mm
+    //    haven't synced yet (their id matches appointmentId in that table).
+    //    Store preferredDate/preferredTime in clinic Asia/Manila wall-clock time.
+    const parsedNewDate = new Date(newScheduledAt);
+    const manilaParts = Number.isNaN(parsedNewDate.getTime())
+        ? { dateStr: newScheduledAt.slice(0, 10), timeStr: newScheduledAt.slice(11, 16) }
+        : getManilaTimeParts(parsedNewDate);
     await db
         .update(bookingDrafts)
         .set({
-            preferredDate: dateStr,
-            preferredTime: timeStr,
+            preferredDate: manilaParts.dateStr,
+            preferredTime: isTimeSlotUnassigned ? '' : manilaParts.timeStr,
             notes: (() => {
                 // Preserve the [[service:...]] metadata prefix if present
                 const raw = existing.notes ?? '';
@@ -456,14 +711,6 @@ export async function rescheduleAppointment(
 
     return updated;
 }
-
-import {
-    fetchAvailableSlotsLive,
-    rescheduleAppointmentLive,
-    cancelAppointmentLive,
-    checkInAppointmentLive,
-} from '../api/appointmentsApi';
-import { safeRun } from '@shared/safe';
 
 /**
  * Cancels an appointment online and updates local SQLite cache.
@@ -564,6 +811,7 @@ export async function checkInAppointment(
                 const updated: AppointmentItem = {
                     ...existing,
                     status: 'confirmed',
+                    checkedInAt: res.checkedInAt ?? now,
                     cachedAt: now,
                 };
                 await db
@@ -607,8 +855,9 @@ export async function fetchAvailableSlots(
     date: string,
     getToken: () => Promise<string | null>,
     forPatientId?: string,
+    signal?: AbortSignal,
 ): Promise<AvailableSlotsResponse> {
-    const live = await fetchAvailableSlotsLive(getToken, clinicId, providerId, date, forPatientId);
+    const live = await fetchAvailableSlotsLive(getToken, clinicId, providerId, date, forPatientId, signal);
     return live as AvailableSlotsResponse;
 }
 

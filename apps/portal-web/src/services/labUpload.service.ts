@@ -1,5 +1,5 @@
 import axios from "axios";
-import { apiBaseUrl } from "@/transport/apiClient";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 /** Default of `LabUploads:MaxFileBytes` in portal-api; override with NEXT_PUBLIC_LAB_UPLOAD_MAX_BYTES when the API's limit differs. */
 const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -28,8 +28,9 @@ export type LabUploadOutcome =
 export const labUploadService = {
   /** Queries portal-api to validate whether the upload token is active, valid, and issued for laboratory results. */
   getLabUploadInfo: async (token: string): Promise<LabUploadInfo> => {
+    const portalApiUrl = getPortalApiUrl();
     const res = await axios.get<{ succeeded?: boolean; data?: LabUploadInfo; message?: string } & LabUploadInfo>(
-      `${apiBaseUrl}/public/lab-uploads/${encodeURIComponent(token)}/info`
+      `${portalApiUrl}/public/lab-uploads/${encodeURIComponent(token)}/info`
     );
     const body = res.data;
     if (body.succeeded === false) {
@@ -45,7 +46,8 @@ export const labUploadService = {
     if (labName.trim()) form.append("labName", labName.trim());
 
     try {
-      const res = await axios.post<{ message?: string }>(`${apiBaseUrl}/public/lab-uploads/${encodeURIComponent(token)}`, form, {
+      const portalApiUrl = getPortalApiUrl();
+      const res = await axios.post<{ message?: string }>(`${portalApiUrl}/public/lab-uploads/${encodeURIComponent(token)}`, form, {
         validateStatus: () => true,
         onUploadProgress: (event) => {
           if (event.total && onProgress) onProgress(Math.round((event.loaded * 100) / event.total));
@@ -58,7 +60,11 @@ export const labUploadService = {
       if (res.status === 400 || res.status === 404) return { kind: "invalid", message: res.data?.message || "Invalid or unrecognized laboratory upload token." };
       if (res.status === 429) return { kind: "rate_limited" };
       return { kind: "failed" };
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[labUploadService] Configuration error:", err.message);
+        return { kind: "invalid", message: err.message };
+      }
       return { kind: "failed" };
     }
   },

@@ -62,8 +62,10 @@ public class AppointmentBookedHandlerTests
         appt.PatientId.Should().Be(patientId);
         appt.Status.Should().Be(AppointmentStatus.Confirmed);
         appt.Reason.Should().Be("Follow-up consultation");
-        appt.ScheduledAt.Hour.Should().Be(10);
-        appt.ScheduledAt.Minute.Should().Be(30);
+        // 10:30 Asia/Manila (UTC+8) -> 02:30 UTC
+        appt.ScheduledAt.Should().Be(new DateTime(2026, 9, 25, 2, 30, 0, DateTimeKind.Utc));
+        appt.ScheduledAt.Kind.Should().Be(DateTimeKind.Utc);
+        appt.EndTimeUtc.Should().Be(new DateTime(2026, 9, 25, 3, 0, 0, DateTimeKind.Utc));
     }
 
     [Fact]
@@ -605,5 +607,131 @@ public class AppointmentBookedHandlerTests
         var update = InteropEnvelope.FromJson(outbox.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>();
         update.Appointments[0].Provider.Name.Should().Be("Dr. Justine Mae Tabasan");
         update.Appointments[0].Provider.AvatarUrl.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(2026, 12, 5, "10:00", 2026, 12, 5, 2, 0)]
+    [InlineData(2026, 12, 5, "11:00", 2026, 12, 5, 3, 0)]
+    [InlineData(2026, 12, 5, "11:00 AM", 2026, 12, 5, 3, 0)]
+    [InlineData(2026, 12, 5, "07:30", 2026, 12, 4, 23, 30)] // Early morning rolls back UTC calendar day
+    [InlineData(2026, 12, 5, null, 2026, 12, 5, 1, 0)]      // Default 09:00 Asia/Manila -> 01:00 UTC
+    public async Task Handle_InitialBooking_ConvertsManilaWallClockToUtcAndEmitsUtcSnapshot(
+        int prefYear, int prefMonth, int prefDay, string? prefTime,
+        int expYear, int expMonth, int expDay, int expHour, int expMinute)
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+        var draftId = Guid.NewGuid();
+
+        var booked = new AppointmentBookedEvent
+        {
+            DraftId = draftId,
+            PatientId = Guid.NewGuid(),
+            ClinicId = clinicId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(prefYear, prefMonth, prefDay),
+            PreferredTime = prefTime,
+            Reason = "General Consultation"
+        };
+
+        await CreateHandler(db).HandleAsync(booked, Delivered(booked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var expectedUtc = new DateTime(expYear, expMonth, expDay, expHour, expMinute, 0, DateTimeKind.Utc);
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync(a => a.DraftId == draftId);
+        appt.ScheduledAt.Should().Be(expectedUtc);
+        appt.ScheduledAt.Kind.Should().Be(DateTimeKind.Utc);
+        appt.EndTimeUtc.Should().Be(expectedUtc.AddMinutes(30));
+
+        var outbox = await db.InteropOutbox.SingleAsync(o => o.Type == InteropTypes.ClinicAppointmentUpdated);
+        var update = InteropEnvelope.FromJson(outbox.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>();
+        var snapshot = update.Appointments.Should().ContainSingle().Subject;
+        snapshot.DraftId.Should().Be(draftId);
+        DateTime.Parse(snapshot.ScheduledAt, null, System.Globalization.DateTimeStyles.RoundtripKind)
+            .Should().Be(expectedUtc);
+    }
+
+    [Fact]
+    public async Task Handle_InitialBooking_UsesFacilityTimeZoneOverrideWhenConfigured()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Tokyo Clinic");
+        var settings = await db.Settings.IgnoreQueryFilters().SingleAsync(s => s.ClinicId == clinicId);
+        settings.TimeZoneId = "Asia/Tokyo"; // UTC+9
+        await db.SaveChangesAsync();
+
+        var draftId = Guid.NewGuid();
+        var booked = new AppointmentBookedEvent
+        {
+            DraftId = draftId,
+            PatientId = Guid.NewGuid(),
+            ClinicId = clinicId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 5),
+            PreferredTime = "11:00"
+        };
+
+        await CreateHandler(db).HandleAsync(booked, Delivered(booked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync(a => a.DraftId == draftId);
+        // 11:00 Asia/Tokyo (UTC+9) -> 02:00 UTC
+        appt.ScheduledAt.Should().Be(new DateTime(2026, 12, 5, 2, 0, 0, DateTimeKind.Utc));
+        appt.ScheduledAt.Kind.Should().Be(DateTimeKind.Utc);
+    }
+
+    [Fact]
+    public async Task Handle_RescheduleBooking_ConvertsManilaWallClockToUtcAndUpdatesEndTimeUtc()
+    {
+        using var db = MessagingTestKit.CreateDbContext();
+        var clinicId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var patientId = Guid.NewGuid();
+        MessagingTestKit.SeedClinic(db, clinicId, TenantId, "Nextstep OPD");
+
+        var initialBooked = new AppointmentBookedEvent
+        {
+            DraftId = draftId,
+            PatientId = patientId,
+            ClinicId = clinicId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 5),
+            PreferredTime = "10:00"
+        };
+
+        var handler = CreateHandler(db);
+        await handler.HandleAsync(initialBooked, Delivered(initialBooked, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+        var appt = await db.Appointments.IgnoreQueryFilters().SingleAsync();
+        appt.ScheduledAt.Should().Be(new DateTime(2026, 12, 5, 2, 0, 0, DateTimeKind.Utc));
+
+        var rescheduled = new AppointmentBookedEvent
+        {
+            DraftId = draftId,
+            RescheduledAppointmentId = appt.Id,
+            PatientId = patientId,
+            ClinicId = clinicId,
+            TenantId = TenantId,
+            PreferredDate = new DateOnly(2026, 12, 6),
+            PreferredTime = "11:00",
+            Notes = "Rescheduled to 11:00 AM PHT"
+        };
+
+        await handler.HandleAsync(rescheduled, Delivered(rescheduled, MessagingTestKit.ClinicParty(TenantId, clinicId)), CancellationToken.None);
+
+        var updatedAppt = await db.Appointments.IgnoreQueryFilters().SingleAsync(a => a.Id == appt.Id);
+        var expectedRescheduleUtc = new DateTime(2026, 12, 6, 3, 0, 0, DateTimeKind.Utc);
+        updatedAppt.ScheduledAt.Should().Be(expectedRescheduleUtc);
+        updatedAppt.ScheduledAt.Kind.Should().Be(DateTimeKind.Utc);
+        updatedAppt.EndTimeUtc.Should().Be(expectedRescheduleUtc.AddMinutes(30));
+
+        var outboxRows = await db.InteropOutbox
+            .Where(o => o.Type == InteropTypes.ClinicAppointmentUpdated)
+            .ToListAsync();
+        var rescheduleUpdate = outboxRows
+            .Select(r => InteropEnvelope.FromJson(r.EnvelopeJson).GetPayload<ClinicAppointmentUpdatedEvent>())
+            .Single(u => u.Appointments[0].Status == "Pending");
+        DateTime.Parse(rescheduleUpdate.Appointments[0].ScheduledAt, null, System.Globalization.DateTimeStyles.RoundtripKind)
+            .Should().Be(expectedRescheduleUtc);
+        rescheduleUpdate.Appointments[0].DraftId.Should().Be(draftId);
     }
 }

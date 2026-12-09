@@ -84,19 +84,13 @@ public sealed class UploadLabResultCommandHandler : IRequestHandler<UploadLabRes
         var plaintextBytes = memoryStream.ToArray();
 
         var key = $"patients/{request.PatientId}/lab-results/{uploadId}.cez";
-        string storageKey;
-        PatientEncryptedPayload? encrypted = null;
+        if (_encryptionService is null)
+        {
+            throw new InvalidOperationException("Patient encryption service is required to store encrypted .cez documents.");
+        }
 
-        if (_encryptionService != null)
-        {
-            encrypted = await _encryptionService.EncryptAsync(plaintextBytes, request.PatientId, cancellationToken);
-            storageKey = await _storage.SaveEncryptedAsync(key, encrypted.Ciphertext, cancellationToken);
-        }
-        else
-        {
-            using var uploadStream = new MemoryStream(plaintextBytes);
-            storageKey = await _storage.UploadAsync(uploadStream, key, request.ContentType, cancellationToken);
-        }
+        var encrypted = await _encryptionService.EncryptAsync(plaintextBytes, request.PatientId, cancellationToken);
+        var storageKey = await _storage.SaveEncryptedAsync(key, encrypted.Ciphertext, cancellationToken);
 
         try
         {
@@ -113,11 +107,11 @@ public sealed class UploadLabResultCommandHandler : IRequestHandler<UploadLabRes
                 FileStorageKey = storageKey,
                 FileName = fileName,
                 FileContentType = request.ContentType,
-                EncryptionAlgorithm = encrypted?.EncryptionAlgorithm ?? "AES-256-GCM",
-                EncryptionIvBase64 = encrypted?.IvBase64,
-                EncryptionTagBase64 = encrypted?.TagBase64,
-                WrappedKeyJson = encrypted?.WrappedKeyJson,
-                EncryptedHash = encrypted?.EncryptedHash,
+                EncryptionAlgorithm = encrypted.EncryptionAlgorithm,
+                EncryptionIvBase64 = encrypted.IvBase64,
+                EncryptionTagBase64 = encrypted.TagBase64,
+                WrappedKeyJson = encrypted.WrappedKeyJson,
+                EncryptedHash = encrypted.EncryptedHash,
                 EncryptedSizeBytes = encrypted?.EncryptedSizeBytes ?? plaintextBytes.LongLength
             }, cancellationToken);
 

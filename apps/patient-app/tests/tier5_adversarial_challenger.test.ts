@@ -722,6 +722,8 @@ describe('Tier 5 White-Box Coverage & Adversarial Stress Testing', () => {
         delete process.env.IOS_BUNDLE_ID;
         delete process.env.GOOGLE_SERVICES_JSON;
         delete process.env.SQLITE_DB_NAME;
+        delete process.env.EAS_BUILD;
+        delete process.env.VALIDATE_BUILD_ENV;
 
         Object.assign(process.env, env);
         return getAppConfig({ projectRoot: path.resolve(__dirname, '..'), staticConfig: {} });
@@ -730,6 +732,7 @@ describe('Tier 5 White-Box Coverage & Adversarial Stress Testing', () => {
           if (orig[k] === undefined) delete process.env[k];
           else process.env[k] = orig[k];
         }
+        Object.assign(process.env, orig);
       }
     }
 

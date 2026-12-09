@@ -68,7 +68,7 @@ public static class AuditRequestMetadataRegistry
             Severity = severity,
             SeverityResolver = CreateSeverityResolver(type, name, severity),
             TargetEntityType = targetEntity,
-            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "OrderId", "Token"),
+            TargetEntityIdGetter = CreatePropertyGetter(type, "Id", "LinkRequestId", "DocumentId", "LogIds", "HealthScreeningId", "InvoiceId", "PatientId", "AppointmentId", "ConsultationId", "QueueItemId", "StaffId", "RoleId", "RoomId", "NotificationId", "ResultId", "AllergyId", "TransmittalId", "LeaveId", "TemplateId", "PrescriptionItemId", "LabOrderId", "OrderId", "Token"),
             ResponseIdGetter = ExtractResponseId,
             PatientIdGetter = CreateGuidPropertyGetter(type, "PatientId"),
             PatientNameGetter = CreateStringPropertyGetter(type, "PatientName"),
@@ -296,6 +296,12 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Patient, "patient.registration.created", ClinicAuditSeverities.Routine, "Patient", "Registered new patient in clinic master directory");
             case "UpdateClinicPatientCommand":
                 return (ClinicAuditCategories.Patient, "patient.demographics.updated", ClinicAuditSeverities.Routine, "Patient", "Updated patient demographics and PhilHealth identifiers");
+            case "VerifyClinicPatientCommand":
+                return (ClinicAuditCategories.Patient, "patient.verification.updated", ClinicAuditSeverities.Urgent, "Patient", "Staff verified or declined pending patient record");
+            case "ApprovePatientLinkRequestCommand":
+                return (ClinicAuditCategories.Patient, "patient.link_request.approved", ClinicAuditSeverities.Urgent, "PatientLinkRequest", "Staff approved patient join request and verified clinic chart");
+            case "RejectPatientLinkRequestCommand":
+                return (ClinicAuditCategories.Patient, "patient.link_request.rejected", ClinicAuditSeverities.Urgent, "PatientLinkRequest", "Staff declined patient join request");
             case "BulkRegisterClinicPatientsCommand":
                 return (ClinicAuditCategories.Patient, "patient.bulk_registration.completed", ClinicAuditSeverities.Routine, "Patient", "Bulk registered patient cohort into directory");
             case "PublicStudentSelfEnrollCommand":
@@ -334,6 +340,8 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Patient, "patient.problem.status_updated", ClinicAuditSeverities.Routine, "PatientProblem", "Updated problem lifecycle status (Active/Resolved)");
             case "GetPatientChartQuery":
                 return (ClinicAuditCategories.Patient, "patient.chart.viewed", ClinicAuditSeverities.Routine, "Patient", "Clinician viewed comprehensive patient medical chart");
+            case "UnlinkClinicPatientCloudAccountCommand":
+                return (ClinicAuditCategories.Patient, "patient.cloud_account.unlinked", ClinicAuditSeverities.Urgent, "Patient", "Unlinked ClinicEZ patient account from patient chart");
 
             // Appointments & Queue
             case "CreateAppointmentCommand":
@@ -400,6 +408,10 @@ public static class AuditRequestMetadataRegistry
                 return (ClinicAuditCategories.Clinical, "clinical.medical_certificate.issued", ClinicAuditSeverities.Routine, "MedicalCertificate", "Issued authenticated clinical medical certificate");
             case "IssueReferralLetterCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.referral_letter.issued", ClinicAuditSeverities.Routine, "ReferralLetter", "Issued clinical specialist referral letter");
+            case "EmailConsultationDocumentsCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.consultation.documents_emailed", ClinicAuditSeverities.Routine, "ConsultationEncounter", "Queued signed consultation documents for patient email delivery");
+            case "EmailDocumentCopyCommand":
+                return (ClinicAuditCategories.Clinical, "clinical.document.copy_emailed", ClinicAuditSeverities.Routine, "ClinicalDocument", "Queued signed clinical document copy for patient email delivery");
             case "UploadRecordAttachmentCommand":
                 return (ClinicAuditCategories.Clinical, "clinical.record_attachment.uploaded", ClinicAuditSeverities.Routine, "RecordAttachment", "Uploaded document/film to patient medical chart");
             case "UploadAndEncryptRecordAttachmentCommand":
@@ -699,7 +711,8 @@ public static class AuditRequestMetadataRegistry
             return sharedPatientId;
         }
 
-        return ReadGuidProperty(payload, "PatientId");
+        return ReadGuidProperty(payload, "PatientId")
+            ?? ReadGuidProperty(payload, "MatchedPatientId");
     }
 
     public static string? ExtractResponsePatientName(object? response)

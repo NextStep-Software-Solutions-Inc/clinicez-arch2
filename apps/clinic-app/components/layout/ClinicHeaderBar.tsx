@@ -21,6 +21,8 @@ import { CommsContext, useConversations, useTriageQueue, useCommsContext } from 
 import { useClinicComms } from '../../context/ClinicCommsContext';
 import { useAuth } from '../../context/AuthContext';
 import { PERMISSIONS } from '../../constants/permissions';
+import { TourTarget } from '@clinicez/guided-tour';
+import { useOptionalClinicTour } from '../tour';
 
 export interface HeaderAction {
   id: string;
@@ -330,6 +332,7 @@ export default function ClinicHeaderBar({
   const isNarrowWorkstation = !isCompact && width < 1040;
   const { multiplier, headerHeight } = useUiDensity();
   const { isDark, toggleDarkMode } = useThemeMode();
+  const clinicTour = useOptionalClinicTour();
   const [modalVisible, setModalVisible] = useState(false);
   const [isBellHovered, setIsBellHovered] = useState(false);
   const [, setThemeTick] = useState(0);
@@ -460,63 +463,65 @@ export default function ClinicHeaderBar({
         ]}
       >
         {!isCompact && !isNarrowWorkstation && onOpenSearch && (
-          <Pressable
-            onPress={() => onOpenSearch()}
-            style={({ pressed, hovered }: any) => [
-              styles.searchTriggerPill,
-              {
-                backgroundColor: theme.colors.surfaceMuted,
-                borderColor: theme.colors.border,
-              },
-              hovered &&
-                !pressed && [
-                  styles.searchTriggerPillHovered,
-                  {
-                    backgroundColor: theme.colors.primarySubtle,
-                    borderColor: theme.colors.primaryBorder,
-                  },
-                ],
-              pressed && [
-                styles.searchTriggerPillPressed,
+          <TourTarget id="clinic.header.search">
+            <Pressable
+              onPress={() => onOpenSearch()}
+              style={({ pressed, hovered }: any) => [
+                styles.searchTriggerPill,
                 {
-                  backgroundColor: theme.colors.primaryLight,
-                  borderColor: theme.colors.primary,
-                },
-              ],
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Search clinic records and settings (Cmd+K)"
-            {...buildWebTooltipProps({
-              slot: 'header-search',
-              tooltipText: `Search patients, visits, or settings (${searchShortcutLabel})`,
-              triggerMode: 'always',
-            })}
-          >
-            <View style={styles.searchTriggerContent}>
-              <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
-              <ThemedText
-                variant="caption"
-                color={theme.colors.textMuted}
-                numberOfLines={1}
-                style={styles.searchPlaceholderText}
-              >
-                Search patients, visits...
-              </ThemedText>
-            </View>
-            <View
-              style={[
-                styles.shortcutBadge,
-                {
-                  backgroundColor: theme.colors.surface,
+                  backgroundColor: theme.colors.surfaceMuted,
                   borderColor: theme.colors.border,
                 },
+                hovered &&
+                  !pressed && [
+                    styles.searchTriggerPillHovered,
+                    {
+                      backgroundColor: theme.colors.primarySubtle,
+                      borderColor: theme.colors.primaryBorder,
+                    },
+                  ],
+                pressed && [
+                  styles.searchTriggerPillPressed,
+                  {
+                    backgroundColor: theme.colors.primaryLight,
+                    borderColor: theme.colors.primary,
+                  },
+                ],
               ]}
+              accessibilityRole="button"
+              accessibilityLabel="Search clinic records and settings (Cmd+K)"
+              {...buildWebTooltipProps({
+                slot: 'header-search',
+                tooltipText: `Search patients, visits, or settings (${searchShortcutLabel})`,
+                triggerMode: 'always',
+              })}
             >
-              <ThemedText variant="code" color={theme.colors.textMuted} style={styles.shortcutText}>
-                {searchShortcutLabel}
-              </ThemedText>
-            </View>
-          </Pressable>
+              <View style={styles.searchTriggerContent}>
+                <Icon name="search" size={theme.sizes.iconSm} color={theme.colors.textMuted} />
+                <ThemedText
+                  variant="caption"
+                  color={theme.colors.textMuted}
+                  numberOfLines={1}
+                  style={styles.searchPlaceholderText}
+                >
+                  Search patients, visits...
+                </ThemedText>
+              </View>
+              <View
+                style={[
+                  styles.shortcutBadge,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <ThemedText variant="code" color={theme.colors.textMuted} style={styles.shortcutText}>
+                  {searchShortcutLabel}
+                </ThemedText>
+              </View>
+            </Pressable>
+          </TourTarget>
         )}
 
         {/* Structured actions if provided */}
@@ -568,16 +573,18 @@ export default function ClinicHeaderBar({
 
         {!isCompact && hasScreenActions ? <View style={styles.utilityDivider} /> : null}
 
-        {/* Utility cluster: Search (mobile/narrow workstation) + Theme + Comms + Bell + Mobile User avatar */}
+        {/* Utility cluster: Search (mobile/narrow workstation) + Theme + Help + Comms + Bell + Mobile User avatar */}
         <View style={styles.utilityCluster}>
           {(isCompact || isNarrowWorkstation) && onOpenSearch ? (
-            <HeaderGhostIconButton
-              icon="search"
-              accessibilityLabel="Search clinic records"
-              tooltip={`Search records (${searchShortcutLabel})`}
-              tooltipSlot="header-search-icon"
-              onPress={() => onOpenSearch()}
-            />
+            <TourTarget id="clinic.header.search">
+              <HeaderGhostIconButton
+                icon="search"
+                accessibilityLabel="Search clinic records"
+                tooltip={`Search records (${searchShortcutLabel})`}
+                tooltipSlot="header-search-icon"
+                onPress={() => onOpenSearch()}
+              />
+            </TourTarget>
           ) : null}
 
           {!isCompact ? (
@@ -591,85 +598,100 @@ export default function ClinicHeaderBar({
             />
           ) : null}
 
-          <CommsChatButton />
+          {clinicTour ? (
+            <TourTarget id="clinic.header.help">
+              <HeaderGhostIconButton
+                icon="helpCircle"
+                testID="header-help-tour"
+                accessibilityLabel="Quick Tour and Help"
+                tooltip="Quick Tour & Help"
+                tooltipSlot="header-help-tour"
+                onPress={clinicTour.openHelpMenu}
+              />
+            </TourTarget>
+          ) : null}
 
-          <Pressable
-            onPress={handleOpenNotifications}
-            onHoverIn={() => setIsBellHovered(true)}
-            onHoverOut={() => setIsBellHovered(false)}
-            style={({ hovered, pressed }: any) => [
-              styles.bellButton,
-              hasStatAlert
-                ? [
-                    styles.bellButtonStat,
-                    {
-                      backgroundColor: theme.colors.emergencyBg,
-                      borderColor: theme.colors.emergencyBorder,
-                    },
-                    theme.shadows.dangerSm,
-                    (hovered || isBellHovered) && !pressed && theme.shadows.dangerMd,
-                    pressed && theme.shadows.none,
-                  ]
-                : [
-                    {
-                      backgroundColor: theme.colors.transparent,
-                      borderColor: theme.colors.transparent,
-                    },
-                    (hovered || isBellHovered) &&
-                      !pressed && [
-                        styles.bellButtonHovered,
+          <TourTarget id="clinic.header.utilities" style={styles.utilityCluster}>
+            <CommsChatButton />
+
+            <Pressable
+              onPress={handleOpenNotifications}
+              onHoverIn={() => setIsBellHovered(true)}
+              onHoverOut={() => setIsBellHovered(false)}
+              style={({ hovered, pressed }: any) => [
+                styles.bellButton,
+                hasStatAlert
+                  ? [
+                      styles.bellButtonStat,
+                      {
+                        backgroundColor: theme.colors.emergencyBg,
+                        borderColor: theme.colors.emergencyBorder,
+                      },
+                      theme.shadows.dangerSm,
+                      (hovered || isBellHovered) && !pressed && theme.shadows.dangerMd,
+                      pressed && theme.shadows.none,
+                    ]
+                  : [
+                      {
+                        backgroundColor: theme.colors.transparent,
+                        borderColor: theme.colors.transparent,
+                      },
+                      (hovered || isBellHovered) &&
+                        !pressed && [
+                          styles.bellButtonHovered,
+                          {
+                            backgroundColor: theme.colors.surfaceSubtle,
+                            borderColor: theme.colors.transparent,
+                          },
+                        ],
+                      pressed && [
+                        styles.bellButtonPressed,
+                        styles.ghostIconButtonPressed,
                         {
-                          backgroundColor: theme.colors.surfaceSubtle,
+                          backgroundColor: theme.colors.surfaceHighlight,
                           borderColor: theme.colors.transparent,
                         },
                       ],
-                    pressed && [
-                      styles.bellButtonPressed,
-                      styles.ghostIconButtonPressed,
-                      {
-                        backgroundColor: theme.colors.surfaceHighlight,
-                        borderColor: theme.colors.transparent,
-                      },
                     ],
-                  ],
-            ]}
-            hitSlop={theme.spacing.xs}
-            accessibilityRole="button"
-            accessibilityLabel={`Notifications (${unreadCount} unread)`}
-            {...buildWebTooltipProps({
-              slot: 'header-notifications',
-              tooltipText: bellTooltip,
-              triggerMode: 'always',
-            })}
-          >
-            <Icon
-              name="bell"
-              size={theme.sizes.iconSm + 2}
-              color={
-                hasStatAlert
-                  ? theme.colors.emergencyText
-                  : isBellHovered
-                  ? theme.colors.text
-                  : theme.colors.textSecondary
-              }
-            />
-            {unreadCount > 0 ? (
-              <View
-                style={[
-                  styles.badgePill,
-                  { backgroundColor: theme.colors.primary },
-                  hasStatAlert && [styles.badgePillStat, { backgroundColor: theme.colors.emergency }],
-                ]}
-              >
-                <ThemedText
-                  variant="badge"
-                  color={theme.colors.onPrimary}
+              ]}
+              hitSlop={theme.spacing.xs}
+              accessibilityRole="button"
+              accessibilityLabel={`Notifications (${unreadCount} unread)`}
+              {...buildWebTooltipProps({
+                slot: 'header-notifications',
+                tooltipText: bellTooltip,
+                triggerMode: 'always',
+              })}
+            >
+              <Icon
+                name="bell"
+                size={theme.sizes.iconSm + 2}
+                color={
+                  hasStatAlert
+                    ? theme.colors.emergencyText
+                    : isBellHovered
+                    ? theme.colors.text
+                    : theme.colors.textSecondary
+                }
+              />
+              {unreadCount > 0 ? (
+                <View
+                  style={[
+                    styles.badgePill,
+                    { backgroundColor: theme.colors.primary },
+                    hasStatAlert && [styles.badgePillStat, { backgroundColor: theme.colors.emergency }],
+                  ]}
                 >
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </ThemedText>
-              </View>
-            ) : null}
-          </Pressable>
+                  <ThemedText
+                    variant="badge"
+                    color={theme.colors.onPrimary}
+                  >
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </ThemedText>
+                </View>
+              ) : null}
+            </Pressable>
+          </TourTarget>
 
           {/* On compact viewports, the user menu avatar sits snugly in the header */}
           {isCompact ? <UserMenu compact /> : null}

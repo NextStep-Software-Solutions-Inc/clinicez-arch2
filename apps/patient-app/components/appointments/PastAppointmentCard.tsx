@@ -1,17 +1,20 @@
 import React, { memo } from 'react';
 import {
-  Image,
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { format, parseISO } from 'date-fns';
 import { AppIcon } from '../ui/Icon';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
+import Button from '../ui/Button';
+import ThemedText from '../ui/ThemedText';
+import AppointmentStatusBadge from './AppointmentStatusBadge';
+import { SquircleThumb } from '../discovery/DetailUiParts';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { AppointmentItem } from '../../services/appointments/types';
-import { extractInitials } from '../../services/home/homeDashboardService';
 import { resolveDisplayProviderName } from './prepGuideModel';
 
 export interface PastAppointmentCardProps {
@@ -27,7 +30,9 @@ function PastAppointmentCardComponent({
   onViewSummaryPress,
   onBookAgainPress,
 }: PastAppointmentCardProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, radii, sizes, spacing, shadows } = useAppTheme();
+  const { width } = useBreakpoint();
+  const stackActions = width < 360;
 
   const scheduledDate = (() => {
     try {
@@ -46,10 +51,8 @@ function PastAppointmentCardComponent({
   })();
 
   const providerName = resolveDisplayProviderName(appointment.provider.name, appointment.status);
-  const initials = extractInitials(providerName);
   const serviceTitle = appointment.serviceType || 'Consultation';
   const isCanceled = appointment.status === 'canceled';
-  const isNoShow = appointment.status === 'no_show';
   const hasPublishedNotes =
     !isCanceled &&
     Boolean(
@@ -59,202 +62,114 @@ function PastAppointmentCardComponent({
         appointment.attachedDocuments.length > 0,
     );
 
-  const statusPillBg = isCanceled
-    ? colors.roseSoftBg
-    : isNoShow
-      ? colors.amberSoftBg
-      : colors.slatePillBg;
-  const statusPillText = isCanceled
-    ? colors.roseAccent
-    : isNoShow
-      ? colors.amberText
-      : colors.slatePillText;
-  const statusLabel = isCanceled ? 'Canceled' : isNoShow ? 'No Show' : 'Completed';
-
   return (
     <Pressable
       accessibilityRole={Platform.OS === 'web' ? undefined : 'button'}
       accessibilityLabel={`Past appointment with ${providerName}`}
       onPress={onPressCard}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.borderSubtle,
-          borderRadius: radii.xl,
-          padding: spacing.base,
-          opacity: pressed ? 0.96 : 1,
-        },
-        elevation.card,
-      ]}
+      style={(s) => {
+        const state = s as { pressed: boolean; hovered?: boolean; focused?: boolean };
+        return [
+          styles.card,
+          shadows.sm,
+          {
+            backgroundColor: state.hovered ? colors.surface : colors.card,
+            borderColor: state.hovered ? colors.primaryBorder : colors.border,
+            borderWidth: sizes.borderWidth,
+            borderRadius: radii.xl,
+            padding: spacing.lg,
+            opacity: state.pressed ? 0.94 : 1,
+          },
+          Platform.OS === 'web'
+            ? ({
+                cursor: 'pointer',
+                transition: 'border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease',
+              } as unknown as ViewStyle)
+            : null,
+          Platform.OS === 'web' && state.focused
+            ? ({
+                outlineColor: colors.focusRing,
+                outlineWidth: 2,
+                outlineOffset: 2,
+                outlineStyle: 'solid',
+              } as unknown as ViewStyle)
+            : null,
+        ];
+      }}
     >
-      {/* Top Header: Circular Avatar + Info + Completed Pill */}
+      {/* Top Header: Apple Squircle Avatar + Provider Info + Status Badge */}
       <View style={styles.headerRow}>
-        <View style={styles.avatarContainer}>
-          {appointment.provider.avatarUrl ? (
-            <Image
-              source={{ uri: appointment.provider.avatarUrl }}
-              style={[styles.avatar, { borderRadius: radii.full }]}
-              resizeMode="cover"
-            />
-          ) : (
-            <View
-              style={[
-                styles.avatarFallback,
-                {
-                  borderRadius: radii.full,
-                  backgroundColor: colors.mintSoftBg,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelMd,
-                  {
-                    color: colors.primary,
-                    fontWeight: '700',
-                  },
-                ]}
-              >
-                {initials}
-              </Text>
-            </View>
-          )}
+        <View style={[styles.avatarContainer, { marginRight: spacing.md }]}>
+          <SquircleThumb
+            name={providerName}
+            logoUrl={appointment.provider.avatarUrl}
+            size={48}
+          />
         </View>
 
         <View style={styles.providerInfoColumn}>
-          <View style={styles.nameBadgeRow}>
-            <Text
-              numberOfLines={1}
-              style={[
-                typography.cardTitle,
-                {
-                  color: colors.navyText,
-                  fontWeight: '700',
-                  flex: 1,
-                },
-              ]}
-            >
+          <View style={[styles.nameBadgeRow, { gap: spacing.sm }]}>
+            <ThemedText variant="bodyBold" numberOfLines={1} style={styles.providerTitle}>
               {providerName}
-            </Text>
-            <View
-              style={[
-                styles.statusPill,
-                {
-                  backgroundColor: statusPillBg,
-                  borderRadius: radii.full,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.labelSm,
-                  {
-                    color: statusPillText,
-                    fontWeight: '600',
-                  },
-                ]}
-              >
-                {statusLabel}
-              </Text>
-            </View>
+            </ThemedText>
+            <AppointmentStatusBadge status={appointment.status} size="sm" />
           </View>
 
-          <Text
-            numberOfLines={1}
-            style={[
-              typography.bodySm,
-              {
-                color: colors.mutedText,
-                marginTop: 2,
-              },
-            ]}
-          >
+          <ThemedText variant="small" color="textSecondary" numberOfLines={1}>
             {serviceTitle} • {dateFormatted}
-          </Text>
+          </ThemedText>
 
-          {/* Published Notes & Rx Badge */}
           {hasPublishedNotes ? (
-            <View style={styles.notesRow}>
-              <AppIcon name="badgeCheck" size={14} color={colors.primary} />
-              <Text
-                style={[
-                  typography.bodySmMedium,
-                  {
-                    color: colors.primary,
-                    marginLeft: 4,
-                    fontWeight: '600',
-                  },
-                ]}
-              >
+            <View style={[styles.notesRow, { marginTop: spacing.xs, gap: spacing.xs }]}>
+              <View style={styles.iconLineWrap}>
+                <AppIcon name="badgeCheck" size={14} color="primaryText" />
+              </View>
+              <ThemedText variant="smallBold" color="primaryText" style={styles.flexText}>
                 Notes & Rx Published
-              </Text>
+              </ThemedText>
             </View>
           ) : null}
         </View>
       </View>
 
-      {/* Action Buttons Row */}
-      <View style={[styles.actionsRow, { marginTop: spacing.md, gap: spacing.sm }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="View Visit Summary"
-          onPress={(e) => {
-            e?.stopPropagation?.();
-            onViewSummaryPress();
-          }}
-          style={({ pressed }) => [
-            styles.actionBtn,
-            {
-              backgroundColor: colors.surfaceLow,
-              borderRadius: radii.full,
-              opacity: pressed ? 0.9 : 1,
-            },
-          ]}
-        >
-          <AppIcon name="document" size={15} color={colors.primary} />
-          <Text
-            numberOfLines={1}
-            style={[
-              typography.labelBold,
-              {
-                color: colors.primary,
-              },
-            ]}
-          >
-            View Summary
-          </Text>
-        </Pressable>
+      {/* Canonical @ui Action Buttons */}
+      <View
+        style={[
+          stackActions ? styles.actionsStacked : styles.actionsRow,
+          { marginTop: spacing.md, gap: spacing.sm },
+        ]}
+      >
+        <View style={stackActions ? styles.fullSlot : styles.equalSlot}>
+          <Button
+            label="View Summary"
+            variant="outline"
+            size="sm"
+            shape="pill"
+            icon="document"
+            fullWidth
+            accessibilityLabel="View Visit Summary"
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              onViewSummaryPress();
+            }}
+          />
+        </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Book Again"
-          onPress={(e) => {
-            e?.stopPropagation?.();
-            onBookAgainPress();
-          }}
-          style={({ pressed }) => [
-            styles.actionBtn,
-            {
-              backgroundColor: colors.mintSoftBg,
-              borderRadius: radii.full,
-              opacity: pressed ? 0.9 : 1,
-            },
-          ]}
-        >
-          <AppIcon name="rotateCcw" size={15} color={colors.primaryDeep} />
-          <Text
-            numberOfLines={1}
-            style={[
-              typography.labelBold,
-              {
-                color: colors.navyText,
-              },
-            ]}
-          >
-            Book Again
-          </Text>
-        </Pressable>
+        <View style={stackActions ? styles.fullSlot : styles.equalSlot}>
+          <Button
+            label="Book Again"
+            variant="secondary"
+            size="sm"
+            shape="pill"
+            icon="rotateCcw"
+            fullWidth
+            accessibilityLabel="Book Again"
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              onBookAgainPress();
+            }}
+          />
+        </View>
       </View>
     </Pressable>
   );
@@ -265,7 +180,6 @@ export default PastAppointmentCard;
 
 const styles = StyleSheet.create({
   card: {
-    borderWidth: 1,
     width: '100%',
   },
   headerRow: {
@@ -273,19 +187,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   avatarContainer: {
-    marginRight: 12,
+    flexShrink: 0,
   },
-  avatar: {
-    width: 48,
-    height: 48,
-  },
-  avatarFallback: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
+  iconLineWrap: {
+    height: 18,
     justifyContent: 'center',
+    flexShrink: 0,
   },
   providerInfoColumn: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  providerTitle: {
     flex: 1,
     minWidth: 0,
   },
@@ -293,30 +207,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-  },
-  statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    flexShrink: 0,
   },
   notesRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
+    alignItems: 'flex-start',
+  },
+  flexText: {
+    flex: 1,
+    minWidth: 0,
   },
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  actionBtn: {
+  actionsStacked: {
+    flexDirection: 'column',
+  },
+  equalSlot: {
     flex: 1,
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    gap: 6,
+    minWidth: 0,
+  },
+  fullSlot: {
+    width: '100%',
   },
 });

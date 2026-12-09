@@ -26,7 +26,12 @@ public sealed record AppointmentDto(
     bool IsTeleconsult = false,
     Guid? CallId = null,
     string? PaymentPolicy = null,
-    string? PaymentStatus = null);
+    string? PaymentStatus = null,
+    Guid? DraftId = null,
+    bool IsTimeSlotUnassigned = false,
+    string? ClinicAddress = null,
+    string? ClinicLogoUrl = null,
+    string? CheckedInAt = null);
 
 public sealed record AppointmentsResponse(
     IReadOnlyList<AppointmentDto> Items,

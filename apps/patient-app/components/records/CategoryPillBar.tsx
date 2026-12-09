@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
-import { Platform } from 'react-native';
-import { useAppTheme } from '../../contexts/ThemeContext';
+import type { StyleProp, ViewStyle } from 'react-native';
 import { FilterChipBar, type FilterChipItem } from '../ui/FilterChipBar';
 import { CATEGORY_FILTERS, type CategoryFilterId } from '../../services/records/categories';
 
@@ -8,15 +7,17 @@ export interface CategoryPillBarProps {
   selectedCategory: CategoryFilterId;
   onSelectCategory: (id: CategoryFilterId) => void;
   counts?: Partial<Record<CategoryFilterId, number>>;
+  style?: StyleProp<ViewStyle>;
+  contentContainerStyle?: StyleProp<ViewStyle>;
 }
 
 export const CategoryPillBar: React.FC<CategoryPillBarProps> = ({
   selectedCategory,
   onSelectCategory,
   counts,
+  style,
+  contentContainerStyle,
 }) => {
-  const { spacing } = useAppTheme();
-
   const items: ReadonlyArray<FilterChipItem<CategoryFilterId>> = useMemo(
     () =>
       CATEGORY_FILTERS.map((cat) => ({
@@ -24,7 +25,7 @@ export const CategoryPillBar: React.FC<CategoryPillBarProps> = ({
         label: cat.label,
         count: counts?.[cat.id],
       })),
-    [counts]
+    [counts],
   );
 
   return (
@@ -32,6 +33,8 @@ export const CategoryPillBar: React.FC<CategoryPillBarProps> = ({
       items={items}
       selectedKey={selectedCategory}
       onSelect={onSelectCategory}
+      style={style}
+      contentContainerStyle={contentContainerStyle}
     />
   );
 };

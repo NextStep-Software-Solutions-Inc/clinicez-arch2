@@ -2,8 +2,10 @@ import React from 'react';
 import { View, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ThemedText from '@ui/ThemedText';
+import { editorialType } from 'constants/editorialTypography';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from '../../hooks/useScreenLayout';
 
 interface ProfileSaveBarProps {
   onSave: () => void;
@@ -20,6 +22,7 @@ export default function ProfileSaveBar({
 }: ProfileSaveBarProps) {
   const insets = useSafeAreaInsets();
   const { colors, radii, spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const isDisabled = !isDirty || saving;
   const isKeyboardVisible = useKeyboardVisible();
 
@@ -29,9 +32,9 @@ export default function ProfileSaveBar({
         styles.bar,
         {
           borderTopColor: colors.borderLight,
-          backgroundColor: colors.surface,
+          backgroundColor: colors.background,
           paddingBottom: isKeyboardVisible ? spacing.sm : (insets.bottom || spacing.lg),
-          paddingHorizontal: spacing.lg,
+          paddingHorizontal: layout.horizontalPadding,
           paddingTop: spacing.md,
         },
       ]}
@@ -44,6 +47,9 @@ export default function ProfileSaveBar({
           {
             backgroundColor: hovered ? colors.primaryHover : colors.primary,
             borderRadius: radii.lg,
+            maxWidth: SCREEN_MAX_WIDTH.form,
+            width: '100%',
+            alignSelf: 'center',
           },
           isDisabled && styles.disabled,
           pressed && !isDisabled && { opacity: 0.8 },
@@ -55,7 +61,7 @@ export default function ProfileSaveBar({
         {saving ? (
           <ActivityIndicator color={colors.onPrimary} size="small" />
         ) : (
-          <ThemedText variant="bodyBold" style={{ color: colors.onPrimary }}>
+          <ThemedText variant="body" style={[editorialType.actionLabel, { color: colors.onPrimary }]}>
             {label}
           </ThemedText>
         )}

@@ -98,6 +98,11 @@ public class CreateClinicServiceItemCommandHandler : IRequestHandler<CreateClini
                     _clinicContext.StaffName,
                     cancellationToken);
             }
+            else if (settings is { PlatformVerificationStatus: PlatformVerificationStatus.Verified, IsDirectoryPublished: true })
+            {
+                await _directorySyncService.EnqueueDirectoryUpdateAsync(settings, cancellationToken);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
         }
 
         return new ClinicServiceItemDto(

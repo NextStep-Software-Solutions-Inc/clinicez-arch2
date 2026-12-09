@@ -12,7 +12,9 @@ public sealed record DuplicateMatchDto(
     string? PhilHealthNumber,
     string MatchReason,
     double? SimilarityScore = null,
-    string? Confidence = null
+    string? Confidence = null,
+    string? ActiveQueueTicket = null,
+    string? ActiveQueueStatus = null
 );
 
 public sealed record DuplicatePatientCheckResultDto(

@@ -9,7 +9,9 @@ using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Staff.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Exceptions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +35,8 @@ public sealed class UploadMyStaffAvatarCommandHandler : IRequestHandler<UploadMy
     private readonly IRepository<AuditEntry>? _auditRepository;
     private readonly IStaffAccessInvalidator? _accessCache;
     private readonly IRepository<Room>? _roomRepository;
+    private readonly IRepository<FacilitySettings>? _settingsRepository;
+    private readonly IClinicDirectorySyncService? _directorySyncService;
 
     public UploadMyStaffAvatarCommandHandler(
         IRepository<StaffMember> staffRepository,
@@ -42,7 +46,9 @@ public sealed class UploadMyStaffAvatarCommandHandler : IRequestHandler<UploadMy
         IClinicEncryptionService? encryptionService = null,
         IRepository<AuditEntry>? auditRepository = null,
         IStaffAccessInvalidator? accessCache = null,
-        IRepository<Room>? roomRepository = null)
+        IRepository<Room>? roomRepository = null,
+        IRepository<FacilitySettings>? settingsRepository = null,
+        IClinicDirectorySyncService? directorySyncService = null)
     {
         _staffRepository = staffRepository;
         _storageService = storageService;
@@ -52,6 +58,8 @@ public sealed class UploadMyStaffAvatarCommandHandler : IRequestHandler<UploadMy
         _auditRepository = auditRepository;
         _accessCache = accessCache;
         _roomRepository = roomRepository;
+        _settingsRepository = settingsRepository;
+        _directorySyncService = directorySyncService;
     }
 
     public async Task<StaffMemberDto> Handle(UploadMyStaffAvatarCommand request, CancellationToken ct)
@@ -76,7 +84,7 @@ public sealed class UploadMyStaffAvatarCommandHandler : IRequestHandler<UploadMy
         }
 
         var version = Guid.NewGuid().ToString("N")[..12];
-        var rawKey = $"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/staff-avatars/{staff.Id:D}/{version}{validated.Extension}";
+        var rawKey = $"tenants/{staff.TenantId}/clinics/{staff.ClinicId:D}/staff-avatars/{staff.Id:D}/{version}.cez";
 
         var storedKey = await VerificationEvidenceHelper.StoreEncryptedEvidenceAsync(
             _storageService,
@@ -122,6 +130,24 @@ public sealed class UploadMyStaffAvatarCommandHandler : IRequestHandler<UploadMy
         }
 
         await _unitOfWork.SaveChangesAsync(ct);
+
+        if (_directorySyncService != null &&
+            _settingsRepository != null &&
+            staff.IsActive &&
+            !staff.IsDeleted &&
+            staff.IsDirectoryOptIn &&
+            (staff.Role == StaffRole.Doctor || staff.Role == StaffRole.Nurse) &&
+            !string.IsNullOrWhiteSpace(staff.PrcLicenseNumber))
+        {
+            var settings = await _settingsRepository.Query()
+                .FirstOrDefaultAsync(s => s.ClinicId == _clinicContext.ClinicId, ct);
+            if (settings?.PlatformVerificationStatus == PlatformVerificationStatus.Verified &&
+                settings.IsDirectoryPublished)
+            {
+                await _directorySyncService.EnqueueDirectoryUpdateAsync(settings, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(previousStorageKey) &&
             !string.Equals(previousStorageKey, storedKey, StringComparison.Ordinal))

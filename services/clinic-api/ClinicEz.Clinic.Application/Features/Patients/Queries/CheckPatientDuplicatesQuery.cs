@@ -4,9 +4,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common.Helpers;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Patients.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
+using ClinicEz.Shared.Workspace;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,10 +27,23 @@ public sealed record CheckPatientDuplicatesQuery(
 public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPatientDuplicatesQuery, DuplicatePatientCheckResultDto>
 {
     private readonly IRepository<Patient> _patientRepo;
+    private readonly IRepository<QueueItem>? _queueRepo;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
+    private readonly IRepository<FacilitySettings>? _settingsRepo;
+    private readonly IClinicContext? _clinicContext;
 
-    public CheckPatientDuplicatesQueryHandler(IRepository<Patient> patientRepo)
+    public CheckPatientDuplicatesQueryHandler(
+        IRepository<Patient> patientRepo,
+        IRepository<QueueItem>? queueRepo = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null,
+        IRepository<FacilitySettings>? settingsRepo = null,
+        IClinicContext? clinicContext = null)
     {
         _patientRepo = patientRepo;
+        _queueRepo = queueRepo;
+        _workspaceProfiles = workspaceProfiles;
+        _settingsRepo = settingsRepo;
+        _clinicContext = clinicContext;
     }
 
     public async Task<DuplicatePatientCheckResultDto> Handle(CheckPatientDuplicatesQuery request, CancellationToken ct)
@@ -52,7 +68,7 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
         }
 
         // Query active clinic patients (multi-tenant query filter applied automatically)
-        var query = _patientRepo.Query().AsNoTracking();
+        var query = _patientRepo.Query().AsNoTracking().Where(p => !p.IsArchived);
         if (request.ExcludePatientId.HasValue && request.ExcludePatientId.Value != Guid.Empty)
         {
             var excludeId = request.ExcludePatientId.Value;
@@ -188,6 +204,25 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
             }
         }
 
+        Dictionary<Guid, (string QueueNumber, QueueStatus Status)>? activeTicketMap = null;
+        if (_queueRepo != null && matchesMap.Count > 0)
+        {
+            var today = await ClinicTimeZoneResolver.ResolveTodayAsync(
+                _workspaceProfiles,
+                _clinicContext?.TenantId,
+                ct,
+                _settingsRepo);
+
+            var matchedPatients = matchesMap.Values.Select(entry => entry.Patient).ToList();
+            activeTicketMap = await ActiveQueueTicketHelper.FindActiveTicketsByPatientAsync(
+                _queueRepo.Query(),
+                _patientRepo.Query(),
+                _clinicContext?.ClinicId,
+                today,
+                matchedPatients,
+                ct);
+        }
+
         var resultMatches = matchesMap.Values
             .Select(entry =>
             {
@@ -195,6 +230,13 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
                 var middleInitial = !string.IsNullOrWhiteSpace(p.MiddleName) ? $" {p.MiddleName[0]}." : "";
                 var suffix = !string.IsNullOrWhiteSpace(p.Suffix) ? $" {p.Suffix}" : "";
                 var fullName = $"{p.LastName}, {p.FirstName}{middleInitial}{suffix}";
+                string? activeQueueTicket = null;
+                string? activeQueueStatus = null;
+                if (activeTicketMap != null && activeTicketMap.TryGetValue(p.Id, out var ticketInfo))
+                {
+                    activeQueueTicket = ticketInfo.QueueNumber;
+                    activeQueueStatus = ticketInfo.Status.ToString();
+                }
 
                 return new DuplicateMatchDto(
                     p.Id,
@@ -205,7 +247,9 @@ public sealed class CheckPatientDuplicatesQueryHandler : IRequestHandler<CheckPa
                     p.PhilHealthNumber,
                     string.Join(" • ", entry.Reasons),
                     entry.MaxScore,
-                    entry.Confidence
+                    entry.Confidence,
+                    activeQueueTicket,
+                    activeQueueStatus
                 );
             })
             .OrderByDescending(m => m.SimilarityScore ?? 0)

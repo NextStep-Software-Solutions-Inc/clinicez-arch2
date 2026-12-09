@@ -153,7 +153,8 @@ public sealed class FacilityCreatedHandler : IInteropHandler<FacilityCreatedEven
                 _dbContext,
                 _publisher,
                 existingSettings,
-                ct);
+                ct,
+                _licenseValidator);
         }
         else
         {

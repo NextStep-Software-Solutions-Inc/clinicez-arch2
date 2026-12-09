@@ -12,13 +12,16 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import ThemedText from '@ui/ThemedText';
 import Button from '@ui/Button';
+import IconButton from '@ui/IconButton';
 import Input from '@ui/Input';
-import Card from '@ui/Card';
 import { AppIcon } from '@ui/Icon';
+import DetailScreenScaffold from '../../../components/layout/DetailScreenScaffold';
+import { DetailHeroTitle } from '../../../components/discovery/DetailUiParts';
 import ProfileDatePicker from '../../../components/profile/ProfileDatePicker';
+import { editorialType } from '../../../constants/editorialTypography';
 import { usePatientId } from 'hooks/usePatientId';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useDocumentTypes } from '../../../hooks/useDocumentTypes';
-import { useContentInsets } from '../../../hooks/useContentInsets';
 import { useAppTheme } from '../../../contexts/ThemeContext';
 import { dialog } from '@utils/dialog';
 import {
@@ -27,7 +30,6 @@ import {
   UPLOAD_ALLOWED_MIME_TYPES,
 } from '../../../services/documents/uploadRules';
 import {
-  getDocumentTypeVisualMeta,
   inferCategoryFromDocumentType,
   inferDocumentTypeFromFileName,
   resolveDocumentTypeId,
@@ -42,12 +44,12 @@ export function sanitizeTitleFromFileName(fileName: string): string {
 }
 
 export default function FilesUploadScreen() {
-  const { colors, spacing, radii, sizes, shadows } = useAppTheme();
+  const { colors, spacing, radii, sizes } = useAppTheme();
+  const { isCompact, isDesktop } = useBreakpoint();
   const navigation = useNavigation<any>();
   const patientId = usePatientId();
   const { getToken } = useClerkAuth();
   const { runWithAutoLockPaused } = useAppAuth();
-  const insets = useContentInsets();
   const { documentTypes } = useDocumentTypes(patientId);
 
   const [pickedFile, setPickedFile] = useState<{
@@ -64,6 +66,15 @@ export default function FilesUploadScreen() {
   const [notes, setNotes] = useState('');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Hide parent bottom tab bar while filling out Add Health Record so sticky save footer stays unobstructed
+  useEffect(() => {
+    const parent = navigation.getParent();
+    parent?.setOptions?.({ tabBarStyle: { display: 'none' } });
+    return () => {
+      parent?.setOptions?.({ tabBarStyle: undefined });
+    };
+  }, [navigation]);
 
   // Keep selectedDocumentTypeId synchronized with active backend DocumentTypes
   useEffect(() => {
@@ -84,7 +95,7 @@ export default function FilesUploadScreen() {
           type: [...UPLOAD_ALLOWED_MIME_TYPES],
           copyToCacheDirectory: true,
           multiple: false,
-        })
+        }),
       );
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
@@ -122,16 +133,23 @@ export default function FilesUploadScreen() {
       const permission = await runWithAutoLockPaused(() =>
         source === 'camera'
           ? ImagePicker.requestCameraPermissionsAsync()
-          : ImagePicker.requestMediaLibraryPermissionsAsync()
+          : ImagePicker.requestMediaLibraryPermissionsAsync(),
       );
       if (permission.status !== 'granted') {
-        dialog.alert('Permission needed', source === 'camera' ? 'Camera access is needed.' : 'Photo access is needed.');
+        dialog.alert(
+          'Permission needed',
+          source === 'camera' ? 'Camera access is needed.' : 'Photo access is needed.',
+        );
         return;
       }
       const result = await runWithAutoLockPaused(() =>
         source === 'camera'
           ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: IMAGE_UPLOAD_QUALITY })
-          : ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: IMAGE_UPLOAD_QUALITY, allowsMultipleSelection: false })
+          : ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              quality: IMAGE_UPLOAD_QUALITY,
+              allowsMultipleSelection: false,
+            }),
       );
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
@@ -197,7 +215,7 @@ export default function FilesUploadScreen() {
           notes: notes.trim() || undefined,
           localUri: pickedFile.uri,
         },
-        getToken
+        getToken,
       );
       navigation.goBack();
     } catch (err: any) {
@@ -206,159 +224,157 @@ export default function FilesUploadScreen() {
     }
   };
 
-  return (
-    <ScrollView
-      style={{ backgroundColor: colors.background }}
-      contentContainerStyle={[
-        styles.container,
-        {
-          padding: spacing.lg,
-          paddingBottom: insets.bottom + spacing.xl,
-          gap: spacing.lg,
-        },
-      ]}
-      keyboardShouldPersistTaps="handled"
-    >
-      {/* Error Banner */}
-      {errorBanner ? (
-        <Card
-          padding="md"
-          style={{
-            backgroundColor: colors.emergencyBg,
-            borderColor: colors.emergencyBorder,
-            borderWidth: sizes.borderWidth,
-          }}
+  const canSubmit = Boolean(pickedFile && title.trim() && !isSaving);
+  const readinessHint = !pickedFile
+    ? 'Attach a document or photo to continue'
+    : !title.trim()
+      ? 'Enter a record title to save'
+      : `Ready to save ${pickedFile.name}`;
+
+  const footerNode = (
+    <View style={[styles.footerRow, { gap: spacing.md }]}>
+      {!isCompact ? (
+        <ThemedText variant="small" color={canSubmit ? 'textSecondary' : 'textMuted'} style={styles.flex} numberOfLines={1}>
+          {readinessHint}
+        </ThemedText>
+      ) : null}
+      <Button
+        label={isSaving ? 'Saving record...' : 'Save Health Record'}
+        variant="primary"
+        shape="pill"
+        loading={isSaving}
+        disabled={!canSubmit}
+        fullWidth={isCompact}
+        onPress={handleSave}
+        style={!isCompact ? styles.footerActionBtn : undefined}
+      />
+    </View>
+  );
+
+  const attachmentSection = (
+    <View style={{ gap: spacing.md }}>
+      <ThemedText variant="h3" style={editorialType.sectionTitle}>
+        Attachment
+      </ThemedText>
+      {pickedFile ? (
+        <View
+          style={[
+            styles.selectedFileRow,
+            {
+              gap: spacing.md,
+              backgroundColor: colors.surfaceSubtle,
+              borderRadius: radii.lg,
+              padding: spacing.md,
+            },
+          ]}
         >
-          <View style={[styles.errorRow, { gap: spacing.sm }]}>
-            <AppIcon name="alert" color="emergencyText" size={sizes.iconMd} />
-            <ThemedText variant="bodyBold" color="emergencyText" style={styles.flex}>
-              {errorBanner}
+          <View
+            style={[
+              styles.fileIconWrap,
+              {
+                width: sizes.controlLg,
+                height: sizes.controlLg,
+                borderRadius: radii.full,
+                backgroundColor: colors.card,
+              },
+            ]}
+          >
+            <AppIcon
+              name={pickedFile.mimeType === 'application/pdf' ? 'pdf' : 'image'}
+              color={pickedFile.mimeType === 'application/pdf' ? 'emergency' : 'purple'}
+              size={sizes.iconLg}
+            />
+          </View>
+          <View style={styles.flex}>
+            <ThemedText variant="bodyMedium" numberOfLines={1} style={editorialType.rowTitle}>
+              {pickedFile.name}
+            </ThemedText>
+            <ThemedText variant="caption" color="textMuted">
+              {formatBytes(pickedFile.size)} · {pickedFile.mimeType}
             </ThemedText>
           </View>
-        </Card>
-      ) : null}
+          <IconButton
+            icon="close"
+            tone="plain"
+            accessibilityLabel="Remove file"
+            onPress={() => setPickedFile(null)}
+          />
+        </View>
+      ) : (
+        <View style={[styles.pickGrid, { gap: spacing.sm }]}>
+          <Pressable
+            onPress={() => handlePickImage('camera')}
+            accessibilityRole="button"
+            accessibilityLabel="Take photo with camera"
+            style={({ pressed }) => [
+              styles.pickCard,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderRadius: radii.lg,
+                padding: spacing.md,
+                gap: spacing.xs,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <AppIcon name="camera" color="success" size={sizes.iconLg} />
+            <ThemedText variant="bodyMedium" style={editorialType.rowTitle}>Camera</ThemedText>
+            <ThemedText variant="caption" color="textMuted">Take photo</ThemedText>
+          </Pressable>
 
-      {/* Attachment Section */}
-      <View style={{ gap: spacing.sm }}>
-        <ThemedText variant="smallBold" color="textSecondary">
-          ATTACHMENT *
-        </ThemedText>
-        {pickedFile ? (
-          <Card padding="md">
-            <View style={[styles.selectedFileRow, { gap: spacing.md }]}>
-              <View
-                style={[
-                  styles.fileIconWrap,
-                  {
-                    width: sizes.controlLg,
-                    height: sizes.controlLg,
-                    borderRadius: radii.md,
-                    backgroundColor: colors.surfaceSubtle,
-                  },
-                ]}
-              >
-                <AppIcon
-                  name={pickedFile.mimeType === 'application/pdf' ? 'pdf' : 'image'}
-                  color={pickedFile.mimeType === 'application/pdf' ? 'emergency' : 'purple'}
-                  size={sizes.iconLg}
-                />
-              </View>
-              <View style={styles.flex}>
-                <ThemedText variant="bodyBold" numberOfLines={1}>
-                  {pickedFile.name}
-                </ThemedText>
-                <ThemedText variant="caption" color="textMuted">
-                  {formatBytes(pickedFile.size)} · {pickedFile.mimeType}
-                </ThemedText>
-              </View>
-              <Pressable
-                onPress={() => setPickedFile(null)}
-                accessibilityRole="button"
-                accessibilityLabel="Remove file"
-                style={{ padding: spacing.xs }}
-              >
-                <AppIcon name="close" size={sizes.iconSm} color="textMuted" />
-              </Pressable>
-            </View>
-          </Card>
-        ) : (
-          <View style={[styles.pickGrid, { gap: spacing.md }]}>
-            <Pressable
-              onPress={() => handlePickImage('camera')}
-              accessibilityRole="button"
-              accessibilityLabel="Take photo with camera"
-              style={({ pressed }) => [
-                styles.pickCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderWidth: sizes.borderWidth,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.xs,
-                  opacity: pressed ? 0.8 : 1,
-                },
-                shadows.sm,
-              ]}
-            >
-              <AppIcon name="camera" color="success" size={sizes.iconLg} />
-              <ThemedText variant="bodyBold">Camera</ThemedText>
-              <ThemedText variant="caption" color="textMuted">Take photo</ThemedText>
-            </Pressable>
+          <Pressable
+            onPress={() => handlePickImage('library')}
+            accessibilityRole="button"
+            accessibilityLabel="Choose photo from library"
+            style={({ pressed }) => [
+              styles.pickCard,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderRadius: radii.lg,
+                padding: spacing.md,
+                gap: spacing.xs,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <AppIcon name="image" color="purple" size={sizes.iconLg} />
+            <ThemedText variant="bodyMedium" style={editorialType.rowTitle}>Photos</ThemedText>
+            <ThemedText variant="caption" color="textMuted">From gallery</ThemedText>
+          </Pressable>
 
-            <Pressable
-              onPress={() => handlePickImage('library')}
-              accessibilityRole="button"
-              accessibilityLabel="Choose photo from library"
-              style={({ pressed }) => [
-                styles.pickCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderWidth: sizes.borderWidth,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.xs,
-                  opacity: pressed ? 0.8 : 1,
-                },
-                shadows.sm,
-              ]}
-            >
-              <AppIcon name="image" color="purple" size={sizes.iconLg} />
-              <ThemedText variant="bodyBold">Photos</ThemedText>
-              <ThemedText variant="caption" color="textMuted">From gallery</ThemedText>
-            </Pressable>
+          <Pressable
+            onPress={handlePickDocument}
+            accessibilityRole="button"
+            accessibilityLabel="Browse document"
+            style={({ pressed }) => [
+              styles.pickCard,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderRadius: radii.lg,
+                padding: spacing.md,
+                gap: spacing.xs,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <AppIcon name="upload" color="primary" size={sizes.iconLg} />
+            <ThemedText variant="bodyMedium" style={editorialType.rowTitle}>Browse</ThemedText>
+            <ThemedText variant="caption" color="textMuted">PDF / Docs</ThemedText>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
 
-            <Pressable
-              onPress={handlePickDocument}
-              accessibilityRole="button"
-              accessibilityLabel="Browse document"
-              style={({ pressed }) => [
-                styles.pickCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderWidth: sizes.borderWidth,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.xs,
-                  opacity: pressed ? 0.8 : 1,
-                },
-                shadows.sm,
-              ]}
-            >
-              <AppIcon name="upload" color="primary" size={sizes.iconLg} />
-              <ThemedText variant="bodyBold">Browse</ThemedText>
-              <ThemedText variant="caption" color="textMuted">PDF / Docs</ThemedText>
-            </Pressable>
-          </View>
-        )}
-      </View>
+  const detailsSection = (
+    <View style={{ gap: spacing.lg }}>
+      <ThemedText variant="h3" style={editorialType.sectionTitle}>
+        Record Details
+      </ThemedText>
 
-      {/* Document Type Selection (synced from backend & cached in SQLite) */}
-      <View style={{ gap: spacing.sm }}>
-        <ThemedText variant="smallBold" color="textSecondary">
-          CATEGORY *
+      <View style={{ gap: spacing.xs }}>
+        <ThemedText variant="smallMedium" color="textSecondary">
+          Category *
         </ThemedText>
         <ScrollView
           horizontal
@@ -367,7 +383,6 @@ export default function FilesUploadScreen() {
         >
           {documentTypes.map((docType) => {
             const isSelected = selectedDocumentTypeId === docType.id;
-            const visual = getDocumentTypeVisualMeta(docType);
             return (
               <Pressable
                 key={docType.id}
@@ -378,22 +393,16 @@ export default function FilesUploadScreen() {
                 style={[
                   styles.categoryChip,
                   {
-                    borderRadius: radii.lg,
+                    borderRadius: radii.full,
                     borderWidth: sizes.borderWidth,
                     paddingHorizontal: spacing.md,
-                    paddingVertical: spacing.sm,
-                    gap: spacing.xs,
+                    paddingVertical: spacing.xs + spacing.xxs,
                     borderColor: isSelected ? colors.primary : colors.border,
                     backgroundColor: isSelected ? colors.primaryLight : colors.card,
                   },
                 ]}
               >
-                <AppIcon
-                  name={visual.icon}
-                  color={isSelected ? 'primary' : visual.colorToken}
-                  size={sizes.iconSm}
-                />
-                <ThemedText variant="smallBold" color={isSelected ? 'primary' : 'text'}>
+                <ThemedText variant="smallMedium" color={isSelected ? 'primary' : 'text'}>
                   {docType.label}
                 </ThemedText>
               </Pressable>
@@ -402,82 +411,132 @@ export default function FilesUploadScreen() {
         </ScrollView>
       </View>
 
-      {/* Title */}
-      <View style={{ gap: spacing.xs }}>
-        <ThemedText variant="smallBold" color="textSecondary">
-          RECORD TITLE *
-        </ThemedText>
-        <Input
-          value={title}
-          onChangeText={setTitle}
-          placeholder="e.g. Complete Blood Count (CBC)"
-          maxLength={200}
-        />
-      </View>
+      <Input
+        label="Record title"
+        required
+        value={title}
+        onChangeText={setTitle}
+        placeholder="e.g. Complete Blood Count (CBC)"
+        maxLength={200}
+        containerStyle={{ marginBottom: 0 }}
+      />
 
-      {/* Date */}
       <ProfileDatePicker
-        label="RECORD DATE"
+        label="Record Date"
         value={documentDate}
         onChange={setDocumentDate}
         mode="date"
       />
 
-      {/* Facility Name */}
-      <View style={{ gap: spacing.xs }}>
-        <ThemedText variant="smallBold" color="textSecondary">
-          CLINIC / FACILITY NAME (OPTIONAL)
-        </ThemedText>
-        <Input
-          value={facilityName}
-          onChangeText={setFacilityName}
-          placeholder="e.g. St. Luke's Medical Center"
-          maxLength={200}
-        />
-      </View>
-
-      {/* Clinical Notes */}
-      <View style={{ gap: spacing.xs }}>
-        <ThemedText variant="smallBold" color="textSecondary">
-          CLINICAL NOTES (OPTIONAL)
-        </ThemedText>
-        <Input
-          value={notes}
-          onChangeText={setNotes}
-          placeholder="Add clinical observations, instructions, or doctor remarks..."
-          multiline
-          numberOfLines={3}
-          maxLength={1000}
-          containerStyle={{ minHeight: 80 }}
-        />
-      </View>
-
-      {/* Save Button */}
-      <Button
-        label={isSaving ? 'Saving record...' : 'Save Health Record'}
-        variant="primary"
-        loading={isSaving}
-        disabled={!pickedFile || !title.trim() || isSaving}
-        fullWidth
-        onPress={handleSave}
-        icon="upload"
+      <Input
+        label="Clinic / facility name (optional)"
+        value={facilityName}
+        onChangeText={setFacilityName}
+        placeholder="e.g. St. Luke's Medical Center"
+        maxLength={200}
+        containerStyle={{ marginBottom: 0 }}
       />
-    </ScrollView>
+
+      <Input
+        label="Clinical notes (optional)"
+        value={notes}
+        onChangeText={setNotes}
+        placeholder="Add clinical observations, instructions, or doctor remarks..."
+        multiline
+        numberOfLines={3}
+        maxLength={1000}
+        containerStyle={{ minHeight: 80, marginBottom: 0 }}
+      />
+    </View>
+  );
+
+  return (
+    <DetailScreenScaffold
+      headerTitle="Add Health Record"
+      headerSubtitle="Upload document or photo"
+      showOfflineBanner={false}
+      maxWidth={isDesktop ? 1040 : 760}
+      footer={footerNode}
+    >
+      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+        <DetailHeroTitle style={editorialType.hero}>Add Health Record</DetailHeroTitle>
+        <ThemedText variant="small" color="textSecondary" style={editorialType.subtitle}>
+          Attach a lab result, prescription, certificate, or scan from your device.
+        </ThemedText>
+      </View>
+
+      {errorBanner ? (
+        <View
+          style={{
+            backgroundColor: colors.emergencyBg,
+            borderRadius: radii.lg,
+            padding: spacing.md,
+          }}
+        >
+          <View style={[styles.errorRow, { gap: spacing.sm }]}>
+            <AppIcon name="alert" color="emergencyText" size={sizes.iconMd} />
+            <ThemedText variant="bodyMedium" color="emergencyText" style={styles.flex}>
+              {errorBanner}
+            </ThemedText>
+          </View>
+        </View>
+      ) : null}
+
+      {isDesktop ? (
+        <View style={[styles.desktopColumns, { gap: spacing['2xl'] }]}>
+          <View style={styles.desktopLeftCol}>{attachmentSection}</View>
+          <View style={styles.desktopRightCol}>{detailsSection}</View>
+        </View>
+      ) : (
+        <View style={{ gap: spacing['2xl'] }}>
+          {attachmentSection}
+          <View style={[styles.sectionDivider, { backgroundColor: colors.borderLight }]} />
+          {detailsSection}
+        </View>
+      )}
+    </DetailScreenScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  container: {},
+  flex: { flex: 1, minWidth: 0 },
+  sectionDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+  },
+  desktopColumns: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    width: '100%',
+  },
+  desktopLeftCol: {
+    flex: 5,
+    minWidth: 0,
+  },
+  desktopRightCol: {
+    flex: 7,
+    minWidth: 0,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+  },
+  footerActionBtn: {
+    minWidth: 180,
+  },
   errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   pickGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
   },
   pickCard: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 96,
     alignItems: 'center',
     justifyContent: 'center',
   },

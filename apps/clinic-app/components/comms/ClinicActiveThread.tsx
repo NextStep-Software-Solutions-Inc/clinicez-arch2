@@ -36,7 +36,8 @@ import { getActiveThemeState, subscribeActiveTheme, theme } from '../../constant
 import { motionDurations, prefersReducedMotion } from '../../constants/motion';
 import { notify } from '../../utils/feedback';
 import { sanitizeToastText } from '../../utils/toastContent';
-import { getCommsApiBaseUrl } from '../../services/commsUrl';
+import { resolveAgainstOrigin } from '@shared/safe';
+import { commsApiUrl, getCommsApiBaseUrl } from '../../services/commsUrl';
 import type { ConversationDto } from '@clinicez/comms-sdk/core';
 
 interface ThreadParticipantLike {
@@ -800,14 +801,13 @@ export default function ClinicActiveThread({
           return null;
         }
 
-        const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
         const headers = await getCommsAuthHeaders();
         const ticket = headers.Authorization?.replace(/^Bearer\s+/i, '') ?? '';
 
         const uploadResults = await Promise.allSettled(
           validCandidates.map(async (item): Promise<ThreadAttachment> => {
             const uploaded = await AttachmentHelper.uploadAttachment(
-              `${base}/api/v1/comms/attachments/upload`,
+              commsApiUrl('/comms/attachments/upload'),
               item.input,
               item.fileName,
               ticket,
@@ -902,11 +902,10 @@ export default function ClinicActiveThread({
         throw new Error('Attachment is still syncing. Please try again in a moment.');
       }
 
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
       const headers = await getCommsAuthHeaders();
       const query = variant === 'thumbnail' ? '?variant=thumbnail&maxWidth=360' : '';
       const res = await fetch(
-        `${base}/api/v1/comms/attachments/${att.attachmentId}/download${query}`,
+        commsApiUrl(`/comms/attachments/${att.attachmentId}/download${query}`),
         {
           method: 'GET',
           headers,
@@ -946,9 +945,34 @@ export default function ClinicActiveThread({
 
       const { File, Paths } = await import('expo-file-system');
       const safeName = (att.fileName || 'attachment').replace(/[^\w.\-_]/g, '_');
-      const cacheName = variant === 'thumbnail' ? `thumb_${att.attachmentId}_${safeName}` : safeName;
+      const cacheName =
+        variant === 'thumbnail'
+          ? `thumb_${att.attachmentId}_${safeName}`
+          : `full_${att.attachmentId}_${safeName}`;
       const targetFile = new File(Paths.cache, cacheName);
-      const bytes = new Uint8Array(await typedBlob.arrayBuffer());
+      let arrayBuffer: ArrayBuffer;
+      if (typeof (typedBlob as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function') {
+        arrayBuffer = await typedBlob.arrayBuffer();
+      } else if (typeof FileReader !== 'undefined') {
+        arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (reader.result instanceof ArrayBuffer) {
+              resolve(reader.result);
+            } else {
+              reject(new Error('Failed to read attachment bytes.'));
+            }
+          };
+          reader.onerror = () => reject(reader.error ?? new Error('Failed to read attachment bytes.'));
+          reader.readAsArrayBuffer(typedBlob);
+        });
+      } else {
+        throw new Error('Binary attachment decoding is unavailable on this device.');
+      }
+      const bytes = new Uint8Array(arrayBuffer);
+      if (typeof targetFile.create === 'function') {
+        targetFile.create({ overwrite: true });
+      }
       targetFile.write(bytes);
       return {
         uri: targetFile.uri,
@@ -963,7 +987,6 @@ export default function ClinicActiveThread({
 
   const handleLoadAttachmentPreview = useCallback(
     async (att: ThreadAttachment): Promise<AttachmentPreviewData> => {
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
       const [preview, externalViewUrl] = await Promise.all([
         fetchAttachmentVariant(att),
         (async (): Promise<string | undefined> => {
@@ -971,7 +994,7 @@ export default function ClinicActiveThread({
           try {
             const headers = await getCommsAuthHeaders();
             const res = await fetch(
-              `${base}/api/v1/comms/attachments/${att.attachmentId}/view-link`,
+              commsApiUrl(`/comms/attachments/${att.attachmentId}/view-link`),
               {
                 method: 'POST',
                 headers,
@@ -983,7 +1006,7 @@ export default function ClinicActiveThread({
             if (!data?.viewUrl) return undefined;
             return data.viewUrl.startsWith('http://') || data.viewUrl.startsWith('https://')
               ? data.viewUrl
-              : `${base}${data.viewUrl.startsWith('/') ? '' : '/'}${data.viewUrl}`;
+              : resolveAgainstOrigin(data.viewUrl, getCommsApiBaseUrl());
           } catch {
             return undefined;
           }
@@ -1198,12 +1221,11 @@ export default function ClinicActiveThread({
         }
       });
 
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
       const headers = await getCommsAuthHeaders();
       const ticket = headers.Authorization?.replace(/^Bearer\s+/i, '') ?? '';
 
       const uploaded = await AttachmentHelper.uploadAttachment(
-        `${base}/api/v1/comms/attachments/upload`,
+        commsApiUrl('/comms/attachments/upload'),
         recordedBlob,
         fileName,
         ticket,
@@ -1252,8 +1274,8 @@ export default function ClinicActiveThread({
     if (canReopen && !resolvedPatientId) return;
     setIsReopening(true);
     try {
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
-      if (!base) {
+      const reopenUrl = commsApiUrl(`/comms/conversations/${conversationId}/reopen`);
+      if (!reopenUrl.startsWith('http://') && !reopenUrl.startsWith('https://')) {
         throw new Error('Communications service URL is not configured.');
       }
       const headers = await getCommsAuthHeaders();
@@ -1269,7 +1291,7 @@ export default function ClinicActiveThread({
             reason: 'Recovered from archive by clinic staff',
             isStaffReopen: true,
           };
-      const res = await fetch(`${base}/api/v1/comms/conversations/${conversationId}/reopen`, {
+      const res = await fetch(reopenUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
@@ -1399,9 +1421,8 @@ export default function ClinicActiveThread({
       return;
     }
     try {
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
       const headers = await getCommsAuthHeaders();
-      const res = await fetch(`${base}/api/v1/comms/conversations/${conversationId}/title`, {
+      const res = await fetch(commsApiUrl(`/comms/conversations/${conversationId}/title`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ title: trimmed }),
@@ -1438,9 +1459,8 @@ export default function ClinicActiveThread({
     const scopeLabel = conversation?.scope === 'StaffContext' ? 'care team' : 'conversation';
 
     try {
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
       const headers = await getCommsAuthHeaders();
-      const res = await fetch(`${base}/api/v1/comms/conversations/${conversationId}/participants`, {
+      const res = await fetch(commsApiUrl(`/comms/conversations/${conversationId}/participants`), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1478,9 +1498,8 @@ export default function ClinicActiveThread({
     const scopeLabel = conversation?.scope === 'StaffContext' ? 'care team' : 'conversation';
 
     try {
-      const base = getCommsApiBaseUrl().trim().replace(/\/+$/, '');
       const headers = await getCommsAuthHeaders();
-      const res = await fetch(`${base}/api/v1/comms/conversations/${conversationId}/participants/${encodeURIComponent(memberId)}`, {
+      const res = await fetch(commsApiUrl(`/comms/conversations/${conversationId}/participants/${encodeURIComponent(memberId)}`), {
         method: 'DELETE',
         headers,
       });

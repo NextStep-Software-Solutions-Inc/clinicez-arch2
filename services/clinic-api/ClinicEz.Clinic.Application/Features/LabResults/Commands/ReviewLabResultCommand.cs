@@ -31,6 +31,7 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
     private readonly IClinicContext _clinicContext;
     private readonly ILabResultReviewedPublisher _reviewPublisher;
     private readonly IPatientDocumentPublisher _documents;
+    private readonly ILabResultFileStore? _labFiles;
 
     public ReviewLabResultCommandHandler(
         IRepository<LabResult> resultRepo,
@@ -39,7 +40,8 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
         IUnitOfWork unitOfWork,
         IClinicContext clinicContext,
         ILabResultReviewedPublisher reviewPublisher,
-        IPatientDocumentPublisher documents)
+        IPatientDocumentPublisher documents,
+        ILabResultFileStore? labFiles = null)
     {
         _resultRepo = resultRepo;
         _orderRepo = orderRepo;
@@ -48,6 +50,7 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
         _clinicContext = clinicContext;
         _reviewPublisher = reviewPublisher;
         _documents = documents;
+        _labFiles = labFiles;
     }
 
     public async Task<LabResultReviewItemDto> Handle(ReviewLabResultCommand request, CancellationToken cancellationToken)
@@ -140,7 +143,20 @@ public class ReviewLabResultCommandHandler : IRequestHandler<ReviewLabResultComm
             Remarks = remarks,
             ReviewedAtUtc = now
         }, cancellationToken);
-        await _documents.PublishAsync(LabResultDocuments.For(order, result), cancellationToken);
+        byte[]? resultBytes = null;
+        if (_labFiles != null && !string.IsNullOrWhiteSpace(result.StorageKey))
+        {
+            try
+            {
+                resultBytes = await _labFiles.ReadAsync(result, cancellationToken);
+            }
+            catch (Exception ex) when (ex is System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException)
+            {
+                resultBytes = null;
+            }
+        }
+
+        await _documents.PublishAsync(LabResultDocuments.For(order, result, fileBytes: resultBytes), cancellationToken);
 
         try
         {

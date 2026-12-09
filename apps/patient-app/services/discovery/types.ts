@@ -41,6 +41,8 @@ export interface OrganizationEntity {
     coverImageUrl?: string;
     inviteCode?: string;
     addressHint?: string;
+    latitude?: number | null;
+    longitude?: number | null;
     privacyPolicyUrl: string;
     termsAndConditionsUrl: string;
     roles: OrganizationRole[];
@@ -65,11 +67,15 @@ export interface ClinicEntity {
     name: string;
     description: string;
     address: string;
+    latitude?: number | null;
+    longitude?: number | null;
     isPublic: boolean;
     supportsAppointments: boolean;
     isGated?: boolean;
     isUnlocked?: boolean;
     isOnlineBookingPaused?: boolean;
+    isClinicOnline?: boolean;
+    supportsTeleconsult?: boolean;
     operatingHours?: string | null;
     isPhilHealthAccredited?: boolean;
     contactNumber?: string | null;
@@ -119,6 +125,7 @@ export interface ClinicView extends ClinicEntity {
 export interface OrganizationDetail extends OrganizationView {
     linkedClinics: ClinicEntity[];
     membershipRoleName?: string;
+    isOnline?: boolean;
 }
 
 export interface ClinicService {
@@ -140,6 +147,8 @@ export interface BookingDraftRecord {
     id: string;
     clinicId: string;
     organizationId?: string | null;
+    providerId?: string | null;
+    providerName?: string | null;
     preferredDate?: string | null;
     preferredTime?: string | null;
     reason?: string | null;
@@ -153,6 +162,8 @@ export interface BookingDraftRecord {
 export interface BookingDraftInput {
     clinicId: string;
     organizationId?: string | null;
+    providerId?: string | null;
+    providerName?: string | null;
     preferredDate?: string;
     preferredTime?: string;
     reason: string;

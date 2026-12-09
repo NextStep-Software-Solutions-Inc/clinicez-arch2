@@ -99,7 +99,8 @@ public sealed class ClaimTokenService : IClaimTokenService
             DateOfBirth: claims.DateOfBirth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             MemberType: string.IsNullOrWhiteSpace(claims.MemberType) ? null : claims.MemberType.Trim(),
             IssuedAtUnix: ToUnixSeconds(claims.IssuedAtUtc),
-            ExpiresAtUnix: ToUnixSeconds(claims.ExpiresAtUtc)
+            ExpiresAtUnix: ToUnixSeconds(claims.ExpiresAtUtc),
+            FacilityId: claims.FacilityId
         );
 
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(wirePayload);
@@ -172,7 +173,8 @@ public sealed class ClaimTokenService : IClaimTokenService
             parsedDob,
             payload.MemberType,
             issuedAtUtc,
-            expiresAtUtc
+            expiresAtUtc,
+            payload.FacilityId
         );
 
         return ClaimTokenValidationResult.Success(claims);
@@ -207,6 +209,7 @@ public sealed class ClaimTokenService : IClaimTokenService
         [property: JsonPropertyName("dob")] string DateOfBirth,
         [property: JsonPropertyName("mt")] string? MemberType,
         [property: JsonPropertyName("iat")] long IssuedAtUnix,
-        [property: JsonPropertyName("exp")] long ExpiresAtUnix
+        [property: JsonPropertyName("exp")] long ExpiresAtUnix,
+        [property: JsonPropertyName("fid")] Guid? FacilityId = null
     );
 }

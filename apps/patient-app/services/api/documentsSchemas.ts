@@ -125,6 +125,28 @@ export const medicalCertificateSchema = z.object({
 });
 export type MedicalCertificateDto = z.infer<typeof medicalCertificateSchema>;
 
+export const referralLetterSchema = z.object({
+    id: z.string(),
+    referralNumber: z.string(),
+    issuerName: z.string(),
+    referringDoctorName: z.string(),
+    referringDoctorPrcLicense: z.string().nullish(),
+    referredToDoctor: z.string().nullish(),
+    referredToFacility: z.string(),
+    referredDepartment: z.string(),
+    urgency: z.string().default('Routine'),
+    reasonForReferral: z.string(),
+    provisionalDiagnosis: z.string(),
+    clinicalSummary: z.string(),
+    currentMedications: z.string().nullish(),
+    attachedDiagnostics: z.string().nullish(),
+    verificationUrl: z.string().nullish(),
+    referralDate: z.string(),
+    issuedAt: z.string(),
+    updatedAt: z.string(),
+});
+export type ReferralLetterDto = z.infer<typeof referralLetterSchema>;
+
 export const syncChangesPageSchema = z.object({
     cursor: z.string(),
     hasMore: z.boolean(),
@@ -132,6 +154,7 @@ export const syncChangesPageSchema = z.object({
     prescriptions: z.array(prescriptionSchema),
     labResults: z.array(labResultSchema),
     medicalCertificates: z.array(medicalCertificateSchema),
+    referralLetters: z.array(referralLetterSchema).default([]),
     grants: z.array(accessGrantSchema),
     notifications: z.array(syncNotificationSchema),
 });

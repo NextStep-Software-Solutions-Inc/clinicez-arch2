@@ -3,6 +3,7 @@ using ClinicEz.Patient.Application.Common.Errors;
 using ClinicEz.Patient.Application.Features.Documents;
 using ClinicEz.Patient.Application.Features.Documents.Commands.MarkPrescriptionExternallyDispensed;
 using ClinicEz.Patient.Application.Features.Documents.Commands.UploadLabResult;
+using ClinicEz.Patient.Application.Features.Documents.Queries;
 using ClinicEz.Shared.Common;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
@@ -100,6 +101,110 @@ public sealed class MarkPrescriptionExternallyDispensedEndpoint : IEndpoint
             .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict)
             .Produces<ApiResponse<object>>(StatusCodes.Status413PayloadTooLarge)
             .Produces<ApiResponse<object>>(StatusCodes.Status415UnsupportedMediaType)
+            .RequireAuthorization();
+    }
+}
+
+internal static class DocumentPdfEndpointHelper
+{
+    public static async Task<IResult> ServePdfAsync(
+        Guid patientId,
+        Guid documentId,
+        PatientDocumentPdfKind kind,
+        bool? download,
+        HttpContext httpContext,
+        ISender sender,
+        CancellationToken ct)
+    {
+        var result = await sender.Send(new GetPatientDocumentPdfQuery(patientId, kind, documentId), ct);
+        var disposition = download == true ? "attachment" : "inline";
+        var safeName = result.FileName.Replace("\"", string.Empty);
+        httpContext.Response.Headers.ContentDisposition = $"{disposition}; filename=\"{safeName}\"";
+        return Results.Stream(result.Stream, result.ContentType, enableRangeProcessing: true);
+    }
+}
+
+public sealed class GetPrescriptionPdfEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/patients/{patientId:guid}/documents/prescriptions/{prescriptionId:guid}/pdf", (
+                Guid patientId, Guid prescriptionId, [FromQuery] bool? download, HttpContext httpContext, ISender sender, CancellationToken ct) =>
+            DocumentPdfEndpointHelper.ServePdfAsync(patientId, prescriptionId, PatientDocumentPdfKind.Prescription, download, httpContext, sender, ct))
+            .WithTags("Documents")
+            .WithName("GetPrescriptionPdf")
+            .WithSummary("Stream or download an authenticated PDF copy of a patient prescription")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .RequireAuthorization();
+    }
+}
+
+public sealed class GetLabRequestPdfEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/patients/{patientId:guid}/documents/lab-requests/{labRequestId:guid}/pdf", (
+                Guid patientId, Guid labRequestId, [FromQuery] bool? download, HttpContext httpContext, ISender sender, CancellationToken ct) =>
+            DocumentPdfEndpointHelper.ServePdfAsync(patientId, labRequestId, PatientDocumentPdfKind.LabRequest, download, httpContext, sender, ct))
+            .WithTags("Documents")
+            .WithName("GetLabRequestPdf")
+            .WithSummary("Stream or download an authenticated PDF copy of a patient lab request")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .RequireAuthorization();
+    }
+}
+
+public sealed class GetMedicalCertificatePdfEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/patients/{patientId:guid}/documents/medical-certificates/{certificateId:guid}/pdf", (
+                Guid patientId, Guid certificateId, [FromQuery] bool? download, HttpContext httpContext, ISender sender, CancellationToken ct) =>
+            DocumentPdfEndpointHelper.ServePdfAsync(patientId, certificateId, PatientDocumentPdfKind.MedicalCertificate, download, httpContext, sender, ct))
+            .WithTags("Documents")
+            .WithName("GetMedicalCertificatePdf")
+            .WithSummary("Stream or download an authenticated PDF copy of a patient medical certificate")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .RequireAuthorization();
+    }
+}
+
+public sealed class GetReferralLetterPdfEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/patients/{patientId:guid}/documents/referral-letters/{referralId:guid}/pdf", (
+                Guid patientId, Guid referralId, [FromQuery] bool? download, HttpContext httpContext, ISender sender, CancellationToken ct) =>
+            DocumentPdfEndpointHelper.ServePdfAsync(patientId, referralId, PatientDocumentPdfKind.ReferralLetter, download, httpContext, sender, ct))
+            .WithTags("Documents")
+            .WithName("GetReferralLetterPdf")
+            .WithSummary("Stream or download an authenticated PDF copy of a patient referral letter")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .RequireAuthorization();
+    }
+}
+
+public sealed class GetLabResultPdfEndpoint : IEndpoint
+{
+    public void MapEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/patients/{patientId:guid}/documents/lab-results/{reportId:guid}/pdf", (
+                Guid patientId, Guid reportId, [FromQuery] bool? download, HttpContext httpContext, ISender sender, CancellationToken ct) =>
+            DocumentPdfEndpointHelper.ServePdfAsync(patientId, reportId, PatientDocumentPdfKind.LabResult, download, httpContext, sender, ct))
+            .WithTags("Documents")
+            .WithName("GetLabResultPdf")
+            .WithSummary("Stream or download an authenticated PDF copy of a patient lab result")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces<ApiResponse<object>>(StatusCodes.Status403Forbidden)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
             .RequireAuthorization();
     }
 }

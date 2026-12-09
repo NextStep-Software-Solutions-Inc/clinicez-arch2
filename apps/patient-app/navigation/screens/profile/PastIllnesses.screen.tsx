@@ -17,6 +17,7 @@ import { randomUUID } from 'expo-crypto';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { dialog } from '@utils/dialog';
 import { flushAndSyncProfile, deleteProfileListItem } from 'services/api/syncService';
 import { deletePatientPastIllness } from 'services/api/patientApi';
@@ -29,6 +30,7 @@ export default function PastIllnessesScreen() {
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const { spacing } = useAppTheme();
+  const layout = useScreenLayout();
   const [items, setItems] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const sheetRef = useRef<BottomSheetModalType>(null);
@@ -121,7 +123,20 @@ export default function PastIllnessesScreen() {
 
   return (
     <BottomSheetModalProvider>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { padding: spacing.md }]}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.pageBottomPadding,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
+      >
         <ProfileSectionHeader title="Past Illnesses" description="Record previous diagnoses and illnesses." />
         {items.map((item) => (
           <ProfileListItemCard

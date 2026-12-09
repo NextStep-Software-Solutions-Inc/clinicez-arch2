@@ -1,4 +1,5 @@
 using ClinicEz.Patient.Application.Common.Helpers;
+using ClinicEz.Patient.Application.Features.BookingDrafts.Commands.SubmitBookingDraft;
 using ClinicEz.Patient.Domain.Entities;
 using ClinicEz.Patient.Domain.Enums;
 using ClinicEz.Patient.Domain.Interfaces;
@@ -20,9 +21,24 @@ public sealed class CreatePatientCommandHandler : IRequestHandler<CreatePatientC
 
     public async Task<Guid> Handle(CreatePatientCommand request, CancellationToken cancellationToken)
     {
+        var fallbackEmail = request.VerifiedEmails?
+                .Select(SubmitBookingDraftCommandHandler.ResolveValidEmail)
+                .FirstOrDefault(e => e is not null)
+            ?? SubmitBookingDraftCommandHandler.ResolveValidEmail(request.Email);
+
         var existing = await _patientRepository.GetByClerkUserIdAsync(request.ClerkUserId, cancellationToken);
         if (existing is not null)
+        {
+            if (string.IsNullOrWhiteSpace(existing.Email) && fallbackEmail is not null)
+            {
+                existing.Email = fallbackEmail;
+                existing.UpdatedAt = DateTime.UtcNow;
+                _patientRepository.Update(existing);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+
             return existing.Id;
+        }
 
         if (request.VerifiedEmails is { Count: > 0 })
         {
@@ -35,6 +51,8 @@ public sealed class CreatePatientCommandHandler : IRequestHandler<CreatePatientC
                     unlinked.FirstName = request.FirstName.Trim();
                 if (string.IsNullOrWhiteSpace(unlinked.LastName) && !string.IsNullOrWhiteSpace(request.LastName))
                     unlinked.LastName = request.LastName.Trim();
+                if (string.IsNullOrWhiteSpace(unlinked.Email) && fallbackEmail is not null)
+                    unlinked.Email = fallbackEmail;
                 if (unlinked.DateOfBirth is null && request.DateOfBirth.HasValue)
                     unlinked.DateOfBirth = request.DateOfBirth;
                 if (!unlinked.Sex.HasValue && Enum.TryParse<SexType>(request.Sex, true, out var parsedSex))
@@ -69,7 +87,7 @@ public sealed class CreatePatientCommandHandler : IRequestHandler<CreatePatientC
             Sex = Enum.TryParse<SexType>(request.Sex, true, out var sex) ? sex : null,
             DateOfBirth = request.DateOfBirth,
             Nationality = request.Nationality ?? "Filipino",
-            Email = request.VerifiedEmails?.FirstOrDefault(),
+            Email = fallbackEmail,
         };
 
         await _patientRepository.AddAsync(patient, cancellationToken);

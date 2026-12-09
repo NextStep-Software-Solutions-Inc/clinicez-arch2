@@ -278,4 +278,90 @@ public sealed class SingletonAndListSyncProcessorTests
         obs.Notes.Should().Contain("Age at menopause: 51");
         obs.Notes.Should().Contain("Dysmenorrhea: Severe");
     }
+
+    [Fact]
+    public async Task PatientGovernmentIdSyncProcessor_RoundTripsHmoAndPwdMetadata()
+    {
+        await using var db = CreateDb();
+        var patientId = await SeedPatientAsync(db);
+        var ts = DateTime.UtcNow;
+
+        var hmoClientId = Guid.NewGuid();
+        var hmoLog = MakeLog(patientId, SyncableEntityTypes.PatientGovernmentId, SyncOperation.Create, null, new
+        {
+            clientId = hmoClientId,
+            patientId,
+            idType = "HMO",
+            idNumber = "MX-9001",
+            hmoProvider = "Maxicare",
+            hmoPlanType = "Platinum",
+            hmoCoverageStart = "2026-01-01",
+            hmoCoverageEnd = "2026-12-31",
+            updatedAt = ts,
+        });
+
+        var pwdClientId = Guid.NewGuid();
+        var pwdLog = MakeLog(patientId, SyncableEntityTypes.PatientGovernmentId, SyncOperation.Create, null, new
+        {
+            clientId = pwdClientId,
+            patientId,
+            idType = "PWD",
+            idNumber = "PWD-2026-42",
+            disabilityType = "Visual",
+            updatedAt = ts,
+        });
+
+        var processor = new PatientGovernmentIdSyncProcessor(db);
+        (await processor.ProcessAsync(hmoLog, CancellationToken.None)).Applied.Should().BeTrue();
+        (await processor.ProcessAsync(pwdLog, CancellationToken.None)).Applied.Should().BeTrue();
+        await db.SaveChangesAsync();
+
+        var hmo = await db.PatientGovernmentIds.SingleAsync(x => x.PatientId == patientId && x.IdType == GovernmentIdType.HMO);
+        hmo.IdNumber.Should().Be("MX-9001");
+        hmo.HmoProvider.Should().Be("Maxicare");
+        hmo.HmoPlanType.Should().Be("Platinum");
+        hmo.IssuedAt.Should().Be(new DateOnly(2026, 1, 1));
+        hmo.ExpiresAt.Should().Be(new DateOnly(2026, 12, 31));
+
+        var pwd = await db.PatientGovernmentIds.SingleAsync(x => x.PatientId == patientId && x.IdType == GovernmentIdType.PWD);
+        pwd.IdNumber.Should().Be("PWD-2026-42");
+        pwd.DisabilityType.Should().Be("Visual");
+
+        // Update HMO + clear PWD disabilityType
+        var hmoUpdate = MakeLog(patientId, SyncableEntityTypes.PatientGovernmentId, SyncOperation.Update, hmo.Id, new
+        {
+            clientId = hmoClientId,
+            patientId,
+            idType = "HMO",
+            idNumber = "MX-9002",
+            hmoProvider = "Medicard",
+            hmoPlanType = "VIP",
+            hmoCoverageStart = "2027-01-01",
+            hmoCoverageEnd = "2027-12-31",
+            updatedAt = ts.AddMinutes(1),
+        });
+        var pwdUpdate = MakeLog(patientId, SyncableEntityTypes.PatientGovernmentId, SyncOperation.Update, pwd.Id, new
+        {
+            clientId = pwdClientId,
+            patientId,
+            idType = "PWD",
+            idNumber = "PWD-2026-42",
+            disabilityType = (string?)null,
+            updatedAt = ts.AddMinutes(1),
+        });
+
+        (await processor.ProcessAsync(hmoUpdate, CancellationToken.None)).Applied.Should().BeTrue();
+        (await processor.ProcessAsync(pwdUpdate, CancellationToken.None)).Applied.Should().BeTrue();
+        await db.SaveChangesAsync();
+
+        var updatedHmo = await db.PatientGovernmentIds.SingleAsync(x => x.Id == hmo.Id);
+        updatedHmo.IdNumber.Should().Be("MX-9002");
+        updatedHmo.HmoProvider.Should().Be("Medicard");
+        updatedHmo.HmoPlanType.Should().Be("VIP");
+        updatedHmo.IssuedAt.Should().Be(new DateOnly(2027, 1, 1));
+        updatedHmo.ExpiresAt.Should().Be(new DateOnly(2027, 12, 31));
+
+        var updatedPwd = await db.PatientGovernmentIds.SingleAsync(x => x.Id == pwd.Id);
+        updatedPwd.DisabilityType.Should().BeNull();
+    }
 }

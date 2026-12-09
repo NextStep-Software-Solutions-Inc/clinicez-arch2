@@ -8,7 +8,7 @@ Every `docker-compose` file in the repository lives here, one folder per stack. 
 | [`laboratory-api`](laboratory-api/docker-compose.yml) | Laboratory API | `deploy-laboratory-api-dev.yml` |
 | [`pharmacy-api`](pharmacy-api/docker-compose.yml) | Pharmacy API | `deploy-pharmacy-api-dev.yml` |
 | [`organization-api`](organization-api/docker-compose.yml) | Organization API | `deploy-organization-api-dev.yml` |
-| [`patient-api`](patient-api/docker-compose.yml) | Patient API (+ `docker-compose.local.yml`, `docker-compose.local-build.yml` for local runs) | `deploy-patient-api-dev.yml` |
+| [`patient-api`](patient-api/docker-compose.yml) | Patient API (+ `docker-compose.local.yml`, `docker-compose.local-build.yml` for local runs) | `deploy-patient-api-dev.yml`, `deploy-patient-api-prod.yml` |
 | [`portal-api`](portal-api/docker-compose.yml) | Portal API | `deploy-portal-api-dev.yml`, `deploy-portal-api-prod.yml` |
 | [`philhealth-proxy`](philhealth-proxy/docker-compose.yml) | PhilHealth proxy | `deploy-philhealth-proxy-dev.yml` |
 | [`interop-hub`](interop-hub/docker-compose.yml) | Interop Hub (+ `docker-compose.local-hub.yml` for Local mode, `.env.example`) | `deploy-interop-hub-dev.yml` |

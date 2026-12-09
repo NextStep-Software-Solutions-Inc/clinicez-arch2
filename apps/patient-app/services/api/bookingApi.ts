@@ -10,8 +10,11 @@ export interface CreateBookingDraftRequest {
     preferredDate?: string | null;
     /** HH:mm */
     preferredTime?: string | null;
+    appointmentType?: 'InPerson' | 'Teleconsult';
     reason?: string | null;
+    chiefComplaint?: string | null;
     notes?: string | null;
+    termsAccepted?: boolean;
     /** JSON array of ShareableFieldKey values */
     shareFieldsJson: string;
     /** PascalCase sharing scope names, never Demographics (the API answers 400 otherwise) */
@@ -38,9 +41,12 @@ export async function submitBookingDraft(
     getToken: () => Promise<string | null>,
     patientId: string,
     draftId: string,
+    contactEmail?: string | null,
 ): Promise<string | null> {
+    const trimmedEmail = contactEmail?.trim();
     return api.post<string | null>(
         getToken,
         `/patients/${patientId}/booking-drafts/${draftId}/submit`,
+        trimmedEmail ? { contactEmail: trimmedEmail } : undefined,
     );
 }

@@ -146,7 +146,7 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             Arg.Is<ClinicMembership>(m =>
                 m.PatientId == _patientId &&
                 m.ClinicId == _clinicId &&
-                m.Status == ClinicMembershipStatus.Pending),
+                m.Status == ClinicMembershipStatus.Active),
             Arg.Any<CancellationToken>());
 
         _draftRepo.Received(1).Update(draft);
@@ -541,7 +541,8 @@ public sealed class SubmitBookingDraftCommandHandlerTests
             Address = "123 Ayala Ave, Makati",
             TenantId = "tenant-a",
             IsPublic = true,
-            SupportsAppointments = true
+            SupportsAppointments = true,
+            SupportsTeleconsult = true
         };
         _clinicRepo.GetByIdAsync(_clinicId, Arg.Any<CancellationToken>()).Returns(clinic);
 
@@ -706,5 +707,118 @@ public sealed class SubmitBookingDraftCommandHandlerTests
 
         capturedEmail.Should().NotBeNull();
         capturedEmail!.Model["appointmentsUrl"].Should().Be(expectedAppointmentsUrl);
+    }
+
+    [Fact]
+    public async Task Handle_ClinicAssignedDraftWithoutProviderOrTime_SendsRequestReceivedSubjectAndNullProvider()
+    {
+        var draft = ArrangeDraft();
+        draft.ProviderId = null;
+        draft.ProviderName = null;
+        draft.PreferredTime = null;
+
+        NotificationEmailRequestedPayload? capturedEmail = null;
+        _publisher.Enqueue(
+                InteropTypes.NotificationEmailRequested,
+                Arg.Any<Party>(),
+                Arg.Any<Party>(),
+                _draftId,
+                Arg.Any<NotificationEmailRequestedPayload>(),
+                Arg.Any<int>(),
+                Arg.Any<TimeSpan?>())
+            .Returns(call =>
+            {
+                capturedEmail = call.ArgAt<NotificationEmailRequestedPayload>(4);
+                return InteropEnvelope.Create(
+                    InteropTypes.NotificationEmailRequested,
+                    call.ArgAt<Party>(1),
+                    call.ArgAt<Party>(2),
+                    _draftId,
+                    capturedEmail);
+            });
+
+        var result = await CreateHandler().Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        result.Should().StartWith("PENDING-");
+        _published.Should().NotBeNull();
+        _published!.ProviderId.Should().BeNull();
+        _published.PreferredTime.Should().BeNull();
+        _published.PreferredDate.Should().Be(FuturePreferredDate);
+        _published.RequiresClinicAssignment.Should().BeTrue();
+
+        capturedEmail.Should().NotBeNull();
+        capturedEmail!.Subject.Should().StartWith("Appointment Request Received");
+        capturedEmail.Model["doctorName"].Should().Be("To be assigned");
+        capturedEmail.Model["scheduledTime"].Should().Be("To be confirmed");
+    }
+
+    [Fact]
+    public async Task Handle_WhenPatientProfileAndJwtEmailMissing_UsesFallbackEmailAndBackfillsProfile()
+    {
+        ArrangeDraft();
+        var patient = new Patient
+        {
+            Id = _patientId,
+            FirstName = "Maria",
+            LastName = "Clara",
+            Mobile = "+639171234567",
+            Email = null
+        };
+        _patientRepo.GetWithProfileAsync(_patientId, Arg.Any<CancellationToken>()).Returns(patient);
+
+        await CreateHandler().Handle(
+            new SubmitBookingDraftCommand(_patientId, _draftId, FallbackEmail: "  local.patient+clerk_test@example.com "),
+            CancellationToken.None);
+
+        patient.Email.Should().Be("local.patient+clerk_test@example.com");
+        _patientRepo.Received(1).Update(patient);
+        _publisher.Received(1).Enqueue(
+            InteropTypes.NotificationEmailRequested,
+            Party.PatientPlane,
+            Party.Portal,
+            _draftId,
+            Arg.Is<NotificationEmailRequestedPayload>(p =>
+                p.To == "local.patient+clerk_test@example.com" &&
+                p.TemplateKey == NotificationEmailTemplates.AppointmentBookingConfirmation),
+            Arg.Any<int>(),
+            Arg.Any<TimeSpan?>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenPatientProfileEmailAlreadyExists_DoesNotOverrideWithFallbackEmail()
+    {
+        ArrangeDraft();
+
+        await CreateHandler().Handle(
+            new SubmitBookingDraftCommand(_patientId, _draftId, FallbackEmail: "other@example.com"),
+            CancellationToken.None);
+
+        _publisher.Received(1).Enqueue(
+            InteropTypes.NotificationEmailRequested,
+            Party.PatientPlane,
+            Party.Portal,
+            _draftId,
+            Arg.Is<NotificationEmailRequestedPayload>(p => p.To == "juan@example.test"),
+            Arg.Any<int>(),
+            Arg.Any<TimeSpan?>());
+        _patientRepo.DidNotReceive().Update(Arg.Any<Patient>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenOpenClinicMembershipAlreadyPending_DoesNotAddDuplicateMembership()
+    {
+        ArrangeDraft();
+        _membershipRepo.GetByPatientAndClinicAsync(_patientId, _clinicId, Arg.Any<CancellationToken>())
+            .Returns(new ClinicMembership
+            {
+                PatientId = _patientId,
+                ClinicId = _clinicId,
+                Status = ClinicMembershipStatus.Pending,
+                ConsentedAt = DateTime.UtcNow
+            });
+
+        await CreateHandler().Handle(new SubmitBookingDraftCommand(_patientId, _draftId), CancellationToken.None);
+
+        await _membershipRepo.DidNotReceive().AddAsync(Arg.Any<ClinicMembership>(), Arg.Any<CancellationToken>());
     }
 }

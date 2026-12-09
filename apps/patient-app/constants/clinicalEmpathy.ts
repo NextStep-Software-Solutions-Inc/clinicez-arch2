@@ -77,6 +77,10 @@ export interface ClinicalEmpathyColors {
   emeraldDot: string;
   amberSoftBg: string;
   amberText: string;
+  amberGlassBg: string;
+  amberGlassBorder: string;
+  amberGlassIconBg: string;
+  amberGlassTitle: string;
   navyText: string;
   bodyText: string;
   mutedText: string;
@@ -89,6 +93,8 @@ export interface ClinicalEmpathyColors {
   glassPillBg: string;
   glassPillBorder: string;
   glassWaveBg: string;
+  dangerGlassBg: string;
+  dangerGlassBorder: string;
   healthPassMuted: string;
   sleepBarMuted: string;
   sleepBarActive: string;
@@ -129,6 +135,10 @@ export const clinicalEmpathyLightColors: ClinicalEmpathyColors = {
   emeraldDot: '#10B981',
   amberSoftBg: '#FEF3C7',
   amberText: '#D97706',
+  amberGlassBg: 'rgba(24, 16, 6, 0.58)',
+  amberGlassBorder: 'rgba(251, 191, 36, 0.52)',
+  amberGlassIconBg: 'rgba(251, 191, 36, 0.22)',
+  amberGlassTitle: '#FEF08A',
   navyText: '#0B1C30',
   bodyText: '#334155',
   mutedText: '#64748B',
@@ -141,6 +151,8 @@ export const clinicalEmpathyLightColors: ClinicalEmpathyColors = {
   glassPillBg: 'rgba(255, 255, 255, 0.16)',
   glassPillBorder: 'rgba(255, 255, 255, 0.24)',
   glassWaveBg: 'rgba(255, 255, 255, 0.18)',
+  dangerGlassBg: 'rgba(220, 38, 38, 0.28)',
+  dangerGlassBorder: 'rgba(248, 113, 113, 0.55)',
   healthPassMuted: 'rgba(244, 255, 252, 0.85)',
   sleepBarMuted: '#CBD5E1',
   sleepBarActive: '#334155',
@@ -181,6 +193,10 @@ export const clinicalEmpathyDarkColors: ClinicalEmpathyColors = {
   emeraldDot: '#10B981',
   amberSoftBg: 'rgba(245, 158, 11, 0.18)',
   amberText: '#FBBF24',
+  amberGlassBg: 'rgba(24, 16, 6, 0.58)',
+  amberGlassBorder: 'rgba(251, 191, 36, 0.52)',
+  amberGlassIconBg: 'rgba(251, 191, 36, 0.22)',
+  amberGlassTitle: '#FEF08A',
   navyText: '#F1F5F9',
   bodyText: '#CBD5E1',
   mutedText: '#94A3B8',
@@ -193,6 +209,8 @@ export const clinicalEmpathyDarkColors: ClinicalEmpathyColors = {
   glassPillBg: 'rgba(255, 255, 255, 0.16)',
   glassPillBorder: 'rgba(255, 255, 255, 0.24)',
   glassWaveBg: 'rgba(255, 255, 255, 0.18)',
+  dangerGlassBg: 'rgba(220, 38, 38, 0.28)',
+  dangerGlassBorder: 'rgba(248, 113, 113, 0.55)',
   healthPassMuted: 'rgba(244, 255, 252, 0.85)',
   sleepBarMuted: '#334155',
   sleepBarActive: '#94A3B8',
@@ -220,8 +238,8 @@ export const clinicalSpacing = {
   xxl: 32,
 } as const;
 
-export function buildClinicalTypography() {
-  return {
+export function buildClinicalTypography(scale = 1) {
+  const base = {
     displayLg: {
       ...ceFont('700'),
       fontSize: 34,
@@ -328,6 +346,17 @@ export function buildClinicalTypography() {
       fontVariant: ['tabular-nums'],
     } satisfies TextStyle,
   };
+  if (scale === 1) return base;
+  const scaled = {} as typeof base;
+  for (const key of Object.keys(base) as Array<keyof typeof base>) {
+    const entry = base[key];
+    (scaled as Record<string, TextStyle>)[key] = {
+      ...entry,
+      fontSize: Math.round(entry.fontSize * scale * 10) / 10,
+      lineHeight: Math.round(entry.lineHeight * scale * 10) / 10,
+    };
+  }
+  return scaled;
 }
 
 export const clinicalElevation = {
@@ -378,7 +407,7 @@ export const clinicalElevation = {
 export function useClinicalEmpathyTheme() {
   const appTheme = useAppTheme();
   const colors = appTheme.dark ? clinicalEmpathyDarkColors : clinicalEmpathyLightColors;
-  const typography = buildClinicalTypography();
+  const typography = buildClinicalTypography(appTheme.textScaleMultiplier ?? 1);
   return {
     dark: appTheme.dark,
     colors,

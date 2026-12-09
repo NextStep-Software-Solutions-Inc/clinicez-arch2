@@ -1,8 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import BackButton from '@ui/BackButton';
+import IconButton from '@ui/IconButton';
 import ThemedText from '@ui/ThemedText';
-import { AppIcon } from '@ui/Icon';
 import { useAppTheme } from '../../contexts/ThemeContext';
 
 interface FileViewerHeaderProps {
@@ -22,6 +23,7 @@ export default function FileViewerHeader({
 }: FileViewerHeaderProps) {
   const { colors, spacing, radii, sizes } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const actionBtnSize = Platform.OS === 'web' ? sizes.controlSm + spacing.xs : sizes.touchTarget;
 
   return (
     <View
@@ -29,23 +31,15 @@ export default function FileViewerHeader({
       style={[
         styles.header,
         {
-          backgroundColor: colors.surface,
+          backgroundColor: colors.background,
           borderBottomColor: colors.borderLight,
           paddingTop: Math.max(insets.top, spacing.xs),
-          paddingHorizontal: spacing.md,
+          paddingHorizontal: spacing.lg,
         },
       ]}
     >
-      <View style={[styles.inner, { height: sizes.headerHeight }]}>
-        <Pressable
-          onPress={onBack}
-          hitSlop={16}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-          style={({ pressed }) => [styles.iconBtn, pressed && styles.btnPressed]}
-        >
-          <AppIcon name="back" size={sizes.iconLg - 2} color="text" />
-        </Pressable>
+      <View style={[styles.inner, { height: sizes.headerHeight, gap: spacing.md }]}>
+        <BackButton onPress={onBack} />
 
         <View style={styles.titleColumn}>
           <View style={styles.titleRow}>
@@ -77,22 +71,16 @@ export default function FileViewerHeader({
         </View>
 
         {onShare ? (
-          <Pressable
-            onPress={onShare}
-            hitSlop={12}
-            accessibilityRole="button"
+          <IconButton
+            icon="share"
+            color="primary"
+            tone="outline"
             accessibilityLabel="Share file"
-            style={({ pressed }) => [
-              styles.iconBtn,
-              styles.shareBtn,
-              { backgroundColor: colors.surfaceSubtle, borderRadius: radii.full },
-              pressed && styles.btnPressed,
-            ]}
-          >
-            <AppIcon name="share" size={sizes.iconMd} color="primary" />
-          </Pressable>
+            tooltipPlacement="bottom"
+            onPress={onShare}
+          />
         ) : (
-          <View style={styles.iconBtnPlaceholder} />
+          <View style={{ width: actionBtnSize }} />
         )}
       </View>
     </View>
@@ -108,23 +96,6 @@ const styles = StyleSheet.create({
   inner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-  },
-  iconBtn: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shareBtn: {
-    width: 36,
-    height: 36,
-  },
-  btnPressed: {
-    opacity: 0.6,
-  },
-  iconBtnPlaceholder: {
-    width: 44,
   },
   titleColumn: {
     flex: 1,

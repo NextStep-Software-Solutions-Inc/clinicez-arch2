@@ -61,9 +61,15 @@ public sealed class PatientRepository : BaseRepository<Patient>, IPatientReposit
     public Task<Patient?> GetForMeByClerkUserIdAsync(string clerkUserId, CancellationToken cancellationToken = default)
         => Context.Patients
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.Addresses)
             .Include(p => p.GovernmentIds)
             .Include(p => p.Allergies)
+            .Include(p => p.ClinicMemberships)
+                .ThenInclude(m => m.Clinic)
+            .Include(p => p.ManagedDependents)
+                .ThenInclude(d => d.ClinicMemberships)
+                    .ThenInclude(m => m.Clinic)
             .FirstOrDefaultAsync(p => p.ClerkUserId == clerkUserId, cancellationToken);
 
     public Task<Patient?> GetByClinicEzIdAsync(string clinicEzId, CancellationToken cancellationToken = default)
@@ -101,6 +107,7 @@ public sealed class PatientRepository : BaseRepository<Patient>, IPatientReposit
             .Include(p => p.DentalVision)
             .Include(p => p.MentalHealthProfile)
             .Include(p => p.NcdQuestionnaire)
+            .Include(p => p.VitalSigns)
             .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<VitalSigns>> GetRecentVitalsAsync(Guid patientId, int take, CancellationToken cancellationToken = default)
@@ -114,5 +121,33 @@ public sealed class PatientRepository : BaseRepository<Patient>, IPatientReposit
         => await Context.VaccinationsAdministered.AsNoTracking()
             .Where(v => v.PatientId == patientId)
             .OrderByDescending(v => v.DateAdministered)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<Consultation>> GetRecentConsultationsAsync(Guid patientId, int take, CancellationToken cancellationToken = default)
+        => await Context.Consultations.AsNoTracking()
+            .Where(c => c.PatientId == patientId)
+            .OrderByDescending(c => c.ConsultedAt)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ImagingResult>> GetRecentImagingResultsAsync(Guid patientId, int take, CancellationToken cancellationToken = default)
+        => await Context.ImagingResults.AsNoTracking()
+            .Where(i => i.PatientId == patientId)
+            .OrderByDescending(i => i.PerformedAt)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<PatientPhysicalExamProfile>> GetPhysicalExamProfilesAsync(Guid patientId, int take, CancellationToken cancellationToken = default)
+        => await Context.PatientPhysicalExamProfiles.AsNoTracking()
+            .Where(p => p.PatientId == patientId)
+            .OrderByDescending(p => p.ExamDate)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ClinicalAssessment>> GetClinicalAssessmentsAsync(Guid patientId, int take, CancellationToken cancellationToken = default)
+        => await Context.ClinicalAssessments.AsNoTracking()
+            .Where(a => a.PatientId == patientId)
+            .OrderByDescending(a => a.Date)
+            .Take(take)
             .ToListAsync(cancellationToken);
 }

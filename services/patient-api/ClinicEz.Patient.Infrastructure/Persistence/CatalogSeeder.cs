@@ -20,6 +20,41 @@ public class CatalogSeeder : IDataSeeder
         "Davao Region", "Cordillera"
     };
 
+    private static readonly Dictionary<string, (double Lat, double Lng)> RegionCoordinates = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Metro Manila"] = (14.5547, 121.0244),
+        ["Central Luzon"] = (15.1450, 120.5887),
+        ["Calabarzon"] = (14.1008, 121.0794),
+        ["Northern Mindanao"] = (8.4542, 124.6319),
+        ["Western Visayas"] = (10.7202, 122.5621),
+        ["Central Visayas"] = (10.3157, 123.8854),
+        ["Bicol Region"] = (13.1391, 123.7438),
+        ["Ilocos Region"] = (16.6159, 120.3209),
+        ["Davao Region"] = (7.1907, 125.4553),
+        ["Cordillera"] = (16.4023, 120.5960),
+    };
+
+    private static (double Lat, double Lng)? ResolveRegionCoordinates(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        foreach (var kv in RegionCoordinates)
+        {
+            if (text.Contains(kv.Key, StringComparison.OrdinalIgnoreCase))
+                return kv.Value;
+        }
+        if (text.Contains("Makati", StringComparison.OrdinalIgnoreCase) || text.Contains("Manila", StringComparison.OrdinalIgnoreCase) || text.Contains("Demo Family Clinic", StringComparison.OrdinalIgnoreCase))
+            return RegionCoordinates["Metro Manila"];
+        if (text.Contains("Cagayan de Oro", StringComparison.OrdinalIgnoreCase))
+            return RegionCoordinates["Northern Mindanao"];
+        if (text.Contains("Cebu", StringComparison.OrdinalIgnoreCase))
+            return RegionCoordinates["Central Visayas"];
+        if (text.Contains("Davao", StringComparison.OrdinalIgnoreCase))
+            return RegionCoordinates["Davao Region"];
+        if (text.Contains("Baguio", StringComparison.OrdinalIgnoreCase))
+            return RegionCoordinates["Cordillera"];
+        return null;
+    }
+
     private static readonly string[] OrganizationThemes =
     {
         "Family Wellness Network", "Care Circle Alliance", "Community Health Collective",
@@ -56,9 +91,31 @@ public class CatalogSeeder : IDataSeeder
     {
         var now = DateTime.UtcNow;
 
-        // Only seed catalog if demo clinics are not already seeded
+        // Only seed catalog if demo clinics are not already seeded; backfill missing optional coordinates cleanly.
         if (context.Clinics.Any(c => c.TenantId == null))
         {
+            var dirty = false;
+            foreach (var existingClinic in context.Clinics.Where(c => c.Latitude == null || c.Longitude == null))
+            {
+                var coords = ResolveRegionCoordinates(existingClinic.Address) ?? ResolveRegionCoordinates(existingClinic.Name);
+                if (coords is { } c)
+                {
+                    existingClinic.Latitude = c.Lat;
+                    existingClinic.Longitude = c.Lng;
+                    dirty = true;
+                }
+            }
+            foreach (var existingOrg in context.Organizations.Where(o => o.Latitude == null || o.Longitude == null))
+            {
+                var coords = ResolveRegionCoordinates(existingOrg.AddressHint) ?? ResolveRegionCoordinates(existingOrg.Name);
+                if (coords is { } o)
+                {
+                    existingOrg.Latitude = o.Lat;
+                    existingOrg.Longitude = o.Lng;
+                    dirty = true;
+                }
+            }
+            if (dirty) context.SaveChanges();
             return;
         }
 
@@ -142,6 +199,7 @@ public class CatalogSeeder : IDataSeeder
                 UpdatedAt = now
             }).ToList();
 
+            var orgCoords = RegionCoordinates[region];
             organizations.Add(new Organization
             {
                 Id = orgId,
@@ -151,6 +209,8 @@ public class CatalogSeeder : IDataSeeder
                 LogoUrl = $"https://picsum.photos/seed/org-logo-{i}/80/80",
                 CoverImageUrl = $"https://picsum.photos/seed/org-cover-{i}/400/180",
                 AddressHint = region,
+                Latitude = orgCoords.Lat,
+                Longitude = orgCoords.Lng,
                 IsPublic = isPublic,
                 InviteCode = inviteCode,
                 PrivacyPolicyUrl = $"https://Clinic EZ.app/privacy/{slug}",
@@ -312,11 +372,14 @@ public class CatalogSeeder : IDataSeeder
                 }
             };
 
+            var clinicCoords = RegionCoordinates[region];
             clinics.Add(new Clinic
             {
                 Id = clinicId,
                 Name = $"{region} {specialty} Clinic",
                 Address = $"{region}, Philippines",
+                Latitude = clinicCoords.Lat,
+                Longitude = clinicCoords.Lng,
                 Description = $"A {(isPublic ? "public" : "private")} {specialty.ToLowerInvariant()} clinic built for online consultations and follow-up care.",
                 LogoUrl = $"https://picsum.photos/seed/clinic-logo-{i}/80/80",
                 CoverImageUrl = $"https://picsum.photos/seed/clinic-cover-{i}/400/180",

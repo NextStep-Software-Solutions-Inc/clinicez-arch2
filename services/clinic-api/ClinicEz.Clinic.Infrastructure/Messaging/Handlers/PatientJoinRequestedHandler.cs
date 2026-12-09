@@ -13,6 +13,7 @@ using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
+using ClinicEz.Shared.Workspace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -31,17 +32,20 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
     private readonly ClinicRecipientResolver _recipient;
     private readonly IPatientCodeGenerator _codeGenerator;
     private readonly ILogger<PatientJoinRequestedHandler> _logger;
+    private readonly IWorkspaceProfileProvider? _workspaceProfiles;
 
     public PatientJoinRequestedHandler(
         ApplicationDbContext dbContext,
         ClinicRecipientResolver recipient,
         ILogger<PatientJoinRequestedHandler> logger,
-        IPatientCodeGenerator? codeGenerator = null)
+        IPatientCodeGenerator? codeGenerator = null,
+        IWorkspaceProfileProvider? workspaceProfiles = null)
     {
         _dbContext = dbContext;
         _recipient = recipient;
         _logger = logger;
         _codeGenerator = codeGenerator ?? new PatientCodeGenerator(dbContext);
+        _workspaceProfiles = workspaceProfiles;
     }
 
     public async Task HandleAsync(PatientJoinRequestedPayload message, InteropMessageContext context, CancellationToken ct)
@@ -69,9 +73,18 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             return;
         }
 
-        // Validate join code if configured
-        if (!string.IsNullOrWhiteSpace(clinic.JoinCode))
+        // Validate join code & expiration whenever Members-Only or a join passcode is active
+        var requiresJoinCode = clinic.IsMembersOnly || !string.IsNullOrWhiteSpace(clinic.JoinCode);
+        if (requiresJoinCode)
         {
+            if (string.IsNullOrWhiteSpace(clinic.JoinCode))
+            {
+                _logger.LogWarning(
+                    "[PatientJoinRequestedHandler] Members-only clinic {ClinicId} has no JoinCode configured. Dropping message {MessageId}.",
+                    clinic.ClinicId, context.MessageId);
+                return;
+            }
+
             var normalizedProvidedCode = message.JoinCode?.Trim().ToUpperInvariant();
             var normalizedClinicCode = clinic.JoinCode.Trim().ToUpperInvariant();
             if (!string.Equals(normalizedProvidedCode, normalizedClinicCode, StringComparison.Ordinal))
@@ -81,26 +94,24 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
                     clinic.ClinicId, normalizedProvidedCode, normalizedClinicCode, context.MessageId);
                 return;
             }
+
+            if (clinic.JoinCodeExpiresAt.HasValue && clinic.JoinCodeExpiresAt.Value < DateTime.UtcNow)
+            {
+                _logger.LogWarning(
+                    "[PatientJoinRequestedHandler] JoinCode for clinic {ClinicId} expired at {ExpiredAt}. Dropping message {MessageId}.",
+                    clinic.ClinicId, clinic.JoinCodeExpiresAt.Value, context.MessageId);
+                return;
+            }
         }
 
-        // Validate join code expiration
-        if (clinic.JoinCodeExpiresAt.HasValue && clinic.JoinCodeExpiresAt.Value < DateTime.UtcNow)
-        {
-            _logger.LogWarning(
-                "[PatientJoinRequestedHandler] JoinCode for clinic {ClinicId} expired at {ExpiredAt}. Dropping message {MessageId}.",
-                clinic.ClinicId, clinic.JoinCodeExpiresAt.Value, context.MessageId);
-            return;
-        }
-
-        // Check idempotency: check by CloudPatientId matching correlation ID or JoinRequestId
+        // Check idempotency using JoinRequestId / CorrelationId (never overload CloudPatientId)
         var correlationIdStr = context.CorrelationId.ToString();
-        var existingPatient = await _dbContext.Patients
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(p =>
-                !p.IsDeleted && p.ClinicId == clinic.ClinicId &&
-                (p.CloudPatientId == context.CorrelationId ||
-                 (message.JoinRequestId.HasValue && (p.Id == message.JoinRequestId.Value || p.CloudPatientId == message.JoinRequestId.Value))),
-                ct);
+        var existingPatient = await ClinicJoinPatientLookup.FindByJoinIdentifiersAsync(
+            _dbContext,
+            clinic.ClinicId,
+            message.JoinRequestId,
+            context.CorrelationId,
+            ct);
 
         if (existingPatient != null)
         {
@@ -124,19 +135,30 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             : new Dictionary<string, object?>();
 
         customFields["join_tracking_id"] = correlationIdStr;
+        if (message.JoinRequestId.HasValue && message.JoinRequestId.Value != Guid.Empty)
+        {
+            customFields["join_request_id"] = message.JoinRequestId.Value.ToString();
+        }
 
         if (!string.IsNullOrWhiteSpace(message.Address) && !customFields.ContainsKey("primary_address_line"))
         {
             customFields["primary_address_line"] = message.Address.Trim();
         }
 
-        // Create Patient in quarantine
+        // Duplicate detection against active unarchived clinic charts (stored strictly clinic-internal for RA 10173 compliance)
+        var duplicateMatches = await DetectPotentialDuplicatesAsync(clinic.ClinicId, message, ct);
+        if (duplicateMatches.Count > 0)
+        {
+            customFields["potential_duplicate_matches"] = duplicateMatches;
+        }
+
+        // Create Patient in quarantine (CloudPatientId remains null until claimed/linked)
         var clinicPatient = new Patient
         {
             Id = patientId,
             TenantId = clinic.TenantId,
             ClinicId = clinic.ClinicId,
-            CloudPatientId = message.JoinRequestId ?? context.CorrelationId,
+            CloudPatientId = null,
             PatientCode = patientCode,
             FirstName = message.FirstName.Trim(),
             LastName = message.LastName.Trim(),
@@ -223,39 +245,27 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             }
         }
 
-        // Daily sequential QueueItem token generation: Q-{seq:D3}
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var lastQueueSeq = await _dbContext.QueueItems
-            .IgnoreQueryFilters()
-            .Where(q => q.ClinicId == clinic.ClinicId && q.QueueDate == today)
-            .MaxAsync(q => (int?)q.SequenceNumber, ct) ?? 0;
+        DateOnly today;
+        if (!string.IsNullOrWhiteSpace(clinic.TimeZoneId) || _workspaceProfiles != null)
+        {
+            WorkspaceProfile? workspaceProfile = null;
+            if (_workspaceProfiles != null && !string.IsNullOrWhiteSpace(clinic.TenantId))
+            {
+                workspaceProfile = await _workspaceProfiles.GetAsync(clinic.TenantId, ct);
+            }
 
-        var nextQueueSeq = lastQueueSeq + 1;
-        var queueNumber = $"Q-{nextQueueSeq:D3}";
+            var effectiveTzId = ClinicTimeZoneResolver.ResolveEffectiveTimeZoneId(clinic, workspaceProfile);
+            var tz = ClinicTimeZoneResolver.ResolveTimeZone(effectiveTzId);
+            today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
+        }
+        else
+        {
+            today = DateOnly.FromDateTime(DateTime.UtcNow);
+        }
 
         var middleInitial = !string.IsNullOrWhiteSpace(clinicPatient.MiddleName) ? $" {clinicPatient.MiddleName[0]}." : "";
         var suffixStr = !string.IsNullOrWhiteSpace(clinicPatient.Suffix) ? $" {clinicPatient.Suffix}" : "";
         var fullPatientName = $"{clinicPatient.LastName}, {clinicPatient.FirstName}{middleInitial}{suffixStr}";
-
-        var queueItem = new QueueItem
-        {
-            Id = Guid.NewGuid(),
-            TenantId = clinic.TenantId,
-            ClinicId = clinic.ClinicId,
-            QueueNumber = queueNumber,
-            SequenceNumber = nextQueueSeq,
-            QueueDate = today,
-            PatientId = clinicPatient.Id,
-            PatientName = fullPatientName,
-            Priority = QueuePriority.Routine,
-            Status = QueueStatus.Waiting,
-            CheckInTime = DateTime.UtcNow,
-            ChiefComplaint = message.ReasonForVisit?.Trim(),
-            CreatedAt = DateTime.UtcNow,
-            CreatedBy = "System:PatientJoin"
-        };
-
-        await _dbContext.QueueItems.AddAsync(queueItem, ct);
 
         // Quarantined attachments persistence into ClinicRecordAttachments
         if (message.Attachments != null && message.Attachments.Count > 0)
@@ -300,26 +310,118 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
 
         await _dbContext.Patients.AddAsync(clinicPatient, ct);
 
-        const int maxAttempts = 3;
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        string queueNumber = string.Empty;
+        var queueGateKey = ClinicConcurrencyGate.QueueKey(clinic.ClinicId, today);
+        await ClinicConcurrencyGate.ExecuteAsync(queueGateKey, async () =>
         {
-            try
-            {
-                await _dbContext.SaveChangesAsync(ct);
-                break;
-            }
-            catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
-            {
-                if (attempt >= maxAttempts)
-                {
-                    throw new InvalidOperationException($"Failed to ingest patient join request after {maxAttempts} sequence allocation attempts.", ex);
-                }
+            var existingActive = await ActiveQueueTicketHelper.FindActiveTicketAsync(
+                _dbContext.QueueItems.IgnoreQueryFilters(),
+                _dbContext.Patients.IgnoreQueryFilters(),
+                clinic.ClinicId,
+                today,
+                clinicPatient.Id,
+                clinicPatient.CloudPatientId,
+                ct);
 
-                await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(clinic.TenantId, clinic.ClinicId, year, ct);
-                var nextCode = await _codeGenerator.GenerateNextCodeAsync(clinic.TenantId, clinic.ClinicId, year, ct);
-                clinicPatient.PatientCode = nextCode;
+            if (existingActive != null)
+            {
+                queueNumber = existingActive.QueueNumber;
             }
-        }
+            else
+            {
+                var (nextQueueSeq, allocatedQueueNumber) = await QueueSeriesHelper.GetNextQueueSequenceAsync(
+                    _dbContext.QueueItems
+                        .IgnoreQueryFilters()
+                        .Where(q => !q.IsDeleted && q.ClinicId == clinic.ClinicId && q.QueueDate == today),
+                    "Q",
+                    ct);
+
+                queueNumber = allocatedQueueNumber;
+
+                var queueItem = new QueueItem
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = clinic.TenantId,
+                    ClinicId = clinic.ClinicId,
+                    QueueNumber = queueNumber,
+                    SequenceNumber = nextQueueSeq,
+                    QueueDate = today,
+                    PatientId = clinicPatient.Id,
+                    CloudPatientId = clinicPatient.CloudPatientId,
+                    PatientName = fullPatientName,
+                    Priority = QueuePriority.Routine,
+                    Status = QueueStatus.Waiting,
+                    VisitType = VisitType.RoutineCheckup,
+                    CheckInTime = DateTime.UtcNow,
+                    ChiefComplaint = message.ReasonForVisit?.Trim(),
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "System:PatientJoin"
+                };
+
+                await _dbContext.QueueItems.AddAsync(queueItem, ct);
+            }
+
+            var joinSourceId = clinicPatient.Id.ToString();
+            var joinNotifExists = await _dbContext.StaffNotifications
+                .IgnoreQueryFilters()
+                .AnyAsync(n =>
+                    n.ClinicId == clinic.ClinicId &&
+                    n.SourceType == "PatientJoin" &&
+                    n.SourceId == joinSourceId,
+                    ct);
+
+            if (!joinNotifExists)
+            {
+                var dupCount = duplicateMatches.Count;
+                var notifTitle = dupCount > 0
+                    ? $"Verification Required ({dupCount} possible duplicate{(dupCount == 1 ? "" : "s")}): {fullPatientName}"
+                    : $"Verification Required: {fullPatientName}";
+                var notifBody = dupCount > 0
+                    ? $"{fullPatientName} self-registered via reception link/QR ({queueNumber}). {dupCount} existing active chart match(es) detected — review whether to verify as new or attach visit to an existing chart."
+                    : $"{fullPatientName} self-registered via reception link/QR ({queueNumber}) and requires staff verification.";
+
+                await _dbContext.StaffNotifications.AddAsync(new StaffNotification
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = clinic.TenantId,
+                    ClinicId = clinic.ClinicId,
+                    RecipientStaffId = null,
+                    RecipientRole = null,
+                    Title = notifTitle,
+                    Body = notifBody,
+                    Category = StaffNotificationCategory.Queue,
+                    Urgency = NotificationUrgency.Urgent,
+                    ActionRoute = "Patients",
+                    ActionParamsJson = $"{{\"patientId\":\"{clinicPatient.Id}\",\"verificationFilter\":\"PendingVerification\"}}",
+                    SourceType = "PatientJoin",
+                    SourceId = joinSourceId,
+                    IsRead = false,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = "System:PatientJoin"
+                }, ct);
+            }
+
+            const int maxAttempts = 3;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    await _dbContext.SaveChangesAsync(ct);
+                    break;
+                }
+                catch (DbUpdateException ex) when (PatientCodeCollisionDetector.IsPatientCodeCollision(ex))
+                {
+                    if (attempt >= maxAttempts)
+                    {
+                        throw new InvalidOperationException($"Failed to ingest patient join request after {maxAttempts} sequence allocation attempts.", ex);
+                    }
+
+                    await _codeGenerator.SynchronizeTrackerWithMaxExistingAsync(clinic.TenantId, clinic.ClinicId, year, ct);
+                    var nextCode = await _codeGenerator.GenerateNextCodeAsync(clinic.TenantId, clinic.ClinicId, year, ct);
+                    clinicPatient.PatientCode = nextCode;
+                }
+            }
+        }, ct);
 
         _logger.LogInformation(
             "[PatientJoinRequestedHandler] Successfully ingested join request for patient {PatientId} ({PatientCode}) at clinic {ClinicId} with queue ticket {QueueNumber}.",
@@ -363,5 +465,132 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
             "immunization" => "ImmunizationRecord",
             _ => "LabResult"
         };
+    }
+
+    private async Task<List<Dictionary<string, object?>>> DetectPotentialDuplicatesAsync(
+        Guid clinicId,
+        PatientJoinRequestedPayload message,
+        CancellationToken ct)
+    {
+        var rawPin = message.PhilHealthPin?.Trim();
+        var digitsPin = !string.IsNullOrWhiteSpace(rawPin) ? FuzzyMatcher.NormalizePhilHealthPin(rawPin) : null;
+        var contact = message.ContactNumber?.Trim();
+        var normContact = !string.IsNullOrWhiteSpace(contact) ? FuzzyMatcher.NormalizePhone(contact) : null;
+        var firstName = message.FirstName?.Trim();
+        var lastName = message.LastName?.Trim();
+        var dob = message.DateOfBirth;
+
+        bool hasPin = !string.IsNullOrWhiteSpace(rawPin);
+        bool hasContact = !string.IsNullOrWhiteSpace(contact) && !string.IsNullOrWhiteSpace(normContact);
+        bool hasNameDob = !string.IsNullOrWhiteSpace(firstName) && !string.IsNullOrWhiteSpace(lastName) && dob != default;
+
+        if (!hasPin && !hasContact && !hasNameDob)
+        {
+            return new List<Dictionary<string, object?>>();
+        }
+
+        var candidates = await _dbContext.Patients
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(p => !p.IsDeleted &&
+                        !p.IsArchived &&
+                        p.ClinicId == clinicId &&
+                        ((hasPin && p.PhilHealthNumber != null && p.PhilHealthNumber.Trim().Length > 0) ||
+                         (hasContact && p.ContactNumber.Length > 0) ||
+                         (hasNameDob && p.DateOfBirth == dob)))
+            .Take(200)
+            .ToListAsync(ct);
+
+        var scored = new List<(Patient Patient, int Score, List<string> Signals)>();
+        foreach (var p in candidates)
+        {
+            var score = 0;
+            var signals = new List<string>();
+
+            if (hasPin && !string.IsNullOrWhiteSpace(p.PhilHealthNumber))
+            {
+                var candPin = FuzzyMatcher.NormalizePhilHealthPin(p.PhilHealthNumber);
+                if (p.PhilHealthNumber.Trim().Equals(rawPin, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(digitsPin) && candPin == digitsPin))
+                {
+                    score += 60;
+                    signals.Add("PhilHealth PIN");
+                }
+            }
+
+            if (hasContact && !string.IsNullOrWhiteSpace(p.ContactNumber))
+            {
+                var candPhone = FuzzyMatcher.NormalizePhone(p.ContactNumber);
+                if (!string.IsNullOrEmpty(candPhone) && candPhone == normContact)
+                {
+                    score += 50;
+                    signals.Add("Contact Number");
+                }
+            }
+
+            if (hasNameDob && p.DateOfBirth == dob)
+            {
+                if (p.FirstName.Trim().Equals(firstName, StringComparison.OrdinalIgnoreCase) &&
+                    p.LastName.Trim().Equals(lastName, StringComparison.OrdinalIgnoreCase))
+                {
+                    score += 60;
+                    signals.Add("Full Name + DOB");
+                }
+                else
+                {
+                    var distFirst = FuzzyMatcher.LevenshteinDistance(p.FirstName, firstName!);
+                    var distLast = FuzzyMatcher.LevenshteinDistance(p.LastName, lastName!);
+                    var sim = FuzzyMatcher.CalculateSimilarity($"{p.FirstName} {p.LastName}", $"{firstName} {lastName}");
+                    if ((distFirst <= 2 && distLast <= 2) || sim >= 0.80)
+                    {
+                        score += 50;
+                        signals.Add("Similar Name + DOB");
+                    }
+                }
+            }
+
+            if (score >= 50)
+            {
+                scored.Add((p, score, signals));
+            }
+        }
+
+        if (scored.Count == 0)
+        {
+            return new List<Dictionary<string, object?>>();
+        }
+
+        var top = scored
+            .OrderByDescending(x => x.Score)
+            .ThenBy(x => x.Patient.LastName)
+            .Take(10)
+            .ToList();
+
+        var topIds = top.Select(x => x.Patient.Id).ToList();
+        var consultCounts = await _dbContext.Consultations
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(c => !c.IsDeleted && c.ClinicId == clinicId && topIds.Contains(c.PatientId))
+            .GroupBy(c => c.PatientId)
+            .Select(g => new { PatientId = g.Key, Count = g.Count(), LastAt = g.Max(x => (DateTime?)x.EncounterDate) })
+            .ToDictionaryAsync(x => x.PatientId, ct);
+
+        return top.Select(x =>
+        {
+            consultCounts.TryGetValue(x.Patient.Id, out var cs);
+            return new Dictionary<string, object?>
+            {
+                ["patientId"] = x.Patient.Id,
+                ["patientCode"] = x.Patient.PatientCode,
+                ["fullName"] = $"{x.Patient.LastName}, {x.Patient.FirstName}",
+                ["dateOfBirth"] = x.Patient.DateOfBirth?.ToString("yyyy-MM-dd"),
+                ["contactNumber"] = x.Patient.ContactNumber,
+                ["philHealthNumber"] = x.Patient.PhilHealthNumber,
+                ["score"] = x.Score,
+                ["matchedSignals"] = x.Signals,
+                ["consultationCount"] = cs?.Count ?? 0,
+                ["lastVisitAt"] = cs?.LastAt?.ToString("O")
+            };
+        }).ToList();
     }
 }

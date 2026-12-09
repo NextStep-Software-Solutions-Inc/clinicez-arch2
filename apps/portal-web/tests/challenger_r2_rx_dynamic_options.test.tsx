@@ -94,8 +94,10 @@ function renderWithSelectedPharmacy(
 
 describe("Milestone R2 Challenger: Empirical Dynamic Options & Other Drugstore Verification", () => {
   const originalFetch = globalThis.fetch;
+  const originalPortalApiUrl = process.env.NEXT_PUBLIC_PORTAL_API_URL;
 
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_PORTAL_API_URL = "https://portal.api.test/api/v1";
     mockOptionSetRequested = null;
     mockDynamicOptions = [];
     optionsService.clearCache();
@@ -103,6 +105,11 @@ describe("Milestone R2 Challenger: Empirical Dynamic Options & Other Drugstore V
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    if (originalPortalApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_PORTAL_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_PORTAL_API_URL = originalPortalApiUrl;
+    }
   });
 
   // =========================================================================

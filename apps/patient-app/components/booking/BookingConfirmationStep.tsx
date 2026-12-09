@@ -1,9 +1,15 @@
 import React, { memo, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { format } from 'date-fns';
 import * as Clipboard from 'expo-clipboard';
+import { useAppTheme } from '../../contexts/ThemeContext';
+import Badge from '../ui/Badge';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
 import { AppIcon } from '../ui/Icon';
-import { useClinicalEmpathyTheme } from '../../constants/clinicalEmpathy';
-import type { ConsultationMode } from './BookingSlotStep';
+import ThemedText from '../ui/ThemedText';
+import { SquircleThumb } from '../discovery/DetailUiParts';
+import { formatDoctorDisplayName, type ConsultationMode } from './bookingUtils';
 import { maskPatientEmail } from './emailMask';
 
 export { maskPatientEmail };
@@ -11,30 +17,44 @@ export { maskPatientEmail };
 export interface BookingConfirmationStepProps {
   bookingReference: string;
   patientEmail?: string | null;
-  doctorName: string;
+  doctorName?: string | null;
+  doctorAvatarUrl?: string | null;
+  facilityName?: string | null;
+  appointmentDate?: Date;
+  slotLabel?: string;
   consultationMode?: ConsultationMode;
+  isPendingClinicAssignment?: boolean;
   onViewAppointments: () => void;
   onBackToHome: () => void;
 }
 
+/** Step 4: clean booking confirmation summary, copyable reference, and post-booking actions. */
 function BookingConfirmationStepComponent({
   bookingReference,
   patientEmail,
   doctorName,
+  doctorAvatarUrl,
+  facilityName,
+  appointmentDate,
+  slotLabel,
   consultationMode = 'in_person',
+  isPendingClinicAssignment = false,
   onViewAppointments,
   onBackToHome,
 }: BookingConfirmationStepProps) {
-  const { colors, typography, radii, spacing, elevation } = useClinicalEmpathyTheme();
+  const { colors, radii, sizes, spacing } = useAppTheme();
   const [hasCopied, setHasCopied] = useState(false);
 
+  const displayDoctorName = isPendingClinicAssignment || !doctorName
+    ? 'Any Available Provider'
+    : formatDoctorDisplayName(doctorName);
   const maskedEmail = useMemo(() => maskPatientEmail(patientEmail), [patientEmail]);
 
   const handleCopyReference = async () => {
     try {
       await Clipboard.setStringAsync(bookingReference);
       setHasCopied(true);
-      setTimeout(() => setHasCopied(false), 2000);
+      setTimeout(() => setHasCopied(false), 2500);
     } catch {
       // Clipboard may be restricted in some environments
     }
@@ -42,278 +62,152 @@ function BookingConfirmationStepComponent({
 
   return (
     <View style={styles.container}>
-      {/* Success Hero Section */}
       <View style={[styles.heroSection, { marginTop: spacing.lg }]}>
         <View
           style={[
-            styles.outerBadgeCircle,
+            styles.iconCircle,
             {
+              backgroundColor: colors.primaryLight,
               borderRadius: radii.full,
-              backgroundColor: colors.mintSoftBg,
             },
           ]}
         >
-          <View
-            style={[
-              styles.middleBadgeCircle,
-              {
-                borderRadius: radii.full,
-                backgroundColor: colors.mintBadgeBg,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.innerBadgeCircle,
-                {
-                  borderRadius: radii.full,
-                  backgroundColor: colors.primary,
-                },
-              ]}
-            >
-              <AppIcon name="check" size={30} color={colors.onPrimary} strokeWidth={3} />
-            </View>
-          </View>
+          <AppIcon
+            name="clock"
+            size={32}
+            color="primary"
+            strokeWidth={2.75}
+          />
         </View>
 
-        <View
-          style={[
-            styles.completedPill,
-            {
-              backgroundColor: colors.mintAvatarBg,
-              borderRadius: radii.full,
-              paddingHorizontal: spacing.md,
-              paddingVertical: spacing.xs,
-              marginTop: spacing.lg,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              typography.labelSm,
-              { color: colors.mintAvatarText, fontWeight: '700', letterSpacing: 0.5 },
-            ]}
-          >
-            STEP 3 OF 3 • COMPLETED
-          </Text>
+        <View style={{ marginTop: spacing.md }}>
+          <Badge
+            label={isPendingClinicAssignment ? 'Pending Clinic Assignment' : 'Pending Clinic Confirmation'}
+            tone="warning"
+            size="md"
+          />
         </View>
 
-        <Text
-          style={[
-            typography.headlineLg,
-            {
-              color: colors.navyText,
-              textAlign: 'center',
-              marginTop: spacing.md,
-            },
-          ]}
+        <ThemedText
+          variant="h2"
+          color="text"
+          style={[styles.centerText, { marginTop: spacing.md }]}
         >
-          Appointment Confirmed!
-        </Text>
+          Appointment Request Sent!
+        </ThemedText>
 
-        <Text
-          style={[
-            typography.bodyMd,
-            {
-              color: colors.bodyText,
-              textAlign: 'center',
-              marginTop: spacing.sm,
-              paddingHorizontal: spacing.md,
-            },
-          ]}
+        <ThemedText
+          variant="body"
+          color="textSecondary"
+          style={[styles.centerText, { marginTop: spacing.xs, paddingHorizontal: spacing.md }]}
         >
-          {maskedEmail ? (
-            <>
-              Your consultation is officially scheduled. We&apos;ve sent a summary to{' '}
-              <Text style={{ fontWeight: '700', color: colors.navyText }}>{maskedEmail}</Text>.
-            </>
-          ) : (
-            'Your consultation is officially scheduled. You can review your booking details anytime in My Appointments.'
-          )}
-        </Text>
+          {isPendingClinicAssignment
+            ? maskedEmail
+              ? `The clinic will assign an available doctor and confirm your appointment time. We've sent your request summary to ${maskedEmail}.`
+              : 'The clinic will assign an available doctor and confirm your appointment time. Track updates anytime in My Appointments.'
+            : maskedEmail
+              ? `Your request has been sent${facilityName ? ` to ${facilityName}` : ''} for confirmation. We've emailed a summary to ${maskedEmail} and will notify you once confirmed.`
+              : `Your request has been sent${facilityName ? ` to ${facilityName}` : ''} for confirmation. You can track updates anytime in My Appointments.`}
+        </ThemedText>
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Booking Ref ${bookingReference}, tap to copy`}
           onPress={handleCopyReference}
-          style={({ pressed }) => [
-            styles.bookingRefPill,
-            {
-              backgroundColor: colors.surfaceLow,
-              borderRadius: radii.full,
-              paddingHorizontal: spacing.lg,
-              paddingVertical: spacing.sm + 2,
-              marginTop: spacing.lg,
-              opacity: pressed ? 0.85 : 1,
-            },
-          ]}
+          style={(state) => {
+            const s = state as { pressed: boolean; focused?: boolean };
+            return [
+              styles.refPill,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+                borderWidth: sizes.borderWidth,
+                borderRadius: radii.full,
+                paddingHorizontal: spacing.lg,
+                paddingVertical: spacing.sm,
+                marginTop: spacing.lg,
+                gap: spacing.xs,
+                opacity: s.pressed ? 0.85 : 1,
+              },
+              Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : null,
+              Platform.OS === 'web' && s.focused
+                ? ({
+                    outlineColor: colors.focusRing,
+                    outlineWidth: 2,
+                    outlineOffset: 2,
+                    outlineStyle: 'solid',
+                  } as unknown as ViewStyle)
+                : null,
+            ];
+          }}
         >
-          <Text style={[typography.labelMd, { color: colors.bodyText }]}>
-            Booking Ref{' '}
-            <Text style={{ color: colors.primary, fontWeight: '700' }}>
-              #{bookingReference}
-            </Text>
-          </Text>
-          <View style={{ marginLeft: spacing.xs }}>
-            <AppIcon
-              name={hasCopied ? 'check' : 'copy'}
-              size={14}
-              color={colors.primary}
-            />
-          </View>
+          <ThemedText variant="small" color="textSecondary">
+            Booking Ref
+          </ThemedText>
+          <ThemedText variant="smallBold" color="primaryText">
+            #{bookingReference}
+          </ThemedText>
+          <AppIcon name={hasCopied ? 'check' : 'copy'} size={14} color="primary" />
+          {hasCopied ? (
+            <ThemedText variant="captionBold" color="successText">
+              Copied
+            </ThemedText>
+          ) : null}
         </Pressable>
       </View>
 
-      {/* Before Your Visit Checklist Card */}
-      <View
-        style={[
-          styles.checklistCard,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.borderSubtle,
-            borderRadius: radii.xl,
-            padding: spacing.base,
-            marginTop: spacing.xxl,
-          },
-          elevation.card,
-        ]}
-      >
-        <View style={styles.checklistHeaderRow}>
-          <AppIcon name="checklist" size={18} color={colors.primary} />
-          <Text
-            style={[
-              typography.cardTitle,
-              { color: colors.navyText, marginLeft: spacing.xs },
-            ]}
-          >
-            {consultationMode === 'telehealth' ? 'Before Your Virtual Visit' : 'Before Your Visit'}
-          </Text>
-        </View>
-
-        <View style={{ marginTop: spacing.base, gap: spacing.md }}>
-          <View
-            style={[
-              styles.checklistItem,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.itemIconWrap}>
-              <AppIcon name="checkCircle" size={18} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1, marginLeft: spacing.sm }}>
-              <Text style={[typography.labelBold, { color: colors.navyText }]}>
-                {consultationMode === 'telehealth'
-                  ? 'Camera & Microphone Check'
-                  : 'Government Photo ID & Insurance Card'}
-              </Text>
-              <Text style={[typography.bodySm, { color: colors.bodyText, marginTop: spacing.xxs }]}>
-                {consultationMode === 'telehealth'
-                  ? 'Join your virtual waiting room 10 minutes early to test audio and video.'
-                  : 'Required for front-desk identification and insurance verification.'}
-              </Text>
-            </View>
-          </View>
-
-          <View
-            style={[
-              styles.checklistItem,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.itemIconWrap}>
-              <AppIcon name="checkCircle" size={18} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1, marginLeft: spacing.sm }}>
-              <Text style={[typography.labelBold, { color: colors.navyText }]}>
-                {consultationMode === 'telehealth'
-                  ? 'Quiet, Well-Lit Space'
-                  : 'Current Prescription Bottles or List'}
-              </Text>
-              <Text style={[typography.bodySm, { color: colors.bodyText, marginTop: spacing.xxs }]}>
-                {consultationMode === 'telehealth'
-                  ? 'Ensure a private location with a stable internet connection for your consult.'
-                  : `Helps ${doctorName} review dosage and check contraindications.`}
-              </Text>
-            </View>
-          </View>
-
-          <View
-            style={[
-              styles.checklistItem,
-              {
-                backgroundColor: colors.surfaceLow,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.itemIconWrap}>
-              <AppIcon name="info" size={18} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1, marginLeft: spacing.sm }}>
-              <Text style={[typography.labelBold, { color: colors.navyText }]}>
-                {consultationMode === 'telehealth'
-                  ? 'Current Medication List'
-                  : 'No Fasting Required'}
-              </Text>
-              <Text style={[typography.bodySm, { color: colors.bodyText, marginTop: spacing.xxs }]}>
-                {consultationMode === 'telehealth'
-                  ? `Have your medications and questions ready so ${doctorName} can review them smoothly.`
-                  : 'You may have your normal meals and water prior to this consult.'}
-              </Text>
-            </View>
+      <Card padding="lg" style={{ marginTop: spacing['2xl'] }}>
+        <View style={[styles.summaryRow, { gap: spacing.md }]}>
+          <SquircleThumb name={displayDoctorName} logoUrl={doctorAvatarUrl} size={44} />
+          <View style={styles.flexOne}>
+            <ThemedText variant="bodyBold" color="text" truncate>
+              {displayDoctorName}
+            </ThemedText>
+            {appointmentDate ? (
+              <ThemedText variant="small" color="textSecondary" style={{ marginTop: spacing.xxs }}>
+                {format(appointmentDate, 'EEE, MMM d, yyyy')}
+                {slotLabel ? ` · ${slotLabel}` : ''}
+              </ThemedText>
+            ) : null}
+            {facilityName ? (
+              <View style={[styles.metaLine, { marginTop: spacing.xxs, gap: spacing.xs }]}>
+                <AppIcon
+                  name={consultationMode === 'telehealth' ? 'video' : 'building'}
+                  size={13}
+                  color="textMuted"
+                />
+                <ThemedText variant="caption" color="textSecondary" truncate>
+                  {consultationMode === 'telehealth'
+                    ? `Telehealth · ${facilityName}`
+                    : facilityName}
+                </ThemedText>
+              </View>
+            ) : null}
           </View>
         </View>
-      </View>
+      </Card>
 
-      {/* Primary Action Buttons */}
-      <View style={[styles.actionsSection, { marginTop: spacing.xxl, gap: spacing.md }]}>
-        <Pressable
-          accessibilityRole="button"
+      <View style={{ marginTop: spacing['2xl'], gap: spacing.md }}>
+        <Button
+          label="View in My Appointments"
+          variant="primary"
+          size="lg"
+          shape="pill"
+          fullWidth
+          iconRight="arrowRight"
           accessibilityLabel="View in My Appointments"
           onPress={onViewAppointments}
-          style={({ pressed }) => [
-            styles.primaryButton,
-            {
-              backgroundColor: colors.primary,
-              borderRadius: radii.full,
-              paddingVertical: spacing.md + 2,
-              opacity: pressed ? 0.9 : 1,
-            },
-          ]}
-        >
-          <Text style={[typography.labelLg, { color: colors.onPrimary, marginRight: spacing.xs }]}>
-            View in My Appointments
-          </Text>
-          <AppIcon name="arrowRight" size={18} color={colors.onPrimary} />
-        </Pressable>
+        />
 
-        <Pressable
-          accessibilityRole="button"
+        <Button
+          label="Back to Home"
+          variant="outline"
+          size="lg"
+          shape="pill"
+          fullWidth
           accessibilityLabel="Back to Home"
           onPress={onBackToHome}
-          style={({ pressed }) => [
-            styles.secondaryButton,
-            {
-              backgroundColor: colors.surfaceLow,
-              borderRadius: radii.full,
-              paddingVertical: spacing.md + 2,
-              opacity: pressed ? 0.85 : 1,
-            },
-          ]}
-        >
-          <Text style={[typography.labelLg, { color: colors.primary }]}>
-            Back to Home
-          </Text>
-        </Pressable>
+        />
       </View>
     </View>
   );
@@ -322,65 +216,36 @@ function BookingConfirmationStepComponent({
 const styles = StyleSheet.create({
   container: {
     width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
   },
   heroSection: {
     alignItems: 'center',
-    width: '100%',
   },
-  outerBadgeCircle: {
-    width: 96,
-    height: 96,
+  iconCircle: {
+    width: 72,
+    height: 72,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  middleBadgeCircle: {
-    width: 78,
-    height: 78,
-    alignItems: 'center',
-    justifyContent: 'center',
+  centerText: {
+    textAlign: 'center',
   },
-  innerBadgeCircle: {
-    width: 60,
-    height: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  completedPill: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bookingRefPill: {
+  refPill: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  checklistCard: {
-    width: '100%',
-    borderWidth: 1,
-  },
-  checklistHeaderRow: {
+  summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  checklistItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  itemIconWrap: {
-    marginTop: 2,
-  },
-  actionsSection: {
-    width: '100%',
-  },
-  primaryButton: {
+  metaLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
   },
-  secondaryButton: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
+  flexOne: {
+    flex: 1,
+    minWidth: 0,
   },
 });
 

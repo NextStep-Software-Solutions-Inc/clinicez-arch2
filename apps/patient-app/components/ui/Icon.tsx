@@ -123,6 +123,7 @@ import {
   CalendarPlus,
   ClipboardCheck,
   Maximize,
+  Send,
   type LucideIcon,
 } from 'lucide-react-native';
 import { useAppTheme } from '../../contexts/ThemeContext';
@@ -276,6 +277,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   calendarPlus: CalendarPlus,
   clipboardCheck: ClipboardCheck,
   maximize: Maximize,
+  send: Send,
 };
 
 /**
@@ -293,6 +295,7 @@ for (const key of iconNames) {
 /** Extra aliases for symbol names that appear across screens. */
 const ALIASES: Record<string, IconName> = {
   chevron: 'forward',
+  chevronright: 'forward',
   arrow_forward: 'forward',
   checkmark: 'check',
   xmark: 'close',

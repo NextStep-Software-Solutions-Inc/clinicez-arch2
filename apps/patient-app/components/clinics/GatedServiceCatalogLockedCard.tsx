@@ -2,7 +2,6 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import ThemedText from '../ui/ThemedText';
 import { AppIcon } from '../ui/Icon';
-import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
 import { useAppTheme } from '../../contexts/ThemeContext';
@@ -13,6 +12,8 @@ export interface GatedServiceCatalogLockedCardProps {
   clinic: ClinicDetail;
   onEnterJoinCode: () => void;
   onScanQr?: () => void;
+  onCancelRequest?: () => void;
+  isCancelling?: boolean;
   onJoinOrganization?: (organizationId: string) => void;
   isLoading?: boolean;
 }
@@ -21,7 +22,9 @@ export default function GatedServiceCatalogLockedCard({
   clinic,
   onEnterJoinCode,
   onScanQr,
-  onJoinOrganization,
+  onCancelRequest,
+  isCancelling = false,
+  onJoinOrganization: _onJoinOrganization,
   isLoading = false,
 }: GatedServiceCatalogLockedCardProps) {
   const { colors, spacing, radii, sizes, shadows } = useAppTheme();
@@ -43,7 +46,7 @@ export default function GatedServiceCatalogLockedCard({
         ]}
       >
         <View style={styles.headerRow}>
-          <Skeleton width={56} height={56} radius={radii.lg} />
+          <Skeleton width={40} height={40} radius={radii.md} />
           <View style={[styles.headerText, { gap: spacing.xs }]}>
             <Skeleton width="40%" height={20} radius={radii.full} />
             <Skeleton width="75%" height={22} radius={radii.sm} />
@@ -58,9 +61,6 @@ export default function GatedServiceCatalogLockedCard({
       </View>
     );
   }
-
-  const hasLinkedOrgs = Boolean(clinic.linkedOrganizations && clinic.linkedOrganizations.length > 0);
-  const primaryOrg = hasLinkedOrgs ? clinic.linkedOrganizations[0] : null;
 
   return (
     <View
@@ -83,62 +83,45 @@ export default function GatedServiceCatalogLockedCard({
           style={[
             styles.lockTile,
             {
+              width: sizes.controlMd,
+              height: sizes.controlMd,
               backgroundColor: colors.primarySubtle,
               borderColor: colors.primaryBorder,
-              borderRadius: radii.lg,
+              borderRadius: radii.md,
               borderWidth: sizes.borderWidth,
             },
           ]}
         >
-          <AppIcon name="lock" size={sizes.iconXl} color="primary" />
+          <AppIcon name="lock" size={sizes.iconMd} color="primary" />
         </View>
         <View style={styles.headerText}>
-          <Badge
-            label={GATED_CATALOG_STRINGS.lockedCard.badge}
-            tone="warning"
-            icon="lock"
-            size="sm"
-          />
-          <ThemedText variant="title">{GATED_CATALOG_STRINGS.lockedCard.title}</ThemedText>
+          <ThemedText variant="h3">{GATED_CATALOG_STRINGS.lockedCard.title}</ThemedText>
         </View>
       </View>
 
       {/* Explanatory Clinical Gating Copy */}
-      <ThemedText variant="body" color="textSecondary" style={styles.description}>
+      <ThemedText variant="small" color="textSecondary" style={styles.description}>
         {GATED_CATALOG_STRINGS.lockedCard.description}
-      </ThemedText>
-
-      <ThemedText variant="caption" color="textMuted">
-        {GATED_CATALOG_STRINGS.lockedCard.reassurance}
       </ThemedText>
 
       {/* Action Buttons */}
       <View style={[styles.actionsGroup, { gap: spacing.sm }]}>
         <Button
           variant="primary"
+          shape="pill"
           label={GATED_CATALOG_STRINGS.lockedCard.enterCodeCta}
-          icon="key"
+          icon="userCheck"
           fullWidth
           onPress={onEnterJoinCode}
         />
 
-        {onScanQr ? (
-          <Button
-            variant="outline"
-            label={GATED_CATALOG_STRINGS.lockedCard.scanQrCta}
-            icon="qrCode"
-            fullWidth
-            onPress={onScanQr}
-          />
-        ) : null}
-
-        {primaryOrg && onJoinOrganization ? (
+        {clinic.membershipStatus === 'pending' ? (
           <View
             style={[
-              styles.orgPrompt,
+              styles.pendingPrompt,
               {
-                borderColor: colors.border,
-                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.warningBorder,
+                backgroundColor: colors.warningBg,
                 borderRadius: radii.lg,
                 borderWidth: sizes.borderWidth,
                 padding: spacing.md,
@@ -146,22 +129,26 @@ export default function GatedServiceCatalogLockedCard({
               },
             ]}
           >
-            <ThemedText variant="captionBold" color="textSecondary">
-              Affiliated with {primaryOrg.name}
+            <ThemedText variant="captionBold" color="warningText">
+              Join request pending clinic verification
             </ThemedText>
-            <ThemedText variant="caption" color="textMuted">
-              Enrolled members of {primaryOrg.name} gain automatic access to this clinic.
+            <ThemedText variant="caption" color="textSecondary">
+              You can request appointments while clinic staff verify your membership.
             </ThemedText>
-            <Button
-              variant="secondary"
-              label={`${GATED_CATALOG_STRINGS.lockedCard.joinOrgCtaPrefix}${primaryOrg.name}`}
-              icon="building"
-              fullWidth
-              style={{ marginTop: spacing.xs }}
-              onPress={() => onJoinOrganization(primaryOrg.id)}
-            />
+            {onCancelRequest ? (
+              <Button
+                variant="dangerGhost"
+                size="sm"
+                shape="pill"
+                label={isCancelling ? 'Cancelling...' : 'Cancel join request'}
+                loading={isCancelling}
+                fullWidth
+                onPress={onCancelRequest}
+              />
+            ) : null}
           </View>
         ) : null}
+
       </View>
     </View>
   );
@@ -174,11 +161,9 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   lockTile: {
-    width: 56,
-    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -192,7 +177,7 @@ const styles = StyleSheet.create({
   actionsGroup: {
     marginTop: 6,
   },
-  orgPrompt: {
+  pendingPrompt: {
     marginTop: 4,
   },
 });

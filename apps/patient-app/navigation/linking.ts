@@ -2,6 +2,7 @@ import { getPathFromState as defaultGetPathFromState } from '@react-navigation/c
 import type { LinkingOptions } from '@react-navigation/native';
 import { PLOTTABLE_VITAL_METRICS, type VitalTrendMetricKey } from '@shared/safe';
 import { parseShareScopesParam, stringifyShareScopesParam } from '../services/sharing/scopes';
+import { getLinkingPrefixes } from '../services/config/appConfig';
 import type { RootParamList } from './Navigation';
 
 const VALID_VITAL_METRICS = new Set<string>(PLOTTABLE_VITAL_METRICS);
@@ -48,7 +49,7 @@ export function normalizeStateParams(node: any): any {
 }
 
 export const linking: LinkingOptions<RootParamList> = {
-  prefixes: ['/', 'clinicez-patient://'],
+  prefixes: ['/', ...getLinkingPrefixes()],
   getPathFromState(state, options) {
     return defaultGetPathFromState(normalizeStateParams(state), options);
   },
@@ -187,6 +188,7 @@ export const linking: LinkingOptions<RootParamList> = {
           ExternalDispenseScreen: 'documents/prescriptions/:id/dispense',
           LabResultDetailScreen: 'documents/results/:id',
           MedicalCertificateDetailScreen: 'documents/certificates/:id',
+          ReferralLetterDetailScreen: 'documents/referrals/:id',
 
           // Communications & Teleconsultation
           MessagesInboxScreen: 'messages',

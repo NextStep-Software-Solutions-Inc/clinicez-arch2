@@ -1,5 +1,5 @@
 import type { EhrOptionDescriptor, OptionsManifestResponse } from "@shared/safe";
-import { getPortalApiUrl } from "@/utils/domain";
+import { getPortalApiUrl, MissingEnvironmentVariableError } from "@/utils/domain";
 
 interface CachedOptionSet {
   version: string;
@@ -78,7 +78,10 @@ export const optionsService = {
         }
         return data;
       }
-    } catch (err) {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[optionsService.getOptionSet] Configuration error:", err.message);
+      }
       if (cached?.data) return cached.data;
     }
 
@@ -132,7 +135,10 @@ export const optionsService = {
         }
         return payload;
       }
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof MissingEnvironmentVariableError) {
+        console.error("[optionsService.getManifest] Configuration error:", err.message);
+      }
       if (cachedManifest?.data) return cachedManifest.data;
     }
 

@@ -36,7 +36,8 @@ public sealed record HomeAppointmentCardDto(
     string Status,
     string? ServiceType,
     DateTime? CheckedInAt,
-    bool IsCheckedIn);
+    bool IsCheckedIn,
+    bool IsTimeSlotUnassigned = false);
 
 public sealed record HomeAppointmentsSectionDto(
     string CarouselState,

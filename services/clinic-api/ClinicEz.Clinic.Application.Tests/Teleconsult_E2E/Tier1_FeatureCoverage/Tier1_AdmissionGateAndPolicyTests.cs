@@ -388,7 +388,7 @@ public class Tier1_AdmissionGateAndPolicyTests
     // =========================================================================
 
     [Fact]
-    public void F8_T1_SwitchToExempt_UpdatesPolicyAndStatusToExempt()
+    public void F8_T1_SwitchToPostpaid_UpdatesPolicyAndKeepsPending()
     {
         var apt = new Appointment
         {
@@ -405,12 +405,12 @@ public class Tier1_AdmissionGateAndPolicyTests
 
         var invoices = new List<Invoice>();
 
-        var result = PaymentPolicySwitchEngine.SwitchPolicy(apt, "Exempt", invoices);
+        var result = PaymentPolicySwitchEngine.SwitchPolicy(apt, "Postpaid", invoices);
 
         result.PreviousPolicy.Should().Be(TeleconsultPaymentPolicy.Prepaid);
-        result.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Exempt);
-        result.UpdatedStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
-        apt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Exempt);
+        result.NewPolicy.Should().Be(TeleconsultPaymentPolicy.Postpaid);
+        result.UpdatedStatus.Should().Be(TeleconsultPaymentStatus.Pending);
+        apt.PaymentStatus.Should().Be(TeleconsultPaymentStatus.Pending);
     }
 
     [Fact]
@@ -438,7 +438,7 @@ public class Tier1_AdmissionGateAndPolicyTests
     }
 
     [Fact]
-    public void F8_T3_SwitchFromExemptToPrepaid_CreatesLinkedInvoice()
+    public void F8_T3_SwitchFromPostpaidToPrepaid_CreatesLinkedInvoice()
     {
         var apt = new Appointment
         {
@@ -449,8 +449,8 @@ public class Tier1_AdmissionGateAndPolicyTests
             PatientName = "Marina Dizon",
             ScheduledAt = DateTime.UtcNow,
             AppointmentType = AppointmentType.Teleconsult,
-            PaymentPolicy = TeleconsultPaymentPolicy.Exempt,
-            PaymentStatus = TeleconsultPaymentStatus.Exempt
+            PaymentPolicy = TeleconsultPaymentPolicy.Postpaid,
+            PaymentStatus = TeleconsultPaymentStatus.Pending
         };
 
         var invoices = new List<Invoice>();

@@ -1,11 +1,16 @@
 import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import {
+  AppState,
+  Linking,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { darkColors, fontSizeScale, radiusScale } from '@clinicez/design-tokens';
 import { useNavigation } from '@react-navigation/native';
 import type { StaticScreenProps } from '@react-navigation/native';
@@ -34,6 +39,14 @@ import { useUser } from '@clerk/expo';
 import { teleconsultApi } from '../../../services/api';
 import { dialog } from '../../../utils/dialog';
 import {
+  NativeVideoTrackView,
+  checkNativeTeleconsultPermissions,
+  registerNativeWebRtcGlobals,
+  requestNativeTeleconsultPermissions,
+  startNativeAudioSession,
+  stopNativeAudioSession,
+} from '../../../utils/teleconsult/nativeLiveKit';
+import {
   Mic,
   MicOff,
   Video as VideoIcon,
@@ -41,7 +54,8 @@ import {
   SwitchCamera,
   MessageSquare,
   PhoneOff,
-  RotateCw,
+  RectangleHorizontal,
+  RectangleVertical,
   // lucide-react-native v1.52+ maps FlipVertical2 to triangles-centerline-dashed-vertical
   // (left/right triangles across a vertical mirror axis), matching horizontal video mirroring.
   FlipVertical2,
@@ -201,6 +215,8 @@ function extractStageInitials(name?: string | null): string {
 
 export default function TeleconsultCallScreen({ route }: Props) {
   const { colors, spacing } = useAppTheme();
+  const isDarkTheme = colors.background === darkColors.background;
+  const insets = useSafeAreaInsets();
   const { getToken } = useAuth();
   const { user: clerkUser } = useUser();
   const navigation = useNavigation<any>();
@@ -289,15 +305,26 @@ export default function TeleconsultCallScreen({ route }: Props) {
     navigation.navigate('HomeScreen');
   }, [navigation]);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [permissionDeniedInfo, setPermissionDeniedInfo] = useState<{
+    camera: boolean;
+    microphone: boolean;
+    canAskAgain: boolean;
+  } | null>(null);
+  const [permissionRetryCount, setPermissionRetryCount] = useState(0);
   const [networkQuality, setNetworkQuality] = useState<'excellent' | 'good' | 'poor' | 'reconnecting'>('good');
 
   const mediaAdapter = useMemo<IMediaRoomAdapter | undefined>(() => {
-    if (Platform.OS !== 'web') return undefined;
+    if (Platform.OS !== 'web') {
+      registerNativeWebRtcGlobals();
+    }
     if (isWebRtcSupported()) {
       return new LiveKitMediaAdapter();
     }
-    return new LocalPreviewMediaAdapter();
-  }, []);
+    if (Platform.OS === 'web' || isDemo) {
+      return new LocalPreviewMediaAdapter();
+    }
+    return undefined;
+  }, [isDemo]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') {
@@ -649,19 +676,99 @@ export default function TeleconsultCallScreen({ route }: Props) {
 
   // Connect automatically to LiveKit when valid token & relayUrl are provided
   useEffect(() => {
-    if (!hasActiveJoinCredentials || !joinToken || !relayUrl || !mediaAdapter) return;
+    if (!hasActiveJoinCredentials || !joinToken || !relayUrl) return;
+    if (!mediaAdapter) {
+      if (Platform.OS !== 'web') {
+        setConnectionError(
+          'Live video and audio require a native Clinic EZ build with WebRTC enabled.',
+        );
+      }
+      return;
+    }
     let cancelled = false;
     setConnectionError(null);
-    void joinCallRef.current?.().catch((err: any) => {
-      if (!cancelled) {
-        setConnectionError(err?.message || 'Unable to connect to the live video room.');
+
+    const connectSession = async () => {
+      if (Platform.OS !== 'web') {
+        registerNativeWebRtcGlobals();
+        const perms = await requestNativeTeleconsultPermissions();
+        if (cancelled) return;
+        if (!perms.camera || !perms.microphone) {
+          setPermissionDeniedInfo(perms);
+        } else {
+          setPermissionDeniedInfo(null);
+        }
+        await startNativeAudioSession();
+        if (cancelled) return;
       }
-    });
+      try {
+        await joinCallRef.current?.();
+      } catch (err: any) {
+        if (!cancelled) {
+          setConnectionError(err?.message || 'Unable to connect to the live video room.');
+        }
+      }
+    };
+
+    void connectSession();
+
     return () => {
       cancelled = true;
       mediaAdapter.disconnect().catch(() => {});
+      if (Platform.OS !== 'web') {
+        void stopNativeAudioSession();
+      }
     };
-  }, [hasActiveJoinCredentials, joinToken, relayUrl, roomName, mediaAdapter]);
+  }, [hasActiveJoinCredentials, joinToken, relayUrl, roomName, mediaAdapter, permissionRetryCount]);
+
+  const handleRetryNativePermissions = useCallback(async () => {
+    if (Platform.OS === 'web') return;
+    const perms = await requestNativeTeleconsultPermissions();
+    if (perms.camera && perms.microphone) {
+      setPermissionDeniedInfo(null);
+      setConnectionError(null);
+      if (isRoomConnectedRef.current && mediaAdapter) {
+        await startNativeAudioSession();
+        await mediaAdapter.setMicrophoneEnabled(true).catch(() => {});
+        await mediaAdapter.setCameraEnabled(true).catch(() => {});
+      } else {
+        setPermissionRetryCount((c) => c + 1);
+      }
+    } else {
+      setPermissionDeniedInfo(perms);
+    }
+  }, [mediaAdapter]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !permissionDeniedInfo) return;
+    let active = true;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      void checkNativeTeleconsultPermissions().then(async (perms) => {
+        if (!active) return;
+        if (perms.camera && perms.microphone) {
+          setPermissionDeniedInfo(null);
+          setConnectionError(null);
+          if (isRoomConnectedRef.current && mediaAdapter) {
+            await startNativeAudioSession();
+            await mediaAdapter.setMicrophoneEnabled(true).catch(() => {});
+            await mediaAdapter.setCameraEnabled(true).catch(() => {});
+          } else {
+            setPermissionRetryCount((c) => c + 1);
+          }
+        } else if (
+          perms.camera !== permissionDeniedInfo.camera ||
+          perms.microphone !== permissionDeniedInfo.microphone
+        ) {
+          setPermissionDeniedInfo(perms);
+        }
+      });
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [mediaAdapter, permissionDeniedInfo]);
 
   // Verify on mount and poll patient-api so unstarted calls bounce back to Waiting Room and ended calls exit cleanly
   useEffect(() => {
@@ -820,7 +927,11 @@ export default function TeleconsultCallScreen({ route }: Props) {
         case 'switchCamera':
           return <SwitchCamera size={size} color={color} />;
         case 'rotate':
-          return <RotateCw size={size} color={color} />;
+          return videoOrientation === 'landscape' ? (
+            <RectangleVertical size={size} color={color} />
+          ) : (
+            <RectangleHorizontal size={size} color={color} />
+          );
         case 'chat':
           return <MessageSquare size={size} color={color} />;
         case 'phoneOff':
@@ -840,10 +951,11 @@ export default function TeleconsultCallScreen({ route }: Props) {
           return null;
       }
     },
-    [colors.text]
+    [colors.text, videoOrientation]
   );
 
   const isCompactStage = windowDimensions.width < 640;
+  const isCompactDrawerOpen = isCompactStage && (isChatOpen || isParticipantsOpen);
 
   const isLocalSpeaking = Boolean(
     session.participants.find((p) => p.isLocal)?.isSpeaking ||
@@ -889,24 +1001,53 @@ export default function TeleconsultCallScreen({ route }: Props) {
 
   const renderVideoSurface = useCallback(
     (trackType: 'remote' | 'local') => {
-      if (Platform.OS !== 'web') return undefined;
+      // On compact native screens, prevent Android SurfaceView/RTCView from punching through open full-screen drawers
+      if (Platform.OS !== 'web' && isCompactDrawerOpen) {
+        return undefined;
+      }
+
+      const renderTrackSurface = (params: {
+        track: unknown;
+        mirror?: boolean;
+        objectFit?: 'cover' | 'contain';
+        zOrder?: number;
+        onIntrinsicDimensions?: (width: number, height: number) => void;
+      }) => {
+        if (Platform.OS === 'web') {
+          return (
+            <WebVideoTrackView
+              track={params.track}
+              muted={true}
+              mirror={params.mirror}
+              objectFit={params.objectFit}
+              onIntrinsicDimensions={params.onIntrinsicDimensions}
+            />
+          );
+        }
+        return (
+          <NativeVideoTrackView
+            track={params.track}
+            mirror={params.mirror}
+            objectFit={params.objectFit}
+            zOrder={params.zOrder ?? 0}
+          />
+        );
+      };
+
       if (trackType === 'local') {
         if (!session.mediaTracks.isCameraEnabled && !session.mediaTracks.isScreenSharing) {
           return undefined;
         }
         const track = localVideoTrack ?? session.mediaAdapter?.getLocalVideoTrack();
         if (!track) return undefined;
-        return (
-          <WebVideoTrackView
-            track={track}
-            muted={true}
-            mirror={isVideoMirrored && !session.mediaTracks.isScreenSharing}
-            objectFit={session.mediaTracks.isScreenSharing ? 'contain' : 'cover'}
-            onIntrinsicDimensions={
-              !session.mediaTracks.isScreenSharing ? reportVideoDimensions : undefined
-            }
-          />
-        );
+        return renderTrackSurface({
+          track,
+          mirror: isVideoMirrored && !session.mediaTracks.isScreenSharing,
+          objectFit: session.mediaTracks.isScreenSharing ? 'contain' : 'cover',
+          zOrder: 1,
+          onIntrinsicDimensions:
+            !session.mediaTracks.isScreenSharing ? reportVideoDimensions : undefined,
+        });
       }
 
       // Multi-participant responsive video grid (2+ remote participants)
@@ -937,12 +1078,12 @@ export default function TeleconsultCallScreen({ route }: Props) {
               ]}
             >
               {trackToRender ? (
-                <WebVideoTrackView
-                  track={trackToRender}
-                  muted={true}
-                  mirror={entry.isVideoMirrored && !isScreen}
-                  objectFit={isScreen ? 'contain' : 'cover'}
-                />
+                renderTrackSurface({
+                  track: trackToRender,
+                  mirror: entry.isVideoMirrored && !isScreen,
+                  objectFit: isScreen ? 'contain' : 'cover',
+                  zOrder: 0,
+                })
               ) : (
                 <View style={styles.remoteTileAvatarFallback}>
                   <View style={styles.remoteTileAvatarCircle}>
@@ -973,7 +1114,11 @@ export default function TeleconsultCallScreen({ route }: Props) {
           return (
             <View
               testID="multi-participant-video-grid"
-              style={[styles.remoteGridStage, isCompactStage && styles.remoteGridStageCompact]}
+              style={[
+                styles.remoteGridStage,
+                isCompactStage && styles.remoteGridStageCompact,
+                { paddingTop: 56 + insets.top, paddingBottom: 88 + insets.bottom },
+              ]}
             >
               <View style={styles.remoteSpotlightMain}>
                 {renderTile(screenSharer, styles.remoteTileFlexFull, false)}
@@ -1004,6 +1149,7 @@ export default function TeleconsultCallScreen({ route }: Props) {
                   ? styles.remoteGridTwoCompact
                   : styles.remoteGridTwoRow
                 : styles.remoteGridMultiWrap,
+              { paddingTop: 56 + insets.top, paddingBottom: 88 + insets.bottom },
             ]}
           >
             {resolvedRemoteEntries.map((entry) =>
@@ -1029,7 +1175,12 @@ export default function TeleconsultCallScreen({ route }: Props) {
         session.mediaAdapter?.getRemoteVideoTrack();
       if (!track) return undefined;
       return (
-        <View style={styles.remoteGridStage}>
+        <View
+          style={[
+            styles.remoteGridStage,
+            { paddingTop: 56 + insets.top, paddingBottom: 88 + insets.bottom },
+          ]}
+        >
           <View
             {...(Platform.OS === 'web'
               ? ({ 'data-speaking': singleEntry?.isSpeaking ? 'true' : 'false' } as any)
@@ -1040,12 +1191,12 @@ export default function TeleconsultCallScreen({ route }: Props) {
               singleEntry?.isSpeaking && styles.remoteGridTileSpeaking,
             ]}
           >
-            <WebVideoTrackView
-              track={track}
-              muted={true}
-              mirror={Boolean(singleEntry?.isVideoMirrored) && !singleEntry?.screenShareTrack}
-              objectFit={singleEntry?.screenShareTrack ? 'contain' : 'cover'}
-            />
+            {renderTrackSurface({
+              track,
+              mirror: Boolean(singleEntry?.isVideoMirrored) && !singleEntry?.screenShareTrack,
+              objectFit: singleEntry?.screenShareTrack ? 'contain' : 'cover',
+              zOrder: 0,
+            })}
             {singleEntry ? (
               <View
                 style={styles.remoteTileNameplate}
@@ -1064,6 +1215,9 @@ export default function TeleconsultCallScreen({ route }: Props) {
       );
     },
     [
+      insets.bottom,
+      insets.top,
+      isCompactDrawerOpen,
       isCompactStage,
       isVideoMirrored,
       localVideoTrack,
@@ -1123,6 +1277,7 @@ export default function TeleconsultCallScreen({ route }: Props) {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <StatusBar style={isCompactDrawerOpen ? (isDarkTheme ? 'light' : 'dark') : 'light'} />
       {remoteAudioEntries.map((entry) => (
         <WebAudioTrackView key={entry.identity} track={entry.track} />
       ))}
@@ -1166,11 +1321,19 @@ export default function TeleconsultCallScreen({ route }: Props) {
           }
           canStopRecording={false}
           groupSecondaryControls={true}
+          safeAreaInsets={insets}
           remoteStatusLabel={resolvedRemoteStatusLabel}
           renderIcon={renderCommsIcon}
           renderParticipantsIcon={(props) => (
             <Users size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
           )}
+          renderOrientationIcon={(props) =>
+            (props?.orientation ?? videoOrientation) === 'landscape' ? (
+              <RectangleVertical size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
+            ) : (
+              <RectangleHorizontal size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
+            )
+          }
           renderMirrorIcon={(props) => (
             <FlipVertical2 size={props?.size ?? 18} color={props?.color ?? colors.textInverted} />
           )}
@@ -1186,6 +1349,8 @@ export default function TeleconsultCallScreen({ route }: Props) {
               privacyBlurEnabled={privacyBlurEnabled}
               onTogglePrivacyBlur={() => setPrivacyBlurEnabled((prev) => !prev)}
               onSendMessage={handleSendChatMessage}
+              topInset={isCompactStage ? insets.top : 0}
+              bottomInset={isCompactStage ? insets.bottom : 0}
               onClose={handleToggleChat}
             />
           )}
@@ -1201,6 +1366,8 @@ export default function TeleconsultCallScreen({ route }: Props) {
               isCameraEnabled={session.mediaTracks.isCameraEnabled}
               isScreenSharing={session.mediaTracks.isScreenSharing}
               isLocalSpeaking={isLocalSpeaking}
+              topInset={isCompactStage ? insets.top : 0}
+              bottomInset={isCompactStage ? insets.bottom : 0}
               onClose={handleToggleParticipants}
             />
           )}
@@ -1211,44 +1378,92 @@ export default function TeleconsultCallScreen({ route }: Props) {
           style={styles.callStageFill}
         />
 
-        <View
-          pointerEvents="none"
-          testID="teleconsult-call-status-overlay"
-          style={[
-            styles.statusOverlay,
-            {
-              top: spacing.md,
-              left: spacing.md,
-              gap: spacing.xs,
-            },
-          ]}
-        >
-          <Badge
-            label={statusBadgeLabel}
-            tone={statusBadgeTone}
-            size="sm"
-          />
+        {!isCompactDrawerOpen ? (
           <View
-            testID="call-duration-timer"
-            accessibilityLabel={`Call duration ${formatCallDuration(callDurationSeconds)}`}
+            pointerEvents="none"
+            testID="teleconsult-call-status-overlay"
             style={[
-              styles.durationPill,
-              Platform.OS === 'web'
-                ? ({ backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any)
-                : null,
+              styles.statusOverlay,
+              {
+                top: insets.top + spacing.md,
+                left: insets.left + spacing.md,
+                gap: spacing.xs,
+              },
             ]}
           >
-            <View
-              style={[
-                styles.durationDot,
-                { backgroundColor: hasRemoteParticipant || isRoomConnected ? darkColors.success : darkColors.warning },
-              ]}
+            <Badge
+              label={statusBadgeLabel}
+              tone={statusBadgeTone}
+              size="sm"
             />
-            <Text style={styles.durationText}>
-              {formatCallDuration(callDurationSeconds)}
-            </Text>
+            <View
+              testID="call-duration-timer"
+              accessibilityLabel={`Call duration ${formatCallDuration(callDurationSeconds)}`}
+              style={[
+                styles.durationPill,
+                Platform.OS === 'web'
+                  ? ({ backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' } as any)
+                  : null,
+              ]}
+            >
+              <View
+                style={[
+                  styles.durationDot,
+                  { backgroundColor: hasRemoteParticipant || isRoomConnected ? darkColors.success : darkColors.warning },
+                ]}
+              />
+              <Text style={styles.durationText}>
+                {formatCallDuration(callDurationSeconds)}
+              </Text>
+            </View>
           </View>
-        </View>
+        ) : null}
+
+        {Platform.OS !== 'web' && permissionDeniedInfo && !isCompactDrawerOpen ? (
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.consentBannerHost,
+              {
+                top: insets.top + spacing.md + 38,
+                paddingHorizontal: spacing.md,
+              },
+            ]}
+          >
+            <View testID="banner-teleconsult-permissions" style={styles.consentBannerCard}>
+              <View style={styles.consentBannerLead}>
+                <Badge label="Permissions" tone="warning" size="sm" />
+                <ThemedText
+                  variant="smallBold"
+                  color={darkColors.text}
+                  style={styles.consentBannerCopy}
+                >
+                  {!permissionDeniedInfo.camera && !permissionDeniedInfo.microphone
+                    ? 'Camera and microphone access are required for this video visit.'
+                    : !permissionDeniedInfo.camera
+                      ? 'Camera permission is needed to share your video.'
+                      : 'Microphone permission is needed so your clinician can hear you.'}
+                </ThemedText>
+              </View>
+              <View style={styles.consentBannerActions}>
+                <Button
+                  testID="btn-retry-teleconsult-permissions"
+                  label="Retry"
+                  variant="primary"
+                  size="sm"
+                  onPress={() => void handleRetryNativePermissions()}
+                />
+                <Button
+                  testID="btn-open-teleconsult-settings"
+                  label="Open Settings"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => void Linking.openSettings()}
+                />
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         {pendingConsentSessionId ? (
           <View
@@ -1256,7 +1471,7 @@ export default function TeleconsultCallScreen({ route }: Props) {
             style={[
               styles.consentBannerHost,
               {
-                top: spacing.md + 38,
+                top: insets.top + spacing.md + 38,
                 paddingHorizontal: spacing.md,
               },
             ]}
@@ -1301,13 +1516,13 @@ export default function TeleconsultCallScreen({ route }: Props) {
           </View>
         ) : null}
 
-        {!pendingConsentSessionId && recordingNotice ? (
+        {!pendingConsentSessionId && recordingNotice && !isCompactDrawerOpen ? (
           <View
             pointerEvents="box-none"
             style={[
               styles.consentBannerHost,
               {
-                top: spacing.md + 38,
+                top: insets.top + spacing.md + 38,
                 paddingHorizontal: spacing.md,
               },
             ]}

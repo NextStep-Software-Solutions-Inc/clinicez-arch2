@@ -19,6 +19,7 @@ import { randomUUID } from 'expo-crypto';
 import { usePatientId } from 'hooks/usePatientId';
 import { useAuth } from 'contexts/AuthContext';
 import { useAppTheme } from 'contexts/ThemeContext';
+import { SCREEN_MAX_WIDTH, useScreenLayout } from 'hooks/useScreenLayout';
 import { dialog } from '@utils/dialog';
 import {
   validateAddressForm,
@@ -85,7 +86,8 @@ export default function AddressesScreen() {
   const patientId = usePatientId();
   const { getToken } = useAuth();
   const navigation = useNavigation();
-  const { colors, spacing } = useAppTheme();
+  const { colors } = useAppTheme();
+  const layout = useScreenLayout();
   const [addresses, setAddresses] = useState<any[]>([]);
   const [editing, setEditing] = useState<AddressForm | null>(null);
   const [saving, setSaving] = useState(false);
@@ -382,7 +384,20 @@ export default function AddressesScreen() {
 
   return (
     <BottomSheetModalProvider>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { padding: spacing.md }]}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingTop: layout.pageTopPadding,
+            paddingBottom: layout.pageBottomPadding,
+            maxWidth: layout.getPaddedColumnMaxWidth(SCREEN_MAX_WIDTH.form),
+            width: '100%',
+            alignSelf: 'center',
+          },
+        ]}
+      >
         <ProfileSectionHeader title="Your Addresses" description="You can add a primary home address and a secondary address." />
 
         {addresses.map((a) => {

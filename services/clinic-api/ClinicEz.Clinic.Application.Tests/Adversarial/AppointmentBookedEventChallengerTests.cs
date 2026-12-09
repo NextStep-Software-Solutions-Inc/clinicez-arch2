@@ -35,7 +35,9 @@ public class AppointmentBookedEventChallengerTests
     {
         using var db = MessagingTestKit.CreateDbContext();
         var clinicId = Guid.NewGuid();
-        MessagingTestKit.SeedClinic(db, clinicId, TenantId);
+        var settings = MessagingTestKit.SeedClinic(db, clinicId, TenantId);
+        settings.EnableTeleconsultation = true;
+        await db.SaveChangesAsync();
         var patientId = Guid.NewGuid();
         var draftId = Guid.NewGuid();
 
@@ -75,7 +77,9 @@ public class AppointmentBookedEventChallengerTests
     {
         using var db = MessagingTestKit.CreateDbContext();
         var clinicId = Guid.NewGuid();
-        MessagingTestKit.SeedClinic(db, clinicId, TenantId);
+        var settings = MessagingTestKit.SeedClinic(db, clinicId, TenantId);
+        settings.EnableTeleconsultation = true;
+        await db.SaveChangesAsync();
         var patientId = Guid.NewGuid();
         var draftId = Guid.NewGuid();
 
