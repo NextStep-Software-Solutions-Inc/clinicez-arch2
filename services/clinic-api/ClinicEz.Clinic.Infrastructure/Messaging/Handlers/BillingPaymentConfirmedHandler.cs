@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -156,6 +157,34 @@ public sealed class BillingPaymentConfirmedHandler : IInteropHandler<BillingPaym
                     appointment.Id, confirmedPaid);
             }
         }
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: invoice.TenantId,
+            clinicId: invoice.ClinicId,
+            category: ClinicAuditCategories.Billing,
+            severity: ClinicAuditSeverities.Routine,
+            action: "billing.payment.confirmed",
+            targetEntityType: "Invoice",
+            targetEntityId: invoice.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Confirmed shared billing counter payment of {delta:N2} for invoice {invoice.InvoiceNumber} (status: {invoice.Status}).",
+            sourceService: InteropServices.Billing,
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: invoice.PatientId,
+            patientName: invoice.PatientName,
+            metadata: new
+            {
+                InvoiceNumber = invoice.InvoiceNumber,
+                Delta = delta,
+                AmountPaid = invoice.AmountPaid,
+                Status = invoice.Status.ToString(),
+                PaymentMethod = message.PaymentMethod,
+                ReceiptNumber = message.ReceiptNumber,
+                IsFullySettled = isFullySettled,
+                MessageId = context.MessageId,
+                CorrelationId = context.CorrelationId
+            }));
 
         await _dbContext.SaveChangesAsync(ct);
 

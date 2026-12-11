@@ -1,11 +1,13 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Appointments.Services;
 using ClinicEz.Clinic.Application.Features.Settings.Services;
 using ClinicEz.Clinic.Application.Features.Staff;
+using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
@@ -148,13 +150,57 @@ public sealed class AppointmentCancelledHandler : IInteropHandler<AppointmentCan
             revokeNow,
             CommsEligibilityVersions.ForRevoke(revokeNow));
 
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Appointments,
+            severity: ClinicAuditSeverities.Urgent,
+            action: "appointments.interop.cancelled",
+            targetEntityType: "Appointment",
+            targetEntityId: appointment.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Patient cancelled appointment {appointment.Id} via portal.",
+            sourceService: "patient",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: appointment.PatientId,
+            patientName: appointment.PatientName,
+            metadata: new
+            {
+                AppointmentId = appointment.Id,
+                DraftId = appointment.DraftId,
+                Reason = message.Reason
+            }));
+
         await _dbContext.SaveChangesAsync(ct);
 
         if (_dispatcher != null)
         {
             await _dispatcher.DispatchStaffNotificationAsync(appointment, "cancelled", ct);
             await _dispatcher.DispatchAlertAsync(appointment, AppointmentAlertKinds.Cancelled, ct);
-            await _dbContext.SaveChangesAsync(ct);
+            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Appointments,
+            severity: ClinicAuditSeverities.Urgent,
+            action: "appointments.interop.cancelled",
+            targetEntityType: "Appointment",
+            targetEntityId: appointment.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Patient cancelled appointment {appointment.Id} via portal.",
+            sourceService: "patient",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: appointment.PatientId,
+            patientName: appointment.PatientName,
+            metadata: new
+            {
+                AppointmentId = appointment.Id,
+                DraftId = appointment.DraftId,
+                Reason = message.Reason
+            }));
+
+        await _dbContext.SaveChangesAsync(ct);
         }
 
         _logger.LogInformation(

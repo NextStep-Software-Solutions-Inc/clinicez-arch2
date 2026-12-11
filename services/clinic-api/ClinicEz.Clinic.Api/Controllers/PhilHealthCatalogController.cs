@@ -1,7 +1,10 @@
 using System.Text.Json;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Common.Audit;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Constants;
 using ClinicEz.Clinic.Domain.Entities;
+using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.PhilHealth.Catalog;
 using ClinicEz.Shared.Common;
 using Microsoft.AspNetCore.Mvc;
@@ -20,11 +23,19 @@ public sealed class PhilHealthCatalogController : ControllerBase
 
     private readonly IPhilHealthCatalogQueryService _query;
     private readonly IPhilHealthCatalogImportService _import;
+    private readonly IClinicContext? _clinicContext;
+    private readonly IAuditLogQueue? _auditQueue;
 
-    public PhilHealthCatalogController(IPhilHealthCatalogQueryService query, IPhilHealthCatalogImportService import)
+    public PhilHealthCatalogController(
+        IPhilHealthCatalogQueryService query,
+        IPhilHealthCatalogImportService import,
+        IClinicContext? clinicContext = null,
+        IAuditLogQueue? auditQueue = null)
     {
         _query = query;
         _import = import;
+        _clinicContext = clinicContext;
+        _auditQueue = auditQueue;
     }
 
     /// <summary>Loaded libraries with their kit version and content hash (clients use it to refresh their offline copy).</summary>
@@ -111,21 +122,83 @@ public sealed class PhilHealthCatalogController : ControllerBase
             var actor = User.FindFirst("name")?.Value ?? User.Identity?.Name ?? "admin";
             var result = await _import.ImportAsync(catalog, PhilHealthCatalogImportSource.Upload, actor, dryRun, ct);
 
-            return result.Status == PhilHealthCatalogImportStatus.Rejected
+            var isRejected = result.Status == PhilHealthCatalogImportStatus.Rejected;
+            EnqueueCatalogImportAudit(
+                dryRun: dryRun,
+                outcome: isRejected ? ClinicAuditOutcomes.Failure : ClinicAuditOutcomes.Success,
+                library: catalog.Library,
+                description: isRejected
+                    ? $"Rejected PhilHealth catalog import for '{catalog.Library}' (kit {catalog.KitVersion}): {result.Message}"
+                    : $"{(dryRun ? "Previewed" : "Imported")} PhilHealth catalog '{catalog.Library}' (kit {catalog.KitVersion}).",
+                metadata: new
+                {
+                    Library = catalog.Library,
+                    KitVersion = catalog.KitVersion,
+                    DryRun = dryRun,
+                    FileName = file.FileName,
+                    Status = result.Status.ToString(),
+                    AddedCount = result.Added,
+                    UpdatedCount = result.Updated,
+                    DeactivatedCount = result.Deactivated
+                });
+
+            return isRejected
                 ? Conflict(ApiResponse<PhilHealthCatalogImportResult>.Fail(result.Message ?? "Import rejected."))
                 : Ok(ApiResponse<PhilHealthCatalogImportResult>.Success(result, result.Message ?? "Import complete."));
         }
         catch (PhilHealthCatalogValidationException ex)
         {
+            EnqueueCatalogImportAudit(dryRun, ClinicAuditOutcomes.Failure, library,
+                $"PhilHealth catalog import validation failed: {ex.Message}",
+                new { Library = library, KitVersion = kitVersion, DryRun = dryRun, FileName = file.FileName, Error = ex.Message });
             return BadRequest(ApiResponse<object>.Fail(ex.Message));
         }
         catch (PhilHealthCatalogBusyException ex)
         {
+            EnqueueCatalogImportAudit(dryRun, ClinicAuditOutcomes.Failure, library,
+                $"PhilHealth catalog import busy conflict: {ex.Message}",
+                new { Library = library, KitVersion = kitVersion, DryRun = dryRun, FileName = file.FileName, Error = ex.Message });
             return Conflict(ApiResponse<object>.Fail(ex.Message));
         }
         catch (JsonException ex)
         {
+            EnqueueCatalogImportAudit(dryRun, ClinicAuditOutcomes.Failure, library,
+                $"PhilHealth catalog import JSON parse error: {ex.Message}",
+                new { Library = library, KitVersion = kitVersion, DryRun = dryRun, FileName = file.FileName, Error = ex.Message });
             return BadRequest(ApiResponse<object>.Fail($"The JSON file could not be read: {ex.Message}"));
         }
+    }
+
+    private void EnqueueCatalogImportAudit(bool dryRun, string outcome, string? library, string description, object metadata)
+    {
+        if (_auditQueue == null) return;
+
+        var actor = ClinicAuditHelper.ResolveActorContext(
+            _clinicContext,
+            HttpContext,
+            defaultActorName: "CatalogAdministrator",
+            defaultActorRole: "Admin",
+            defaultUserAgent: "Internal/PhilHealthCatalog");
+
+        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
+        {
+            TenantId = actor.TenantId,
+            ClinicId = actor.FacilityId,
+            Category = ClinicAuditCategories.Operations,
+            Severity = dryRun ? ClinicAuditSeverities.Routine : ClinicAuditSeverities.Urgent,
+            Action = "operations.philhealth_catalog.imported",
+            ActorStaffId = actor.ActorId,
+            ActorName = actor.ActorName,
+            ActorRole = actor.ActorRole,
+            ClientIpAddress = actor.ClientIpAddress,
+            UserAgent = actor.UserAgent,
+            TargetEntityType = "PhilHealthCatalog",
+            TargetEntityId = library,
+            Outcome = outcome,
+            Description = description,
+            MetadataJson = JsonSerializer.Serialize(metadata),
+            CorrelationId = actor.CorrelationId,
+            TraceId = actor.TraceId
+        });
     }
 }
