@@ -286,7 +286,7 @@ export default function FileViewerScreen({ route }: FilesScreenProps<'FileViewer
               variant="outline"
               loading={isRetrying}
               onPress={handleRetry}
-              style={{ marginTop: spacing.sm }}
+              style={{ marginTop: spacing.sm, alignSelf: 'center' }}
             />
           </View>
         ) : !preview ? (

@@ -299,7 +299,6 @@ export function buildClinicTours(ctx: ClinicTourRoleContext): TourDefinition[] {
       targetId: 'clinic.queue.list',
       badge: '1 · Check-In & Triage',
       placement: 'top',
-      skipIfMissing: true,
       onBeforeEnter: () => ctx.navigate?.('Dashboard', { tab: 'QUEUE' }),
       title: 'Live Queue & Triage',
       description:
@@ -313,7 +312,6 @@ export function buildClinicTours(ctx: ClinicTourRoleContext): TourDefinition[] {
       targetId: 'clinic.patients.workspace',
       badge: '2 · Patient Registry',
       placement: 'bottom',
-      skipIfMissing: true,
       onBeforeEnter: () => ctx.navigate?.('Patients'),
       title: 'Patient Directory & Intake',
       description:
@@ -327,7 +325,6 @@ export function buildClinicTours(ctx: ClinicTourRoleContext): TourDefinition[] {
       targetId: 'clinic.consultations.queueList',
       badge: '3 · Consultation',
       placement: 'bottom',
-      skipIfMissing: true,
       onBeforeEnter: () => ctx.navigate?.('Consultations'),
       title: 'Doctor Consultation & Charting',
       description:
@@ -341,7 +338,6 @@ export function buildClinicTours(ctx: ClinicTourRoleContext): TourDefinition[] {
       targetId: 'clinic.appointments.workspace',
       badge: '4 · Scheduling',
       placement: 'bottom',
-      skipIfMissing: true,
       onBeforeEnter: () => ctx.navigate?.('Appointments'),
       title: 'Appointments & Doctor Rosters',
       description:
@@ -356,7 +352,6 @@ export function buildClinicTours(ctx: ClinicTourRoleContext): TourDefinition[] {
         targetId: 'clinic.billing.patientSelector',
         badge: '5 · Billing & Checkout',
         placement: 'bottom',
-        skipIfMissing: true,
         onBeforeEnter: () => ctx.navigate?.('Billing', { mode: 'queue' }),
         title: 'Patient Bill & Line Items',
         description:
@@ -367,7 +362,7 @@ export function buildClinicTours(ctx: ClinicTourRoleContext): TourDefinition[] {
         targetId: 'clinic.billing.payment',
         badge: '6 · Settlement',
         placement: 'left',
-        skipIfMissing: true,
+        onBeforeEnter: () => ctx.navigate?.('Billing', { mode: 'queue' }),
         title: 'Discounts & Official Receipt',
         description:
           'Apply Senior/PWD/PhilHealth coverage, record Cash or digital payments, and print thermal or full-page receipts.',
