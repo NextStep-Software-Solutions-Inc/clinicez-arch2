@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
@@ -401,30 +400,6 @@ public sealed class PatientJoinRequestedHandler : IInteropHandler<PatientJoinReq
                     CreatedBy = "System:PatientJoin"
                 }, ct);
             }
-
-            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-                tenantId: clinic.TenantId,
-                clinicId: clinic.ClinicId,
-                category: ClinicAuditCategories.Patient,
-                severity: ClinicAuditSeverities.Routine,
-                action: "patient.interop.join_requested",
-                targetEntityType: "Patient",
-                targetEntityId: clinicPatient.Id.ToString("D"),
-                outcome: ClinicAuditOutcomes.Success,
-                description: $"Ingested public patient join request ({clinicPatient.PatientCode}, queue {queueNumber}).",
-                sourceService: "portal",
-                messageId: context.MessageId,
-                correlationId: context.CorrelationId,
-                patientId: clinicPatient.Id,
-                patientName: fullPatientName,
-                patientPin: clinicPatient.PhilHealthNumber,
-                metadata: new
-                {
-                    PatientCode = clinicPatient.PatientCode,
-                    QueueNumber = queueNumber,
-                    JoinRequestId = message.JoinRequestId,
-                    DuplicateCandidateCount = duplicateMatches.Count
-                }));
 
             const int maxAttempts = 3;
             for (var attempt = 1; attempt <= maxAttempts; attempt++)

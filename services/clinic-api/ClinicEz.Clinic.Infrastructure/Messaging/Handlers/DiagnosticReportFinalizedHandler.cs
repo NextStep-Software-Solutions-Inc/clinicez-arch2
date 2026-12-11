@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.LabOrders;
 using ClinicEz.Clinic.Domain.Entities;
@@ -220,32 +219,6 @@ public sealed class DiagnosticReportFinalizedHandler : IInteropHandler<Diagnosti
         }
 
         await _documents.PublishAsync(LabResultDocuments.For(order, result, message with { SignedPdfBase64 = null }), ct);
-
-        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-            tenantId: clinic.TenantId,
-            clinicId: clinic.ClinicId,
-            category: ClinicAuditCategories.Clinical,
-            severity: order.HasCriticalPanicAlert ? ClinicAuditSeverities.Urgent : ClinicAuditSeverities.Routine,
-            action: "clinical.lab_report.finalized",
-            targetEntityType: "LabOrder",
-            targetEntityId: order.Id.ToString("D"),
-            outcome: ClinicAuditOutcomes.Success,
-            description: $"Ingested finalized diagnostic laboratory report {message.ReportId} for order {order.OrderNumber} from '{message.LaboratoryName}'.",
-            sourceService: "laboratory",
-            messageId: context.MessageId,
-            correlationId: context.CorrelationId,
-            patientId: order.PatientId,
-            patientName: order.PatientName,
-            metadata: new
-            {
-                OrderNumber = order.OrderNumber,
-                ReportId = message.ReportId,
-                LaboratoryName = message.LaboratoryName,
-                PathologistName = message.PathologistName,
-                ObservationCount = message.Observations?.Count ?? 0,
-                HasCriticalPanicAlert = order.HasCriticalPanicAlert
-            }));
-
         await _dbContext.SaveChangesAsync(ct);
 
         _logger.LogInformation("[ClinicEz.Clinic] Successfully attached verified lab results to patient EMR for requisition {RequisitionId}",

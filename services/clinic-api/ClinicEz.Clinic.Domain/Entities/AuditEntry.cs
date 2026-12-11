@@ -1,6 +1,5 @@
 using System;
 using ClinicEz.Clinic.Domain.Common;
-using ClinicEz.Shared.Auditing;
 
 namespace ClinicEz.Clinic.Domain.Entities;
 
@@ -8,7 +7,7 @@ namespace ClinicEz.Clinic.Domain.Entities;
 /// Immutable, append-only (WORM) audit record capturing clinic operational, clinical,
 /// security, billing, and statutory PhilHealth Yakap events in compliance with RA 10173.
 /// </summary>
-public sealed class AuditEntry : BaseEntity, IAuditChainEntry
+public sealed class AuditEntry : BaseEntity
 {
     public required string TenantId { get; set; }
     public Guid ClinicId { get; set; }
@@ -80,16 +79,6 @@ public sealed class AuditEntry : BaseEntity, IAuditChainEntry
     /// Sanitized JSON diff and forensic metadata with all secrets and clinical narrative prose redacted.
     /// </summary>
     public string MetadataJson { get; set; } = "{}";
-
-    // ── Cross-Step Correlation & Cryptographic Hash-Chaining ─────────────────
-    public string? CorrelationId { get; set; }
-    public string? TraceId { get; set; }
-    public long? SequenceNumber { get; set; }
-    public string? PreviousHash { get; set; }
-    public string? EntryHash { get; set; }
-
-    Guid IAuditChainEntry.FacilityId => ClinicId;
-    Guid? IAuditChainEntry.ActorId => ActorStaffId;
 }
 
 public static class ClinicAuditCategories

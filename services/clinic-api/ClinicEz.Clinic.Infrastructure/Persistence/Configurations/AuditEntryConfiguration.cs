@@ -37,10 +37,6 @@ public sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEntr
             entity.Property(e => e.Outcome).IsRequired().HasMaxLength(50);
             entity.Property(e => e.Description).IsRequired().HasMaxLength(1000);
             entity.Property(e => e.MetadataJson).HasColumnType("text");
-            entity.Property(e => e.CorrelationId).HasMaxLength(100);
-            entity.Property(e => e.TraceId).HasMaxLength(100);
-            entity.Property(e => e.PreviousHash).HasMaxLength(64);
-            entity.Property(e => e.EntryHash).HasMaxLength(64);
 
             entity.HasIndex(e => new { e.TenantId, e.ClinicId, e.Timestamp });
             entity.HasIndex(e => new { e.ClinicId, e.Category, e.Timestamp });
@@ -48,8 +44,5 @@ public sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEntr
             entity.HasIndex(e => new { e.ClinicId, e.ActorStaffId, e.Timestamp });
             entity.HasIndex(e => new { e.ClinicId, e.PatientId, e.Timestamp });
             entity.HasIndex(e => new { e.ClinicId, e.TargetEntityType, e.TargetEntityId });
-            entity.HasIndex(e => new { e.ClinicId, e.SequenceNumber });
-            entity.HasIndex(e => new { e.ClinicId, e.CorrelationId });
-            entity.HasIndex(e => new { e.ClinicId, e.Outcome, e.Timestamp });
     }
 }

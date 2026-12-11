@@ -26,8 +26,4 @@ public sealed record ClinicAuditEntryDto(
     string Outcome,
     string Description,
     string MetadataJson,
-    DateTime CreatedAt,
-    string? CorrelationId = null,
-    string? TraceId = null,
-    long? SequenceNumber = null,
-    string? EntryHash = null);
+    DateTime CreatedAt);

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Appointments.Services;
@@ -204,29 +203,6 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                     rescheduleNow,
                     rescheduleEnd,
                     CommsEligibilityVersions.ForUpdate(rescheduleNow));
-
-                _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-                    tenantId: clinic.TenantId,
-                    clinicId: clinic.ClinicId,
-                    category: ClinicAuditCategories.Appointments,
-                    severity: ClinicAuditSeverities.Routine,
-                    action: "appointments.interop.rescheduled",
-                    targetEntityType: "Appointment",
-                    targetEntityId: existing.Id.ToString("D"),
-                    outcome: ClinicAuditOutcomes.Success,
-                    description: $"Rescheduled patient portal appointment {existing.Id} to {existing.ScheduledAt:O}.",
-                    sourceService: "patient",
-                    messageId: context.MessageId,
-                    correlationId: context.CorrelationId,
-                    patientId: existing.PatientId,
-                    patientName: existing.PatientName,
-                    metadata: new
-                    {
-                        AppointmentId = existing.Id,
-                        DraftId = existing.DraftId,
-                        ScheduledAtUtc = existing.ScheduledAt,
-                        DoctorId = existing.DoctorId
-                    }));
 
                 try
                 {
@@ -857,32 +833,6 @@ public sealed class AppointmentBookedHandler : IInteropHandler<AppointmentBooked
                 message.PatientId,
                 ct);
         }
-
-        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-            tenantId: clinic.TenantId,
-            clinicId: clinic.ClinicId,
-            category: ClinicAuditCategories.Appointments,
-            severity: ClinicAuditSeverities.Routine,
-            action: "appointments.interop.booked",
-            targetEntityType: "Appointment",
-            targetEntityId: appointment.Id.ToString("D"),
-            outcome: ClinicAuditOutcomes.Success,
-            description: $"Ingested patient portal {appointment.AppointmentType} appointment {appointment.Id} for {scheduledAt:O}.",
-            sourceService: "patient",
-            messageId: context.MessageId,
-            correlationId: context.CorrelationId,
-            patientId: clinicPatient.Id,
-            patientName: patientDisplayName,
-            metadata: new
-            {
-                AppointmentId = appointment.Id,
-                DraftId = message.DraftId,
-                AppointmentType = appointment.AppointmentType.ToString(),
-                Status = appointment.Status.ToString(),
-                ScheduledAtUtc = scheduledAt,
-                InvoiceId = invoiceId,
-                IsNewPatient = isNewPatient
-            }));
 
         try
         {

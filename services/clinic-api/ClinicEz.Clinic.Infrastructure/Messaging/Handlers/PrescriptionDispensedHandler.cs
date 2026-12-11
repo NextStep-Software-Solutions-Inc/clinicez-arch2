@@ -1,8 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
-using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
@@ -72,29 +70,6 @@ public sealed class PrescriptionDispensedHandler : IInteropHandler<PrescriptionD
         encounter.RxDispensedAt = message.DispensedAt;
         encounter.RxNotes = $"Dispensed ₱{message.TotalAmount:N2}. {message.Notes}".Trim();
         encounter.UpdatedAt = DateTime.UtcNow;
-
-        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-            tenantId: clinic.TenantId,
-            clinicId: clinic.ClinicId,
-            category: ClinicAuditCategories.Clinical,
-            severity: ClinicAuditSeverities.Routine,
-            action: "clinical.prescription.dispensed",
-            targetEntityType: "ConsultationEncounter",
-            targetEntityId: encounter.Id.ToString("D"),
-            outcome: ClinicAuditOutcomes.Success,
-            description: $"Recorded partner pharmacy dispense for prescription {encounter.PrescriptionNumber ?? encounter.Id.ToString()} at '{message.PharmacyFacilityName}'.",
-            sourceService: "pharmacy",
-            messageId: context.MessageId,
-            correlationId: context.CorrelationId,
-            patientId: encounter.PatientId,
-            metadata: new
-            {
-                PrescriptionNumber = encounter.PrescriptionNumber,
-                PharmacyFacilityName = message.PharmacyFacilityName,
-                ReceiptNumber = message.ReceiptNumber,
-                TotalAmount = message.TotalAmount,
-                DispensedAt = message.DispensedAt
-            }));
 
         await _dbContext.SaveChangesAsync(ct);
 

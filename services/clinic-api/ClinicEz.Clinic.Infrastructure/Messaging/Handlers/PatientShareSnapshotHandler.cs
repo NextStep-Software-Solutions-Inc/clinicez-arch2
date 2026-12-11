@@ -8,7 +8,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Helpers;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
@@ -150,21 +149,6 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
                 : message.DenialReason;
             import.CompletedAt = now;
             import.UpdatedAt = now;
-            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-                tenantId: clinic.TenantId,
-                clinicId: clinic.ClinicId,
-                category: ClinicAuditCategories.Patient,
-                severity: ClinicAuditSeverities.Routine,
-                action: "patient.interop.share_snapshot_imported",
-                targetEntityType: "Patient",
-                targetEntityId: import.Id.ToString("D"),
-                outcome: ClinicAuditOutcomes.Warning,
-                description: $"Patient share import {import.Id} denied by patient ({import.DenialCode?.ToString() ?? "DENIED"}).",
-                sourceService: "patient",
-                messageId: context.MessageId,
-                correlationId: context.CorrelationId,
-                patientId: import.PatientId,
-                metadata: new { ImportId = import.Id, Status = "Denied", DenialCode = message.DenialCode }));
             await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("[ClinicEz.Clinic] Share import {ImportId} was denied.", import.Id);
             return;
@@ -229,21 +213,6 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
             import.DenialReason = "The patient is new to this clinic and did not share their demographics, so a chart cannot be created.";
             import.CompletedAt = now;
             import.UpdatedAt = now;
-            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-                tenantId: clinic.TenantId,
-                clinicId: clinic.ClinicId,
-                category: ClinicAuditCategories.Patient,
-                severity: ClinicAuditSeverities.Routine,
-                action: "patient.interop.share_snapshot_imported",
-                targetEntityType: "Patient",
-                targetEntityId: import.Id.ToString("D"),
-                outcome: ClinicAuditOutcomes.Failure,
-                description: $"Patient share import {import.Id} failed: missing demographics for new patient.",
-                sourceService: "patient",
-                messageId: context.MessageId,
-                correlationId: context.CorrelationId,
-                patientId: import.PatientId,
-                metadata: new { ImportId = import.Id, Status = "Failed", Reason = import.DenialReason }));
             await _dbContext.SaveChangesAsync(ct);
             _logger.LogWarning("[ClinicEz.Clinic] Share import {ImportId} failed: no demographics for a new patient.", import.Id);
             return;
@@ -354,32 +323,6 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
                         ct);
                 }
 
-                _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-                    tenantId: clinic.TenantId,
-                    clinicId: clinic.ClinicId,
-                    category: ClinicAuditCategories.Patient,
-                    severity: ClinicAuditSeverities.Routine,
-                    action: "patient.interop.share_snapshot_imported",
-                    targetEntityType: "Patient",
-                    targetEntityId: patient.Id.ToString("D"),
-                    outcome: ClinicAuditOutcomes.Success,
-                    description: $"Imported shared patient record snapshot ({import.ItemsImported} item(s)) and queued visit {queueItem.QueueNumber}.",
-                    sourceService: "patient",
-                    messageId: context.MessageId,
-                    correlationId: context.CorrelationId,
-                    patientId: patient.Id,
-                    patientName: import.PatientName,
-                    metadata: new
-                    {
-                        ImportId = import.Id,
-                        GrantId = message.GrantId,
-                        ItemsImported = import.ItemsImported,
-                        QueueItemId = queueItem.Id,
-                        QueueNumber = queueItem.QueueNumber,
-                        IsNewPatient = isNewPatient,
-                        IsRefresh = message.IsRefresh
-                    }));
-
                 await _dbContext.SaveChangesAsync(ct);
             }, ct);
         }
@@ -394,30 +337,6 @@ public sealed class PatientShareSnapshotHandler : IInteropHandler<PatientShareSn
                     message.PatientId,
                     ct);
             }
-
-            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-                tenantId: clinic.TenantId,
-                clinicId: clinic.ClinicId,
-                category: ClinicAuditCategories.Patient,
-                severity: ClinicAuditSeverities.Routine,
-                action: "patient.interop.share_snapshot_imported",
-                targetEntityType: "Patient",
-                targetEntityId: patient.Id.ToString("D"),
-                outcome: ClinicAuditOutcomes.Success,
-                description: $"Imported shared patient record snapshot ({import.ItemsImported} item(s)).",
-                sourceService: "patient",
-                messageId: context.MessageId,
-                correlationId: context.CorrelationId,
-                patientId: patient.Id,
-                patientName: import.PatientName,
-                metadata: new
-                {
-                    ImportId = import.Id,
-                    GrantId = message.GrantId,
-                    ItemsImported = import.ItemsImported,
-                    IsNewPatient = isNewPatient,
-                    IsRefresh = message.IsRefresh
-                }));
 
             await _dbContext.SaveChangesAsync(ct);
         }

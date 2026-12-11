@@ -4,7 +4,6 @@ using System.IO;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Common.Security;
 using ClinicEz.Clinic.Domain.Entities;
@@ -184,30 +183,6 @@ public sealed class PatientRecordSharedHandler : IInteropHandler<PatientRecordSh
         attachment.EncryptedHash = encrypted.EncryptedHash;
         attachment.EncryptedSizeBytes = encrypted.Ciphertext.LongLength;
         attachment.UpdatedAt = now;
-
-        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-            tenantId: clinic.TenantId,
-            clinicId: clinic.ClinicId,
-            category: ClinicAuditCategories.Patient,
-            severity: ClinicAuditSeverities.Routine,
-            action: "patient.interop.record_shared",
-            targetEntityType: "RecordAttachment",
-            targetEntityId: attachment.Id.ToString("D"),
-            outcome: ClinicAuditOutcomes.Success,
-            description: $"Encrypted and stored patient-shared booking attachment '{attachment.FileName}'.",
-            sourceService: "patient",
-            messageId: context.MessageId,
-            correlationId: context.CorrelationId,
-            patientId: patient.Id,
-            patientName: $"{patient.FirstName} {patient.LastName}".Trim(),
-            metadata: new
-            {
-                AttachmentId = attachment.Id,
-                DraftId = message.DraftId,
-                FileName = attachment.FileName,
-                ContentType = attachment.ContentType,
-                FileSizeBytes = attachment.FileSizeBytes
-            }));
 
         await _dbContext.SaveChangesAsync(ct);
 

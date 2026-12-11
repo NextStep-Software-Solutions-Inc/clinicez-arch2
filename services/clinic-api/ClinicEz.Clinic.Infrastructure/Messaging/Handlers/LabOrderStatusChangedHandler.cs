@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
@@ -98,30 +97,6 @@ public sealed class LabOrderStatusChangedHandler : IInteropHandler<LabOrderStatu
         order.LaboratoryTenantId = message.LaboratoryTenantId;
         order.LaboratoryFacilityId = message.LaboratoryFacilityId;
         order.LaboratoryName = message.LaboratoryName;
-
-        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
-            tenantId: clinic.TenantId,
-            clinicId: clinic.ClinicId,
-            category: ClinicAuditCategories.Clinical,
-            severity: ClinicAuditSeverities.Routine,
-            action: "clinical.lab_order.status_changed",
-            targetEntityType: "LabOrder",
-            targetEntityId: order.Id.ToString("D"),
-            outcome: ClinicAuditOutcomes.Success,
-            description: $"Updated laboratory order {order.OrderNumber} stage to {message.Stage} at '{message.LaboratoryName}'.",
-            sourceService: "laboratory",
-            messageId: context.MessageId,
-            correlationId: context.CorrelationId,
-            patientId: order.PatientId,
-            patientName: order.PatientName,
-            metadata: new
-            {
-                OrderNumber = order.OrderNumber,
-                Stage = message.Stage.ToString(),
-                LaboratoryName = message.LaboratoryName,
-                QuotedAmount = order.QuotedAmount,
-                PaymentRequired = message.PaymentRequired
-            }));
 
         await _dbContext.SaveChangesAsync(ct);
 
