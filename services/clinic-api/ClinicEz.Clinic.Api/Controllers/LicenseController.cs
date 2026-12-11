@@ -1,6 +1,9 @@
 using System;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
+using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
@@ -40,6 +43,7 @@ public sealed class LicenseController : ControllerBase
     private readonly IClinicContext _clinicContext;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ITenantLookupService _tenantLookup;
+    private readonly IAuditLogQueue? _auditQueue;
 
     public LicenseController(
         IRepository<FacilitySettings> settingsRepo,
@@ -47,7 +51,8 @@ public sealed class LicenseController : ControllerBase
         IFacilityLicenseValidator licenseValidator,
         IClinicContext clinicContext,
         IUnitOfWork unitOfWork,
-        ITenantLookupService tenantLookup)
+        ITenantLookupService tenantLookup,
+        IAuditLogQueue? auditQueue = null)
     {
         _settingsRepo = settingsRepo;
         _staffRepo = staffRepo;
@@ -55,6 +60,7 @@ public sealed class LicenseController : ControllerBase
         _clinicContext = clinicContext;
         _unitOfWork = unitOfWork;
         _tenantLookup = tenantLookup;
+        _auditQueue = auditQueue;
     }
 
     [HttpGet]
@@ -256,6 +262,9 @@ public sealed class LicenseController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request?.LicenseToken))
         {
+            EnqueueLicenseAudit(ClinicAuditOutcomes.Failure, _clinicContext.TenantId, _clinicContext.ClinicId,
+                "License activation rejected: license token was empty.",
+                new { Reason = "MISSING_TOKEN" });
             return BadRequest(ApiResponse<FacilityLicenseStatusDto>.Fail("License token is required."));
         }
 
@@ -263,6 +272,9 @@ public sealed class LicenseController : ControllerBase
         var validation = _licenseValidator.Validate(request.LicenseToken.Trim(), Guid.Empty, null);
         if (!validation.IsValid && !validation.IsExpired)
         {
+            EnqueueLicenseAudit(ClinicAuditOutcomes.Failure, _clinicContext.TenantId, _clinicContext.ClinicId,
+                $"License activation rejected: {validation.ErrorMessage ?? "Invalid or tampered facility license key."}",
+                new { Reason = validation.IsTampered ? "TAMPERED_SIGNATURE" : "INVALID_LICENSE" });
             return BadRequest(ApiResponse<FacilityLicenseStatusDto>.Fail(validation.ErrorMessage ?? "Invalid or tampered facility license key."));
         }
 
@@ -286,6 +298,9 @@ public sealed class LicenseController : ControllerBase
                 facilityLookup.FacilityId.HasValue && facilityLookup.FacilityId.Value != Guid.Empty &&
                 payload.FacilityId != facilityLookup.FacilityId.Value)
             {
+                EnqueueLicenseAudit(ClinicAuditOutcomes.Failure, payload.TenantId ?? _clinicContext.TenantId, payload.FacilityId,
+                    $"License activation rejected: facility mismatch for '{facilityLookup.Name}'.",
+                    new { Reason = "FACILITY_MISMATCH", TargetFacilitySlug = facilitySlugHeader });
                 return BadRequest(ApiResponse<FacilityLicenseStatusDto>.Fail(
                     $"License facility mismatch: This license key was issued for '{payload.FacilityName ?? "another facility"}', but you are activating facility '{facilityLookup.Name}'."));
             }
@@ -314,6 +329,9 @@ public sealed class LicenseController : ControllerBase
                 var tenantLookup = await _tenantLookup.LookupAsync(contextTenant, ct);
                 if (tenantLookup == null || !string.Equals(tenantLookup.Id.ToString(), payload.TenantId, StringComparison.OrdinalIgnoreCase))
                 {
+                    EnqueueLicenseAudit(ClinicAuditOutcomes.Failure, contextTenant ?? "tenant_default", targetClinicId,
+                        $"License activation rejected: tenant mismatch for workspace '{contextTenant}'.",
+                        new { Reason = "TENANT_MISMATCH", Workspace = contextTenant });
                     return BadRequest(ApiResponse<FacilityLicenseStatusDto>.Fail(
                         $"License tenant mismatch: This license key was issued for tenant '{payload.TenantId}', but you are activating workspace '{contextTenant}'."));
                 }
@@ -424,6 +442,53 @@ public sealed class LicenseController : ControllerBase
             settings.TenantSlug ?? payload?.TenantSlug,
             settings.FacilitySlug ?? facilitySlug);
 
+        EnqueueLicenseAudit(
+            ClinicAuditOutcomes.Success,
+            targetTenantId,
+            targetClinicId,
+            $"Facility license applied and verified for '{settings.ClinicName}' (tier: {dto.PlanTier}, status: {dto.Status}).",
+            new
+            {
+                PlanTier = dto.PlanTier,
+                MaxStaffLimit = settings.MaxStaffLimit,
+                ExpiresAtUtc = dto.ExpiresAtUtc,
+                EntitlementVersion = settings.EntitlementVersion,
+                Status = dto.Status
+            });
+
         return Ok(ApiResponse<FacilityLicenseStatusDto>.Success(dto, "Facility license successfully applied and verified."));
+    }
+
+    private void EnqueueLicenseAudit(string outcome, string? tenantId, Guid clinicId, string description, object metadata)
+    {
+        if (_auditQueue == null) return;
+
+        var actor = ClinicAuditHelper.ResolveActorContext(
+            _clinicContext,
+            HttpContext,
+            defaultActorName: "FacilityActivator",
+            defaultActorRole: "Admin",
+            defaultUserAgent: "Internal/License");
+
+        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
+        {
+            TenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : actor.TenantId,
+            ClinicId = clinicId != Guid.Empty ? clinicId : actor.FacilityId,
+            Category = ClinicAuditCategories.Security,
+            Severity = ClinicAuditSeverities.Emergency,
+            Action = "security.license.applied",
+            ActorStaffId = actor.ActorId,
+            ActorName = actor.ActorName,
+            ActorRole = actor.ActorRole,
+            ClientIpAddress = actor.ClientIpAddress,
+            UserAgent = actor.UserAgent,
+            TargetEntityType = "FacilitySettings",
+            TargetEntityId = clinicId != Guid.Empty ? clinicId.ToString("D") : null,
+            Outcome = outcome,
+            Description = description,
+            MetadataJson = JsonSerializer.Serialize(metadata),
+            CorrelationId = actor.CorrelationId,
+            TraceId = actor.TraceId
+        });
     }
 }

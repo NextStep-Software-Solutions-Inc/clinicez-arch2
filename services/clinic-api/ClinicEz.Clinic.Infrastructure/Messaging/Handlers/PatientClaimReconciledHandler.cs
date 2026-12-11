@@ -1,6 +1,8 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
+using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop.Contracts;
 using ClinicEz.Shared.Interop.Handling;
@@ -125,6 +127,30 @@ public sealed class PatientClaimReconciledHandler : IInteropHandler<PatientClaim
         }
         patient.UpdatedAt = DateTime.UtcNow;
         patient.UpdatedBy = "System:PatientClaimReconciled";
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Patient,
+            severity: ClinicAuditSeverities.Urgent,
+            action: "patient.interop.claim_reconciled",
+            targetEntityType: "Patient",
+            targetEntityId: patient.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Reconciled patient cloud account pass onto chart {patient.PatientCode}.",
+            sourceService: "patient",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: patient.Id,
+            patientName: $"{patient.FirstName} {patient.LastName}".Trim(),
+            patientPin: patient.PhilHealthNumber,
+            metadata: new
+            {
+                PatientCode = patient.PatientCode,
+                CloudPatientId = message.CloudPatientId,
+                ClinicEzId = message.ClinicEzId,
+                JoinRequestId = message.JoinRequestId
+            }));
 
         await _dbContext.SaveChangesAsync(ct);
 

@@ -2,6 +2,7 @@ using System;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
@@ -123,6 +124,32 @@ public sealed class NotificationEmailStatusHandler : IInteropHandler<Notificatio
         };
 
         _dbContext.StaffNotifications.Add(notification);
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Operations,
+            severity: isFailed ? ClinicAuditSeverities.Urgent : ClinicAuditSeverities.Routine,
+            action: "operations.email_notification.status_updated",
+            targetEntityType: "StaffNotification",
+            targetEntityId: notification.Id.ToString("D"),
+            outcome: isFailed ? ClinicAuditOutcomes.Failure : ClinicAuditOutcomes.Success,
+            description: isFailed
+                ? $"Document email delivery failed for {summary}."
+                : $"Document email delivery confirmed for {summary}.",
+            sourceService: "portal",
+            messageId: context.MessageId,
+            correlationId: correlationId,
+            patientId: patientId,
+            metadata: new
+            {
+                Status = message.Status,
+                RecipientEmail = message.RecipientEmail,
+                ErrorMessage = isFailed ? message.ErrorMessage : null,
+                SourceType = message.DeliveryContext?.SourceType,
+                SourceId = message.DeliveryContext?.SourceId
+            }));
+
         await _dbContext.SaveChangesAsync(ct);
 
         _logger.LogInformation(

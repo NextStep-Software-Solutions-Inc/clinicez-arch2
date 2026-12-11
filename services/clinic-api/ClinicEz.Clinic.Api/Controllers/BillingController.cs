@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Billing.Commands;
 using ClinicEz.Clinic.Application.Features.Billing.DTOs;
@@ -29,6 +32,8 @@ public sealed class BillingController : ControllerBase
     private readonly IRepository<Patient>? _patientRepo;
     private readonly IRepository<StaffMember>? _staffRepo;
     private readonly IRepository<QueueItem>? _queueRepo;
+    private readonly IClinicContext? _clinicContext;
+    private readonly IAuditLogQueue? _auditQueue;
 
     public BillingController(
         ISender sender,
@@ -37,7 +42,9 @@ public sealed class BillingController : ControllerBase
         IRepository<FacilitySettings>? settingsRepo = null,
         IRepository<Patient>? patientRepo = null,
         IRepository<StaffMember>? staffRepo = null,
-        IRepository<QueueItem>? queueRepo = null)
+        IRepository<QueueItem>? queueRepo = null,
+        IClinicContext? clinicContext = null,
+        IAuditLogQueue? auditQueue = null)
     {
         _sender = sender;
         _pdfService = pdfService;
@@ -46,6 +53,8 @@ public sealed class BillingController : ControllerBase
         _patientRepo = patientRepo;
         _staffRepo = staffRepo;
         _queueRepo = queueRepo;
+        _clinicContext = clinicContext;
+        _auditQueue = auditQueue;
     }
 
     [HttpGet("invoices")]
@@ -107,6 +116,17 @@ public sealed class BillingController : ControllerBase
         var pdfBytes = _pdfService.GenerateInvoicePdf(invoice, settings, doctor, patient, queueNumber);
         var filename = $"SOA-{invoice.InvoiceNumber}.pdf";
 
+        EnqueueBillingPdfAudit(
+            action: "billing.invoice.pdf_downloaded",
+            targetEntityType: "Invoice",
+            targetEntityId: invoice.Id.ToString("D"),
+            tenantId: invoice.TenantId,
+            clinicId: invoice.ClinicId,
+            patientId: invoice.PatientId,
+            patientName: patient != null ? $"{patient.FirstName} {patient.LastName}".Trim() : invoice.PatientName,
+            description: $"Downloaded Statement of Account PDF for invoice {invoice.InvoiceNumber}.",
+            metadata: new { InvoiceNumber = invoice.InvoiceNumber, FileName = filename });
+
         return File(pdfBytes, "application/pdf", filename);
     }
 
@@ -162,6 +182,17 @@ public sealed class BillingController : ControllerBase
             : invoice.InvoiceNumber;
         var filename = $"Receipt-{docNumber}.pdf";
 
+        EnqueueBillingPdfAudit(
+            action: "billing.receipt.pdf_downloaded",
+            targetEntityType: payment != null ? "PaymentRecord" : "Invoice",
+            targetEntityId: (payment?.Id ?? invoice.Id).ToString("D"),
+            tenantId: invoice.TenantId,
+            clinicId: invoice.ClinicId,
+            patientId: invoice.PatientId,
+            patientName: patient != null ? $"{patient.FirstName} {patient.LastName}".Trim() : invoice.PatientName,
+            description: $"Downloaded official receipt PDF ({docNumber}) for invoice {invoice.InvoiceNumber}.",
+            metadata: new { InvoiceNumber = invoice.InvoiceNumber, PaymentId = payment?.Id, ReceiptNumber = docNumber });
+
         return File(pdfBytes, "application/pdf", filename);
     }
 
@@ -186,6 +217,18 @@ public sealed class BillingController : ControllerBase
 
         var pdfBytes = _pdfService.GenerateInvoicePreviewPdf(request, settings, null, patient);
         var queueSuffix = !string.IsNullOrWhiteSpace(request.QueueNumber) ? $"-{request.QueueNumber}" : "";
+
+        EnqueueBillingPdfAudit(
+            action: "billing.invoice.preview_generated",
+            targetEntityType: "Invoice",
+            targetEntityId: request.PatientId?.ToString("D"),
+            tenantId: settings.TenantId,
+            clinicId: settings.ClinicId,
+            patientId: request.PatientId,
+            patientName: patient != null ? $"{patient.FirstName} {patient.LastName}".Trim() : request.PatientName,
+            description: "Generated pre-billing Statement of Account preview PDF.",
+            metadata: new { request.QueueNumber, LineItemCount = request.LineItems?.Count ?? 0 });
+
         return File(pdfBytes, "application/pdf", $"SOA-Preview{queueSuffix}.pdf");
     }
 
@@ -265,5 +308,52 @@ public sealed class BillingController : ControllerBase
 
         var result = await _sender.Send(command, ct);
         return Ok(ApiResponse<InvoiceDto>.Success(result, "Payment recorded and receipt generated successfully."));
+    }
+
+    private void EnqueueBillingPdfAudit(
+        string action,
+        string targetEntityType,
+        string? targetEntityId,
+        string? tenantId,
+        Guid clinicId,
+        Guid? patientId,
+        string? patientName,
+        string description,
+        object metadata)
+    {
+        if (_auditQueue == null) return;
+
+        var actor = ClinicAuditHelper.ResolveActorContext(
+            _clinicContext,
+            HttpContext,
+            defaultActorName: "Cashier",
+            defaultActorRole: "Staff",
+            defaultUserAgent: "Internal/Billing");
+
+        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
+        {
+            TenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : actor.TenantId,
+            ClinicId = clinicId != Guid.Empty ? clinicId : actor.FacilityId,
+            Category = ClinicAuditCategories.Billing,
+            Severity = ClinicAuditSeverities.Routine,
+            Action = action,
+            ActorStaffId = actor.ActorId,
+            ActorName = actor.ActorName,
+            ActorRole = actor.ActorRole,
+            ClientIpAddress = actor.ClientIpAddress,
+            UserAgent = actor.UserAgent,
+            TargetEntityType = targetEntityType,
+            TargetEntityId = targetEntityId,
+            PatientId = patientId,
+            PatientName = patientName,
+            PatientNameMasked = !string.IsNullOrWhiteSpace(patientName)
+                ? ClinicEz.Shared.Auditing.AuditRedactionEngine.MaskPatientName(patientName)
+                : null,
+            Outcome = ClinicAuditOutcomes.Success,
+            Description = description,
+            MetadataJson = JsonSerializer.Serialize(metadata),
+            CorrelationId = actor.CorrelationId,
+            TraceId = actor.TraceId
+        });
     }
 }
