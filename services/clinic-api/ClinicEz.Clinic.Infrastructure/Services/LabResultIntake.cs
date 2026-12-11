@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Application.Common;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.LabOrders;
 using ClinicEz.Clinic.Domain.Entities;
@@ -103,6 +104,32 @@ public sealed class LabResultIntake : ILabResultIntake
         }
 
         await _documents.PublishAsync(LabResultDocuments.For(order, result, fileBytes: submission.Content), ct);
+
+        _db.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: order.TenantId ?? string.Empty,
+            clinicId: order.ClinicId,
+            category: ClinicAuditCategories.Clinical,
+            severity: ClinicAuditSeverities.Routine,
+            action: "clinical.lab_result.external_submitted",
+            targetEntityType: "LabOrder",
+            targetEntityId: order.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Ingested external lab result '{result.FileName}' ({submission.Source}) for order {order.OrderNumber}.",
+            sourceService: submission.Source.ToString(),
+            messageId: result.Id,
+            correlationId: order.Id,
+            patientId: order.PatientId,
+            patientName: order.PatientName,
+            metadata: new
+            {
+                LabResultId = result.Id,
+                OrderNumber = order.OrderNumber,
+                Source = submission.Source.ToString(),
+                ExternalLabName = result.ExternalLabName,
+                FileName = result.FileName,
+                ContentType = result.ContentType
+            }));
+
         await _db.SaveChangesAsync(ct);
 
         return new LabResultIntakeOutcome(result.Id, order.OrderNumber, now);

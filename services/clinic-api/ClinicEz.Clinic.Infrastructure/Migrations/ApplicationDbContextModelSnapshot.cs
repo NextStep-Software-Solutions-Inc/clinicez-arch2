@@ -291,6 +291,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<Guid>("ClinicId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -308,6 +312,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("EntryHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
@@ -332,6 +340,13 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("PreviousHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("SequenceNumber")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Severity")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -354,6 +369,10 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("TraceId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -370,7 +389,13 @@ namespace ClinicEz.Clinic.Infrastructure.Migrations
 
                     b.HasIndex("ClinicId", "Category", "Timestamp");
 
+                    b.HasIndex("ClinicId", "CorrelationId");
+
+                    b.HasIndex("ClinicId", "Outcome", "Timestamp");
+
                     b.HasIndex("ClinicId", "PatientId", "Timestamp");
+
+                    b.HasIndex("ClinicId", "SequenceNumber");
 
                     b.HasIndex("ClinicId", "Severity", "Timestamp");
 

@@ -55,6 +55,11 @@ public sealed class AuditController : ControllerBase
         [FromQuery] DateTime? endDate,
         [FromQuery] string? before,
         [FromQuery] int pageSize = 50,
+        [FromQuery] Guid? patientId = null,
+        [FromQuery] string? outcome = null,
+        [FromQuery] string? clientIp = null,
+        [FromQuery] string? targetEntityType = null,
+        [FromQuery] string? correlationId = null,
         CancellationToken ct = default)
     {
         if (startDate.HasValue && endDate.HasValue && startDate.Value > endDate.Value)
@@ -76,14 +81,19 @@ public sealed class AuditController : ControllerBase
             StartDate: startDate,
             EndDate: endDate,
             Before: before,
-            PageSize: clampedPageSize);
+            PageSize: clampedPageSize,
+            PatientId: patientId,
+            Outcome: outcome,
+            ClientIp: clientIp,
+            TargetEntityType: targetEntityType,
+            CorrelationId: correlationId);
 
         var result = await _sender.Send(query, ct);
 
         // Auditing the Auditor: Asynchronously record audit log viewing
         EnqueueAuditViewedEvent(
             targetEntityId: null,
-            filterSummary: $"category={category ?? "all"}, severity={severity ?? "all"}, search={search ?? "none"}, before={before ?? "latest"}",
+            filterSummary: $"category={category ?? "all"}, severity={severity ?? "all"}, outcome={outcome ?? "all"}, search={search ?? "none"}, before={before ?? "latest"}",
             metadata: new
             {
                 Category = category,
@@ -91,6 +101,11 @@ public sealed class AuditController : ControllerBase
                 Action = action,
                 ActorId = actorId,
                 EntityId = entityId,
+                PatientId = patientId,
+                Outcome = outcome,
+                ClientIp = clientIp,
+                TargetEntityType = targetEntityType,
+                CorrelationId = correlationId,
                 Search = search,
                 StartDate = startDate,
                 EndDate = endDate,
@@ -101,6 +116,29 @@ public sealed class AuditController : ControllerBase
             });
 
         return Ok(ApiResponse<AuditLogListDto>.Success(result));
+    }
+
+    /// <summary>
+    /// Verifies the cryptographic SHA-256 hash-chain integrity of persisted clinic audit log entries.
+    /// </summary>
+    [HttpGet("verify-integrity")]
+    [Authorize(Policy = ClinicPermissions.AuditRead)]
+    [HasPermission(ClinicPermissions.AuditRead)]
+    public async Task<ActionResult<ApiResponse<AuditChainIntegrityDto>>> VerifyAuditIntegrity(
+        [FromQuery] DateTime? startDate = null,
+        [FromQuery] DateTime? endDate = null,
+        [FromQuery] int maxEntries = 10000,
+        CancellationToken ct = default)
+    {
+        if (startDate.HasValue && endDate.HasValue && startDate.Value > endDate.Value)
+        {
+            return BadRequest(ApiResponse<AuditChainIntegrityDto>.Fail(
+                "startDate must be earlier than or equal to endDate.",
+                new[] { new ApiFieldError("startDate", "INVALID_DATE_RANGE", "Start date cannot exceed end date.") }));
+        }
+
+        var result = await _sender.Send(new VerifyAuditChainIntegrityQuery(startDate, endDate, maxEntries), ct);
+        return Ok(ApiResponse<AuditChainIntegrityDto>.Success(result));
     }
 
     /// <summary>
@@ -154,6 +192,11 @@ public sealed class AuditController : ControllerBase
         [FromQuery] DateTime? startDate = null,
         [FromQuery] DateTime? endDate = null,
         [FromQuery] int limit = 5000,
+        [FromQuery] Guid? patientId = null,
+        [FromQuery] string? outcome = null,
+        [FromQuery] string? clientIp = null,
+        [FromQuery] string? targetEntityType = null,
+        [FromQuery] string? correlationId = null,
         CancellationToken ct = default)
     {
         var normalizedFormat = (format ?? "csv").Trim().ToLowerInvariant();
@@ -183,9 +226,19 @@ public sealed class AuditController : ControllerBase
             Search: search,
             StartDate: startDate,
             EndDate: endDate,
-            Limit: clampedLimit);
+            Limit: clampedLimit,
+            PatientId: patientId,
+            Outcome: outcome,
+            ClientIp: clientIp,
+            TargetEntityType: targetEntityType,
+            CorrelationId: correlationId);
 
         var result = await _sender.Send(query, ct);
+
+        if (!string.IsNullOrWhiteSpace(result.ContentSha256))
+        {
+            Response.Headers["X-Audit-Export-Sha256"] = result.ContentSha256;
+        }
 
         // Auditing the Auditor: High-urgency export audit event
         EnqueueAuditExportedEvent(
@@ -195,8 +248,14 @@ public sealed class AuditController : ControllerBase
             {
                 Format = normalizedFormat,
                 RowCount = result.RowCount,
+                ContentSha256 = result.ContentSha256,
                 Category = category,
                 Severity = severity,
+                PatientId = patientId,
+                Outcome = outcome,
+                ClientIp = clientIp,
+                TargetEntityType = targetEntityType,
+                CorrelationId = correlationId,
                 Search = search,
                 StartDate = startDate,
                 EndDate = endDate,

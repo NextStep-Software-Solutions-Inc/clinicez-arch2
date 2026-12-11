@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
+using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -64,6 +66,20 @@ public sealed class TeleconsultPatientTokenRefreshResponder
         var validation = await ValidateRefreshAsync(request, context, ct);
         if (!validation.CanMint)
         {
+            if (validation.ClinicId != Guid.Empty && !string.IsNullOrWhiteSpace(validation.TenantId))
+            {
+                await RecordTokenRefreshAuditAsync(
+                    _db,
+                    validation.TenantId,
+                    validation.ClinicId,
+                    validation.AppointmentId,
+                    validation.PatientId,
+                    request.CallId,
+                    context.MessageId,
+                    context.CorrelationId,
+                    validation.ImmediateResponse!,
+                    ct);
+            }
             await EnqueueReplyInCurrentOrNewScopeAsync(
                 context.MessageId,
                 context.To,
@@ -84,6 +100,8 @@ public sealed class TeleconsultPatientTokenRefreshResponder
             var correlationId = context.CorrelationId;
             var tenantId = validation.TenantId!;
             var clinicId = validation.ClinicId;
+            var appointmentId = validation.AppointmentId;
+            var patientId = validation.PatientId;
             var callId = request.CallId;
             var roomName = validation.RoomName!;
             var patientIdentity = validation.PatientIdentity!;
@@ -103,6 +121,13 @@ public sealed class TeleconsultPatientTokenRefreshResponder
                         roomName,
                         patientIdentity,
                         cts.Token);
+
+                    var bgDb = bgScope.ServiceProvider.GetService<ApplicationDbContext>();
+                    if (bgDb is not null)
+                    {
+                        await RecordTokenRefreshAuditAsync(
+                            bgDb, tenantId, clinicId, appointmentId, patientId, callId, messageId, correlationId, response, cts.Token);
+                    }
 
                     await PublishReplyAsync(
                         bgScope.ServiceProvider,
@@ -133,6 +158,17 @@ public sealed class TeleconsultPatientTokenRefreshResponder
             validation.RoomName!,
             validation.PatientIdentity!,
             ct);
+        await RecordTokenRefreshAuditAsync(
+            _db,
+            validation.TenantId!,
+            validation.ClinicId,
+            validation.AppointmentId,
+            validation.PatientId,
+            request.CallId,
+            context.MessageId,
+            context.CorrelationId,
+            directResponse,
+            ct);
         await EnqueueReplyInCurrentOrNewScopeAsync(
             context.MessageId,
             context.To,
@@ -150,10 +186,24 @@ public sealed class TeleconsultPatientTokenRefreshResponder
         var validation = await ValidateRefreshAsync(request, context, ct);
         if (!validation.CanMint)
         {
+            if (validation.ClinicId != Guid.Empty && !string.IsNullOrWhiteSpace(validation.TenantId))
+            {
+                await RecordTokenRefreshAuditAsync(
+                    _db,
+                    validation.TenantId,
+                    validation.ClinicId,
+                    validation.AppointmentId,
+                    validation.PatientId,
+                    request.CallId,
+                    context.MessageId,
+                    context.CorrelationId,
+                    validation.ImmediateResponse!,
+                    ct);
+            }
             return validation.ImmediateResponse!;
         }
 
-        return await MintFromMediaBrokerAsync(
+        var response = await MintFromMediaBrokerAsync(
             _requestClient,
             validation.TenantId!,
             validation.ClinicId,
@@ -161,6 +211,20 @@ public sealed class TeleconsultPatientTokenRefreshResponder
             validation.RoomName!,
             validation.PatientIdentity!,
             ct);
+
+        await RecordTokenRefreshAuditAsync(
+            _db,
+            validation.TenantId!,
+            validation.ClinicId,
+            validation.AppointmentId,
+            validation.PatientId,
+            request.CallId,
+            context.MessageId,
+            context.CorrelationId,
+            response,
+            ct);
+
+        return response;
     }
 
     private sealed record ValidationResult(
@@ -169,7 +233,9 @@ public sealed class TeleconsultPatientTokenRefreshResponder
         string? TenantId = null,
         Guid ClinicId = default,
         string? RoomName = null,
-        string? PatientIdentity = null);
+        string? PatientIdentity = null,
+        Guid? AppointmentId = null,
+        Guid? PatientId = null);
 
     private async Task<ValidationResult> ValidateRefreshAsync(
         CommsCallTokenRefreshRequestedPayload request,
@@ -201,7 +267,8 @@ public sealed class TeleconsultPatientTokenRefreshResponder
 
         if (appointment is null || !appointment.IsTeleconsult)
         {
-            return new ValidationResult(false, Fail(request.CallId, "Teleconsultation appointment not found."));
+            return new ValidationResult(false, Fail(request.CallId, "Teleconsultation appointment not found."),
+                clinic.TenantId, clinic.ClinicId);
         }
 
         var ownsAppointment = appointment.PatientId == callerPatientId;
@@ -222,7 +289,8 @@ public sealed class TeleconsultPatientTokenRefreshResponder
             _logger.LogWarning(
                 "[TeleconsultTokenRefresh] Rejecting token refresh for CallId {CallId}: caller patient {CallerPatientId} does not match appointment patient {AppointmentPatientId}.",
                 request.CallId, callerPatientId, appointment.PatientId);
-            return new ValidationResult(false, Fail(request.CallId, "Forbidden: caller does not belong to this teleconsultation."));
+            return new ValidationResult(false, Fail(request.CallId, "Forbidden: caller does not belong to this teleconsultation."),
+                clinic.TenantId, clinic.ClinicId, AppointmentId: appointment.Id, PatientId: appointment.PatientId);
         }
 
         if (appointment.Status is AppointmentStatus.Completed or AppointmentStatus.Cancelled)
@@ -236,12 +304,17 @@ public sealed class TeleconsultPatientTokenRefreshResponder
                     JoinToken: null,
                     Success: false,
                     CallEnded: true,
-                    ErrorMessage: "Teleconsultation call has already ended."));
+                    ErrorMessage: "Teleconsultation call has already ended."),
+                clinic.TenantId,
+                clinic.ClinicId,
+                AppointmentId: appointment.Id,
+                PatientId: appointment.PatientId);
         }
 
         if (appointment.AdmittedAtUtc is null)
         {
-            return new ValidationResult(false, Fail(request.CallId, "Patient has not been admitted to this teleconsultation yet."));
+            return new ValidationResult(false, Fail(request.CallId, "Patient has not been admitted to this teleconsultation yet."),
+                clinic.TenantId, clinic.ClinicId, AppointmentId: appointment.Id, PatientId: appointment.PatientId);
         }
 
         return new ValidationResult(
@@ -249,7 +322,9 @@ public sealed class TeleconsultPatientTokenRefreshResponder
             TenantId: clinic.TenantId,
             ClinicId: clinic.ClinicId,
             RoomName: $"call-{request.CallId:N}",
-            PatientIdentity: $"patient:{appointment.PatientId:N}");
+            PatientIdentity: $"patient:{appointment.PatientId:N}",
+            AppointmentId: appointment.Id,
+            PatientId: appointment.PatientId);
     }
 
     private async Task<CommsCallTokenRefreshRespondedPayload> MintFromMediaBrokerAsync(
@@ -355,6 +430,46 @@ public sealed class TeleconsultPatientTokenRefreshResponder
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{requestMessageId:N}:{replyType}"));
         return new Guid(hash.AsSpan(0, 16));
+    }
+
+    private static async Task RecordTokenRefreshAuditAsync(
+        ApplicationDbContext db,
+        string tenantId,
+        Guid clinicId,
+        Guid? appointmentId,
+        Guid? patientId,
+        Guid callId,
+        Guid messageId,
+        Guid correlationId,
+        CommsCallTokenRefreshRespondedPayload response,
+        CancellationToken ct)
+    {
+        db.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: tenantId,
+            clinicId: clinicId,
+            category: ClinicAuditCategories.Security,
+            severity: response.Success ? ClinicAuditSeverities.Routine : ClinicAuditSeverities.Urgent,
+            action: "security.teleconsult.patient_token_refreshed",
+            targetEntityType: "Appointment",
+            targetEntityId: (appointmentId ?? callId).ToString("D"),
+            outcome: response.Success ? ClinicAuditOutcomes.Success : ClinicAuditOutcomes.Failure,
+            description: response.Success
+                ? $"Refreshed patient teleconsult room token for CallId {callId}."
+                : $"Rejected patient teleconsult room token refresh for CallId {callId}: {response.ErrorMessage}",
+            sourceService: "patient",
+            messageId: messageId,
+            correlationId: correlationId,
+            patientId: patientId,
+            metadata: new
+            {
+                CallId = callId,
+                AppointmentId = appointmentId,
+                Success = response.Success,
+                CallEnded = response.CallEnded,
+                ErrorMessage = response.ErrorMessage
+            }));
+
+        await db.SaveChangesAsync(ct);
     }
 
     private static CommsCallTokenRefreshRespondedPayload Fail(Guid callId, string message) =>

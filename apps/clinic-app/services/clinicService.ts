@@ -6510,12 +6510,26 @@ export const clinicService = {
     if (params?.endDate) qp.append('endDate', params.endDate);
     if (params?.before) qp.append('before', params.before);
     if (params?.pageSize) qp.append('pageSize', String(params.pageSize));
+    if (params?.patientId) qp.append('patientId', params.patientId);
+    if (params?.outcome && params.outcome !== 'All') qp.append('outcome', params.outcome);
+    if (params?.clientIp) qp.append('clientIp', params.clientIp);
+    if (params?.targetEntityType) qp.append('targetEntityType', params.targetEntityType);
+    if (params?.correlationId) qp.append('correlationId', params.correlationId);
     const qs = qp.toString();
     return clinicApiClient.get<AuditLogListDto>(`/audit${qs ? `?${qs}` : ''}`);
   },
 
   async getAuditEntryDetail(id: string) {
     return clinicApiClient.get<ClinicAuditEntryDetailDto>(`/audit/${id}`);
+  },
+
+  async verifyAuditChainIntegrity(params?: { startDate?: string; endDate?: string; maxEntries?: number }) {
+    const qp = new URLSearchParams();
+    if (params?.startDate) qp.append('startDate', params.startDate);
+    if (params?.endDate) qp.append('endDate', params.endDate);
+    if (params?.maxEntries) qp.append('maxEntries', String(params.maxEntries));
+    const qs = qp.toString();
+    return clinicApiClient.get<AuditChainIntegrityDto>(`/audit/verify-integrity${qs ? `?${qs}` : ''}`);
   },
 
   async exportAuditLogs(params?: AuditExportParams) {
@@ -6530,6 +6544,11 @@ export const clinicService = {
     if (params?.startDate) qp.append('startDate', params.startDate);
     if (params?.endDate) qp.append('endDate', params.endDate);
     if (params?.limit) qp.append('limit', String(params.limit));
+    if (params?.patientId) qp.append('patientId', params.patientId);
+    if (params?.outcome && params.outcome !== 'All') qp.append('outcome', params.outcome);
+    if (params?.clientIp) qp.append('clientIp', params.clientIp);
+    if (params?.targetEntityType) qp.append('targetEntityType', params.targetEntityType);
+    if (params?.correlationId) qp.append('correlationId', params.correlationId);
     const qs = qp.toString();
     return clinicApiClient.getBlob(`/audit/export${qs ? `?${qs}` : ''}`);
   },
@@ -6546,6 +6565,11 @@ export const clinicService = {
     if (params?.startDate) qp.append('startDate', params.startDate);
     if (params?.endDate) qp.append('endDate', params.endDate);
     if (params?.limit) qp.append('limit', String(params.limit));
+    if (params?.patientId) qp.append('patientId', params.patientId);
+    if (params?.outcome && params.outcome !== 'All') qp.append('outcome', params.outcome);
+    if (params?.clientIp) qp.append('clientIp', params.clientIp);
+    if (params?.targetEntityType) qp.append('targetEntityType', params.targetEntityType);
+    if (params?.correlationId) qp.append('correlationId', params.correlationId);
     const qs = qp.toString();
     return clinicApiUrl(`/audit/export${qs ? `?${qs}` : ''}`);
   },
@@ -6898,10 +6922,32 @@ export interface ClinicAuditEntryDto {
   description: string;
   metadataJson: string;
   createdAt: string;
+  correlationId?: string | null;
+  traceId?: string | null;
+  sequenceNumber?: number | null;
+  entryHash?: string | null;
 }
 
 export interface ClinicAuditEntryDetailDto extends ClinicAuditEntryDto {
   proseChecksums: Record<string, string>;
+  previousHash?: string | null;
+}
+
+export interface AuditChainViolationDto {
+  entryId: string;
+  sequenceNumber?: number | null;
+  violationType: string;
+  detail: string;
+}
+
+export interface AuditChainIntegrityDto {
+  isValid: boolean;
+  checkedCount: number;
+  unchainedLegacyCount: number;
+  firstSequenceNumber?: number | null;
+  lastSequenceNumber?: number | null;
+  verifiedAtUtc: string;
+  violations: AuditChainViolationDto[];
 }
 
 export interface AuditLogListDto {
@@ -6922,6 +6968,11 @@ export interface AuditFilterParams {
   endDate?: string;
   before?: string;
   pageSize?: number;
+  patientId?: string;
+  outcome?: string;
+  clientIp?: string;
+  targetEntityType?: string;
+  correlationId?: string;
 }
 
 export interface AuditExportParams {
@@ -6935,6 +6986,11 @@ export interface AuditExportParams {
   startDate?: string;
   endDate?: string;
   limit?: number;
+  patientId?: string;
+  outcome?: string;
+  clientIp?: string;
+  targetEntityType?: string;
+  correlationId?: string;
 }
 
 export interface LabOrderSlipData {

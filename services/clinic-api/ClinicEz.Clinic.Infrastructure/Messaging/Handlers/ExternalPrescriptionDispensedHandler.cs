@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
@@ -107,6 +108,29 @@ public sealed class ExternalPrescriptionDispensedHandler : IInteropHandler<Exter
             encounter.RxDispensedAt = message.DispensedAt;
             encounter.RxNotes = $"Filled outside Clinic EZ, reported by the patient. {message.Notes}".Trim();
             encounter.UpdatedAt = DateTime.UtcNow;
+
+            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+                tenantId: clinic.TenantId,
+                clinicId: clinic.ClinicId,
+                category: ClinicAuditCategories.Clinical,
+                severity: ClinicAuditSeverities.Routine,
+                action: "clinical.prescription.external_dispensed",
+                targetEntityType: "ConsultationEncounter",
+                targetEntityId: encounter.Id.ToString("D"),
+                outcome: ClinicAuditOutcomes.Success,
+                description: $"Recorded patient-reported external prescription dispense at '{pharmacy}'.",
+                sourceService: "patient",
+                messageId: context.MessageId,
+                correlationId: context.CorrelationId,
+                patientId: encounter.PatientId,
+                metadata: new
+                {
+                    PrescriptionNumber = encounter.PrescriptionNumber,
+                    ExternalPharmacy = pharmacy,
+                    OfficialReceiptNumber = message.OfficialReceiptNumber,
+                    DispensedAt = message.DispensedAt,
+                    Channel = "Patient"
+                }));
 
             await _dbContext.SaveChangesAsync(ct);
 
@@ -221,6 +245,29 @@ public sealed class ExternalPrescriptionDispensedHandler : IInteropHandler<Exter
             encounter.RxDispensedAt = message.DispensedAt;
             encounter.RxNotes = $"Filled outside Clinic EZ, relayed via Portal. {message.Notes}".Trim();
             encounter.UpdatedAt = DateTime.UtcNow;
+
+            _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+                tenantId: clinic.TenantId,
+                clinicId: clinic.ClinicId,
+                category: ClinicAuditCategories.Clinical,
+                severity: ClinicAuditSeverities.Routine,
+                action: "clinical.prescription.external_dispensed",
+                targetEntityType: "ConsultationEncounter",
+                targetEntityId: encounter.Id.ToString("D"),
+                outcome: ClinicAuditOutcomes.Success,
+                description: $"Recorded portal-relayed external prescription dispense at '{pharmacy}'.",
+                sourceService: "portal",
+                messageId: context.MessageId,
+                correlationId: context.CorrelationId,
+                patientId: encounter.PatientId,
+                metadata: new
+                {
+                    PrescriptionNumber = encounter.PrescriptionNumber,
+                    ExternalPharmacy = pharmacy,
+                    OfficialReceiptNumber = message.OfficialReceiptNumber,
+                    DispensedAt = message.DispensedAt,
+                    Channel = "Portal"
+                }));
 
             await _dbContext.SaveChangesAsync(ct);
 

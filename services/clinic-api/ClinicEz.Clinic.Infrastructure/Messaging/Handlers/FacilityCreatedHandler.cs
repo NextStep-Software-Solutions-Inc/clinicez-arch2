@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Messaging.Handlers;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -216,6 +217,28 @@ public sealed class FacilityCreatedHandler : IInteropHandler<FacilityCreatedEven
                 Success = true,
                 Message = $"Clinic dashboard successfully provisioned '{message.Name}'."
             });
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: message.TenantId,
+            clinicId: message.ResourceId,
+            category: ClinicAuditCategories.Operations,
+            severity: ClinicAuditSeverities.Urgent,
+            action: "operations.facility.provisioned",
+            targetEntityType: "FacilitySettings",
+            targetEntityId: message.ResourceId.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Provisioned/updated facility settings for '{message.Name}' (tier: {message.PlanTier ?? "Community"}).",
+            sourceService: "portal",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            metadata: new
+            {
+                FacilityName = message.Name,
+                PlanTier = message.PlanTier ?? "Community",
+                EntitlementVersion = entitlementVersion,
+                HasBranch = message.BranchId != null,
+                IsBranchPhilHealthAccredited = message.IsBranchPhilHealthAccredited
+            }));
 
         await _dbContext.SaveChangesAsync(ct);
     }

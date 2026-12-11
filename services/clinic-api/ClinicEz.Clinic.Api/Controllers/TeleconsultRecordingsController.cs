@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.TeleconsultRecordings.Commands;
 using ClinicEz.Clinic.Application.Features.TeleconsultRecordings.DTOs;
@@ -38,6 +39,7 @@ public sealed class TeleconsultRecordingsController : ControllerBase
     private readonly IConfiguration _configuration;
     private readonly ApplicationDbContext _db;
     private readonly ILogger<TeleconsultRecordingsController> _logger;
+    private readonly IAuditLogQueue? _auditQueue;
 
     public TeleconsultRecordingsController(
         ISender sender,
@@ -46,7 +48,8 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         IClinicEncryptionService encryptionService,
         IConfiguration configuration,
         ApplicationDbContext db,
-        ILogger<TeleconsultRecordingsController> logger)
+        ILogger<TeleconsultRecordingsController> logger,
+        IAuditLogQueue? auditQueue = null)
     {
         _sender = sender;
         _clinicContext = clinicContext;
@@ -55,6 +58,7 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         _configuration = configuration;
         _db = db;
         _logger = logger;
+        _auditQueue = auditQueue;
     }
 
     /// <summary>
@@ -157,18 +161,30 @@ public sealed class TeleconsultRecordingsController : ControllerBase
             if (string.Equals(existingSession.ConsentStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(existingSession.RecordingState, "Blocked", StringComparison.OrdinalIgnoreCase))
             {
+                EnqueueRecordingAudit(existingSession.TenantId, existingSession.ClinicId, "teleconsult.recording.upload_blocked",
+                    ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure, existingSession.Id, existingSession.PatientId, existingSession.PatientName,
+                    $"Blocked recording segment {segmentIndex} upload: consent declined.",
+                    new { SessionId = id, SegmentIndex = segmentIndex, Reason = "CONSENT_REJECTED_RECORDING_BLOCKED" });
                 return StatusCode(403, ApiResponse<RecordingSegmentDto>.Fail(
                     "Recording consent was declined by patient. Segment uploads are blocked. CONSENT_REJECTED_RECORDING_BLOCKED."));
             }
 
             if (!string.Equals(existingSession.ConsentStatus, "Consented", StringComparison.OrdinalIgnoreCase))
             {
+                EnqueueRecordingAudit(existingSession.TenantId, existingSession.ClinicId, "teleconsult.recording.upload_blocked",
+                    ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure, existingSession.Id, existingSession.PatientId, existingSession.PatientName,
+                    $"Blocked recording segment {segmentIndex} upload: consent not granted.",
+                    new { SessionId = id, SegmentIndex = segmentIndex, Reason = "CONSENT_NOT_GRANTED" });
                 return StatusCode(403, ApiResponse<RecordingSegmentDto>.Fail(
                     "Recording consent has not been granted by patient. CONSENT_NOT_GRANTED."));
             }
 
             if (existingSession.IsPurged || string.Equals(existingSession.RecordingState, "Purged", StringComparison.OrdinalIgnoreCase))
             {
+                EnqueueRecordingAudit(existingSession.TenantId, existingSession.ClinicId, "teleconsult.recording.upload_blocked",
+                    ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure, existingSession.Id, existingSession.PatientId, existingSession.PatientName,
+                    $"Blocked recording segment {segmentIndex} upload: session already purged.",
+                    new { SessionId = id, SegmentIndex = segmentIndex, Reason = "SESSION_PURGED" });
                 return StatusCode(403, ApiResponse<RecordingSegmentDto>.Fail(
                     "Recording session has already been purged."));
             }
@@ -179,6 +195,10 @@ public sealed class TeleconsultRecordingsController : ControllerBase
 
             if (duplicateExists)
             {
+                EnqueueRecordingAudit(existingSession.TenantId, existingSession.ClinicId, "teleconsult.recording.upload_blocked",
+                    ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure, existingSession.Id, existingSession.PatientId, existingSession.PatientName,
+                    $"Rejected duplicate recording segment {segmentIndex} upload.",
+                    new { SessionId = id, SegmentIndex = segmentIndex, Reason = "DUPLICATE_SEGMENT" });
                 return Conflict(ApiResponse<RecordingSegmentDto>.Fail(
                     $"Segment with index {segmentIndex} already uploaded for session {id}."));
             }
@@ -455,10 +475,18 @@ public sealed class TeleconsultRecordingsController : ControllerBase
                     ct);
 
                 decryptedStream.Position = 0;
+                EnqueueRecordingAudit(session.TenantId, session.ClinicId, "teleconsult.recording.streamed",
+                    ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success, session.Id, session.PatientId, session.PatientName,
+                    $"Streamed decrypted teleconsult recording segment {segmentIndex.Value} for session {session.Id}.",
+                    new { SessionId = session.Id, Mode = "segment", SegmentIndex = segmentIndex.Value });
                 return File(decryptedStream, containerFormat, enableRangeProcessing: true);
             }
 
             var stream = await _storage.OpenReadEncryptedStreamAsync(segment.StorageKey, ct);
+            EnqueueRecordingAudit(session.TenantId, session.ClinicId, "teleconsult.recording.streamed",
+                ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success, session.Id, session.PatientId, session.PatientName,
+                $"Streamed teleconsult recording segment {segmentIndex.Value} for session {session.Id}.",
+                new { SessionId = session.Id, Mode = "segment", SegmentIndex = segmentIndex.Value });
             return File(stream, containerFormat, enableRangeProcessing: true);
         }
 
@@ -468,6 +496,10 @@ public sealed class TeleconsultRecordingsController : ControllerBase
         }
 
         var manifestStream = await _storage.OpenReadEncryptedStreamAsync(session.ManifestStorageKey, ct);
+        EnqueueRecordingAudit(session.TenantId, session.ClinicId, "teleconsult.recording.streamed",
+            ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success, session.Id, session.PatientId, session.PatientName,
+            $"Streamed teleconsult recording manifest for session {session.Id}.",
+            new { SessionId = session.Id, Mode = "manifest" });
         return File(manifestStream, "application/json");
     }
 
@@ -597,6 +629,11 @@ public sealed class TeleconsultRecordingsController : ControllerBase
             Response.Headers["X-Recording-Clip-Count"] = clips.Count.ToString();
             Response.Headers["X-Recording-Segments-Streamed"] = selectedSegments.Count.ToString();
         }
+
+        EnqueueRecordingAudit(session.TenantId, session.ClinicId, "teleconsult.recording.streamed",
+            ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success, session.Id, session.PatientId, session.PatientName,
+            $"Streamed assembled teleconsult recording media ({selectedSegments.Count} segment(s)) for session {session.Id}.",
+            new { SessionId = session.Id, Mode = "media", ClipIndex = selectedClipIndex, SegmentsStreamed = selectedSegments.Count });
 
         return File(assembledStream, baseMimeType, enableRangeProcessing: true);
     }
@@ -820,6 +857,54 @@ public sealed class TeleconsultRecordingsController : ControllerBase
             }
             base.Dispose(disposing);
         }
+    }
+
+    private void EnqueueRecordingAudit(
+        string? tenantId,
+        Guid clinicId,
+        string action,
+        string severity,
+        string outcome,
+        Guid sessionId,
+        Guid? patientId,
+        string? patientName,
+        string description,
+        object metadata)
+    {
+        if (_auditQueue == null) return;
+
+        var actor = ClinicAuditHelper.ResolveActorContext(
+            _clinicContext,
+            HttpContext,
+            defaultActorName: "PlaybackTicketHolder",
+            defaultActorRole: "Staff",
+            defaultUserAgent: "Internal/TeleconsultRecording");
+
+        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
+        {
+            TenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : actor.TenantId,
+            ClinicId = clinicId != Guid.Empty ? clinicId : actor.FacilityId,
+            Category = ClinicAuditCategories.Clinical,
+            Severity = severity,
+            Action = action,
+            ActorStaffId = actor.ActorId,
+            ActorName = actor.ActorName,
+            ActorRole = actor.ActorRole,
+            ClientIpAddress = actor.ClientIpAddress,
+            UserAgent = actor.UserAgent,
+            TargetEntityType = "TeleconsultRecordingSession",
+            TargetEntityId = sessionId.ToString("D"),
+            PatientId = patientId,
+            PatientName = patientName,
+            PatientNameMasked = !string.IsNullOrWhiteSpace(patientName)
+                ? ClinicEz.Shared.Auditing.AuditRedactionEngine.MaskPatientName(patientName)
+                : null,
+            Outcome = outcome,
+            Description = description,
+            MetadataJson = System.Text.Json.JsonSerializer.Serialize(metadata),
+            CorrelationId = actor.CorrelationId,
+            TraceId = actor.TraceId
+        });
     }
 }
 
