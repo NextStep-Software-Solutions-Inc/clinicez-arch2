@@ -2,6 +2,7 @@ using System;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
@@ -111,6 +112,28 @@ public sealed class LabPanicResultAlertHandler : IInteropHandler<LabPanicResultA
             CreatedAt = DateTime.UtcNow
         };
         _dbContext.StaffNotifications.Add(staffNotification);
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Clinical,
+            severity: ClinicAuditSeverities.Emergency,
+            action: "clinical.panic_alert.received",
+            targetEntityType: "LabOrder",
+            targetEntityId: order.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Warning,
+            description: $"STAT critical panic laboratory alert received for order {order.OrderNumber} ({message.CriticalFindings?.Count ?? 0} finding(s)).",
+            sourceService: "laboratory",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: order.PatientId,
+            patientName: order.PatientName,
+            metadata: new
+            {
+                OrderNumber = order.OrderNumber,
+                TriggeredAt = message.TriggeredAt,
+                FindingCount = message.CriticalFindings?.Count ?? 0
+            }));
 
         await _dbContext.SaveChangesAsync(ct);
 

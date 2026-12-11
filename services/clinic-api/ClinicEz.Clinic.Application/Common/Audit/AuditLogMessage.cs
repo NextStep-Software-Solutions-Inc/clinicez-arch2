@@ -39,4 +39,8 @@ public sealed record AuditLogMessage
     public required string Outcome { get; init; } // Success, Failure, Warning
     public required string Description { get; init; }
     public string MetadataJson { get; init; } = "{}";
+
+    // Cross-Step Correlation & Distributed Trace
+    public string? CorrelationId { get; init; }
+    public string? TraceId { get; init; }
 }

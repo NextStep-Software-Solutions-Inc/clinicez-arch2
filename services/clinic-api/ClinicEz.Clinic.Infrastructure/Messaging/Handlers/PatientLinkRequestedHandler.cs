@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Interop;
@@ -133,8 +134,6 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
             }, ct);
         }
 
-        await _dbContext.SaveChangesAsync(ct);
-
         var linkSourceId = message.LinkRequestId.ToString();
         var displayName = string.Join(" ", new[] { message.FirstName?.Trim(), message.LastName?.Trim() }
             .Where(s => !string.IsNullOrWhiteSpace(s)));
@@ -142,6 +141,30 @@ public sealed class PatientLinkRequestedHandler : IInteropHandler<PatientLinkReq
         {
             displayName = !string.IsNullOrWhiteSpace(message.ClinicEzId) ? message.ClinicEzId.Trim() : "Patient";
         }
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Patient,
+            severity: ClinicAuditSeverities.Urgent,
+            action: "patient.interop.link_requested",
+            targetEntityType: "PatientLinkRequest",
+            targetEntityId: message.LinkRequestId.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Persisted patient account link request ({candidates.Count} candidate match(es)).",
+            sourceService: "patient",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientName: displayName,
+            metadata: new
+            {
+                LinkRequestId = message.LinkRequestId,
+                CloudPatientId = message.PatientId,
+                ClinicEzId = message.ClinicEzId,
+                CandidateCount = candidates.Count
+            }));
+
+        await _dbContext.SaveChangesAsync(ct);
 
         var existingNotif = await _dbContext.StaffNotifications
             .IgnoreQueryFilters()

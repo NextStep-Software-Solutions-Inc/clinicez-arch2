@@ -1,6 +1,8 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
+using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Infrastructure.Persistence;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
@@ -88,6 +90,28 @@ public sealed class RxStatusChangedHandler : IInteropHandler<RxStatusChangedPayl
         prescription.RxPharmacyFacilityId = message.PharmacyFacilityId;
         prescription.RxPharmacyName = message.PharmacyName;
         prescription.UpdatedAt = DateTime.UtcNow;
+
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: clinic.TenantId,
+            clinicId: clinic.ClinicId,
+            category: ClinicAuditCategories.Clinical,
+            severity: ClinicAuditSeverities.Routine,
+            action: "clinical.prescription.status_changed",
+            targetEntityType: "ConsultationEncounter",
+            targetEntityId: prescription.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Updated prescription {prescription.PrescriptionNumber ?? prescription.Id.ToString()} stage to {message.Stage} at '{message.PharmacyName}'.",
+            sourceService: "pharmacy",
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: prescription.PatientId,
+            metadata: new
+            {
+                PrescriptionNumber = prescription.PrescriptionNumber,
+                Stage = message.Stage.ToString(),
+                PharmacyName = message.PharmacyName,
+                QuotedAmount = prescription.RxQuotedAmount
+            }));
 
         await _dbContext.SaveChangesAsync(ct);
 

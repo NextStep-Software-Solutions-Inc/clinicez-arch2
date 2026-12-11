@@ -1,7 +1,6 @@
 namespace ClinicEz.Clinic.Application.Features.Audit.Queries;
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,7 +22,12 @@ public sealed record GetAuditLogsQuery(
     DateTime? StartDate = null,
     DateTime? EndDate = null,
     string? Before = null,
-    int PageSize = 50) : IRequest<AuditLogListDto>;
+    int PageSize = 50,
+    Guid? PatientId = null,
+    string? Outcome = null,
+    string? ClientIp = null,
+    string? TargetEntityType = null,
+    string? CorrelationId = null) : IRequest<AuditLogListDto>;
 
 public sealed class GetAuditLogsQueryValidator : AbstractValidator<GetAuditLogsQuery>
 {
@@ -53,69 +57,26 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
 
     public async Task<AuditLogListDto> Handle(GetAuditLogsQuery request, CancellationToken cancellationToken)
     {
-        IQueryable<AuditEntry> query = _auditRepo.Query().AsNoTracking();
-
-        // 1. Filter by Category
-        if (!string.IsNullOrWhiteSpace(request.Category) && !string.Equals(request.Category, "All", StringComparison.OrdinalIgnoreCase))
-        {
-            query = query.Where(e => e.Category == request.Category.Trim());
-        }
-
-        // 2. Filter by Severity
-        if (!string.IsNullOrWhiteSpace(request.Severity) && !string.Equals(request.Severity, "All", StringComparison.OrdinalIgnoreCase))
-        {
-            query = query.Where(e => e.Severity == request.Severity.Trim());
-        }
-
-        // 3. Filter by Action Key
-        if (!string.IsNullOrWhiteSpace(request.Action))
-        {
-            query = query.Where(e => e.Action == request.Action.Trim());
-        }
-
-        // 4. Filter by Actor Staff ID
-        if (request.ActorId.HasValue)
-        {
-            query = query.Where(e => e.ActorStaffId == request.ActorId.Value);
-        }
-
-        // 5. Filter by Target Entity ID
-        if (!string.IsNullOrWhiteSpace(request.EntityId))
-        {
-            query = query.Where(e => e.TargetEntityId == request.EntityId.Trim());
-        }
-
-        // 6. Filter by Date Range (UTC)
-        if (request.StartDate.HasValue)
-        {
-            var startUtc = DateTime.SpecifyKind(request.StartDate.Value, DateTimeKind.Utc);
-            query = query.Where(e => e.Timestamp >= startUtc);
-        }
-
-        if (request.EndDate.HasValue)
-        {
-            var endUtc = DateTime.SpecifyKind(request.EndDate.Value, DateTimeKind.Utc);
-            query = query.Where(e => e.Timestamp <= endUtc);
-        }
-
-        // 7. Free-Text Search across Actor, Action, Description, Entity, and Masked Patient
-        if (!string.IsNullOrWhiteSpace(request.Search))
-        {
-            var term = request.Search.Trim().ToLower();
-            query = query.Where(e =>
-                e.ActorName.ToLower().Contains(term) ||
-                e.Action.ToLower().Contains(term) ||
-                e.Description.ToLower().Contains(term) ||
-                e.TargetEntityType.ToLower().Contains(term) ||
-                (e.TargetEntityId != null && e.TargetEntityId.ToLower().Contains(term)) ||
-                (e.PatientNameMasked != null && e.PatientNameMasked.ToLower().Contains(term)) ||
-                (e.PatientPinMasked != null && e.PatientPinMasked.ToLower().Contains(term)));
-        }
+        IQueryable<AuditEntry> query = ApplyFilters(
+            _auditRepo.Query().AsNoTracking(),
+            request.Category,
+            request.Severity,
+            request.Action,
+            request.ActorId,
+            request.EntityId,
+            request.Search,
+            request.StartDate,
+            request.EndDate,
+            request.PatientId,
+            request.Outcome,
+            request.ClientIp,
+            request.TargetEntityType,
+            request.CorrelationId);
 
         // Capture true filtered total BEFORE backward cursor pagination and page slicing
         var totalCount = await query.CountAsync(cancellationToken);
 
-        // 8. Backward Cursor Pagination using Before timestamp
+        // Backward Cursor Pagination using Before timestamp
         if (!string.IsNullOrWhiteSpace(request.Before))
         {
             if (DateTime.TryParse(request.Before, null, System.Globalization.DateTimeStyles.RoundtripKind, out var parsedCursor))
@@ -150,6 +111,101 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
             TotalCount: totalCount);
     }
 
+    internal static IQueryable<AuditEntry> ApplyFilters(
+        IQueryable<AuditEntry> query,
+        string? category,
+        string? severity,
+        string? action,
+        Guid? actorId,
+        string? entityId,
+        string? search,
+        DateTime? startDate,
+        DateTime? endDate,
+        Guid? patientId,
+        string? outcome,
+        string? clientIp,
+        string? targetEntityType,
+        string? correlationId)
+    {
+        if (!string.IsNullOrWhiteSpace(category) && !string.Equals(category, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(e => e.Category == category.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(severity) && !string.Equals(severity, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(e => e.Severity == severity.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(action))
+        {
+            query = query.Where(e => e.Action == action.Trim());
+        }
+
+        if (actorId.HasValue)
+        {
+            query = query.Where(e => e.ActorStaffId == actorId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(entityId))
+        {
+            query = query.Where(e => e.TargetEntityId == entityId.Trim());
+        }
+
+        if (patientId.HasValue)
+        {
+            query = query.Where(e => e.PatientId == patientId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(outcome) && !string.Equals(outcome, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(e => e.Outcome == outcome.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(clientIp))
+        {
+            query = query.Where(e => e.ClientIpAddress == clientIp.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(targetEntityType))
+        {
+            query = query.Where(e => e.TargetEntityType == targetEntityType.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(correlationId))
+        {
+            query = query.Where(e => e.CorrelationId == correlationId.Trim());
+        }
+
+        if (startDate.HasValue)
+        {
+            var startUtc = DateTime.SpecifyKind(startDate.Value, DateTimeKind.Utc);
+            query = query.Where(e => e.Timestamp >= startUtc);
+        }
+
+        if (endDate.HasValue)
+        {
+            var endUtc = DateTime.SpecifyKind(endDate.Value, DateTimeKind.Utc);
+            query = query.Where(e => e.Timestamp <= endUtc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(e =>
+                e.ActorName.ToLower().Contains(term) ||
+                e.Action.ToLower().Contains(term) ||
+                e.Description.ToLower().Contains(term) ||
+                e.TargetEntityType.ToLower().Contains(term) ||
+                (e.TargetEntityId != null && e.TargetEntityId.ToLower().Contains(term)) ||
+                (e.PatientNameMasked != null && e.PatientNameMasked.ToLower().Contains(term)) ||
+                (e.PatientPinMasked != null && e.PatientPinMasked.ToLower().Contains(term)) ||
+                (e.CorrelationId != null && e.CorrelationId.ToLower().Contains(term)));
+        }
+
+        return query;
+    }
+
     public static ClinicAuditEntryDto MapToDto(AuditEntry entry) => new(
         Id: entry.Id,
         TenantId: entry.TenantId,
@@ -171,5 +227,9 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
         Outcome: entry.Outcome,
         Description: AuditRequestMetadataRegistry.SanitizeDescription(entry.Description, entry.PatientNameMasked),
         MetadataJson: entry.MetadataJson ?? "{}",
-        CreatedAt: entry.CreatedAt);
+        CreatedAt: entry.CreatedAt,
+        CorrelationId: entry.CorrelationId,
+        TraceId: entry.TraceId,
+        SequenceNumber: entry.SequenceNumber,
+        EntryHash: entry.EntryHash);
 }

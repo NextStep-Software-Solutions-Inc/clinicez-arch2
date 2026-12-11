@@ -55,7 +55,12 @@ public sealed class GetAuditLogDetailQueryHandler : IRequestHandler<GetAuditLogD
             Description: AuditRequestMetadataRegistry.SanitizeDescription(entry.Description, entry.PatientNameMasked),
             MetadataJson: entry.MetadataJson ?? "{}",
             ProseChecksums: checksums,
-            CreatedAt: entry.CreatedAt);
+            CreatedAt: entry.CreatedAt,
+            CorrelationId: entry.CorrelationId,
+            TraceId: entry.TraceId,
+            SequenceNumber: entry.SequenceNumber,
+            PreviousHash: entry.PreviousHash,
+            EntryHash: entry.EntryHash);
     }
 
     private static IReadOnlyDictionary<string, string> ExtractProseChecksums(string? metadataJson)

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Persistence;
@@ -115,6 +116,35 @@ public sealed class BillingInvoiceVoidedHandler : IInteropHandler<BillingInvoice
         }
 
         invoice.UpdatedAt = now;
+
+        var action = message.Kind == BillingCorrectionKind.Refund ? "billing.invoice.refunded" : "billing.invoice.voided";
+        var severity = message.IsPartial ? ClinicAuditSeverities.Urgent : ClinicAuditSeverities.Emergency;
+        _dbContext.AuditEntries.Add(ClinicAuditHelper.CreateInteropEntry(
+            tenantId: invoice.TenantId,
+            clinicId: invoice.ClinicId,
+            category: ClinicAuditCategories.Billing,
+            severity: severity,
+            action: action,
+            targetEntityType: "Invoice",
+            targetEntityId: invoice.Id.ToString("D"),
+            outcome: ClinicAuditOutcomes.Success,
+            description: $"Shared billing counter recorded {(message.IsPartial ? "partial " : "")}{message.Kind} on invoice {invoice.InvoiceNumber} (reversed: {reversed:N2}).",
+            sourceService: InteropServices.Billing,
+            messageId: context.MessageId,
+            correlationId: context.CorrelationId,
+            patientId: invoice.PatientId,
+            patientName: invoice.PatientName,
+            metadata: new
+            {
+                InvoiceNumber = invoice.InvoiceNumber,
+                Kind = message.Kind.ToString(),
+                IsPartial = message.IsPartial,
+                ReversedAmount = reversed,
+                RefundedTotal = invoice.RefundedAmount,
+                Status = invoice.Status.ToString(),
+                MessageId = context.MessageId,
+                CorrelationId = context.CorrelationId
+            }));
 
         await _dbContext.SaveChangesAsync(ct);
 
