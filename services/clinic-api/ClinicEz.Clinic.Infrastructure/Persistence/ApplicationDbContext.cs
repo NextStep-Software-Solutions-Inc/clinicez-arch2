@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -9,7 +8,6 @@ using ClinicEz.Clinic.Domain.Common;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Domain.Interfaces;
-using ClinicEz.Shared.Auditing;
 using ClinicEz.Shared.Interop.Persistence;
 using ClinicEz.Shared.Workspace;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
@@ -257,7 +255,6 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
     }
 
     private static readonly object _inMemoryUniqueLock = new();
-    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> _auditChainLocks = new();
 
     public override int SaveChanges()
     {
@@ -269,37 +266,6 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
         CascadeClinicAndTenantScopes();
         EnforceWormImmutability();
 
-        var pendingAuditEntries = GetPendingUnchainedAuditEntries();
-        if (pendingAuditEntries.Count == 0)
-        {
-            return SaveChangesCore(acceptAllChangesOnSuccess);
-        }
-
-        var clinicIds = pendingAuditEntries.Select(e => e.ClinicId).Distinct().OrderBy(id => id).ToList();
-        var acquired = new List<SemaphoreSlim>(clinicIds.Count);
-        try
-        {
-            foreach (var cid in clinicIds)
-            {
-                var sem = _auditChainLocks.GetOrAdd(cid, _ => new SemaphoreSlim(1, 1));
-                sem.Wait();
-                acquired.Add(sem);
-            }
-
-            PopulateAuditHashChainSync(pendingAuditEntries, clinicIds);
-            return SaveChangesCore(acceptAllChangesOnSuccess);
-        }
-        finally
-        {
-            for (var i = acquired.Count - 1; i >= 0; i--)
-            {
-                acquired[i].Release();
-            }
-        }
-    }
-
-    private int SaveChangesCore(bool acceptAllChangesOnSuccess)
-    {
         if (!Database.IsRelational())
         {
             lock (_inMemoryUniqueLock)
@@ -321,37 +287,6 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
         CascadeClinicAndTenantScopes();
         EnforceWormImmutability();
 
-        var pendingAuditEntries = GetPendingUnchainedAuditEntries();
-        if (pendingAuditEntries.Count == 0)
-        {
-            return await SaveChangesCoreAsync(acceptAllChangesOnSuccess, cancellationToken);
-        }
-
-        var clinicIds = pendingAuditEntries.Select(e => e.ClinicId).Distinct().OrderBy(id => id).ToList();
-        var acquired = new List<SemaphoreSlim>(clinicIds.Count);
-        try
-        {
-            foreach (var cid in clinicIds)
-            {
-                var sem = _auditChainLocks.GetOrAdd(cid, _ => new SemaphoreSlim(1, 1));
-                await sem.WaitAsync(cancellationToken);
-                acquired.Add(sem);
-            }
-
-            await PopulateAuditHashChainAsync(pendingAuditEntries, clinicIds, cancellationToken);
-            return await SaveChangesCoreAsync(acceptAllChangesOnSuccess, cancellationToken);
-        }
-        finally
-        {
-            for (var i = acquired.Count - 1; i >= 0; i--)
-            {
-                acquired[i].Release();
-            }
-        }
-    }
-
-    private async Task<int> SaveChangesCoreAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
-    {
         if (!Database.IsRelational())
         {
             lock (_inMemoryUniqueLock)
@@ -730,89 +665,17 @@ public class ApplicationDbContext : DbContext, IInteropDbContext, IWorkspaceProf
     /// </summary>
     private void EnforceWormImmutability()
     {
-        WormAuditDbGuard.EnforceAppendOnly<AuditEntry>(ChangeTracker, "ClinicAuditEntry");
-    }
-
-    private List<AuditEntry> GetPendingUnchainedAuditEntries()
-    {
-        return ChangeTracker.Entries<AuditEntry>()
-            .Where(e => e.State == EntityState.Added && string.IsNullOrWhiteSpace(e.Entity.EntryHash))
-            .Select(e => e.Entity)
+        var auditMutations = ChangeTracker.Entries<AuditEntry>()
+            .Where(e => e.State is EntityState.Modified or EntityState.Deleted ||
+                       (e.State is EntityState.Added && e.Entity.IsDeleted))
             .ToList();
-    }
 
-    private void PopulateAuditHashChainSync(List<AuditEntry> pendingEntries, List<Guid> clinicIds)
-    {
-        foreach (var clinicId in clinicIds)
+        if (auditMutations.Count > 0)
         {
-            var tip = AuditEntries
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(e => e.ClinicId == clinicId && e.SequenceNumber != null && e.EntryHash != null)
-                .OrderByDescending(e => e.SequenceNumber)
-                .Select(e => new { e.SequenceNumber, e.EntryHash })
-                .FirstOrDefault();
-
-            AssignHashChainForClinic(
-                pendingEntries.Where(e => e.ClinicId == clinicId),
-                tip?.SequenceNumber ?? 0,
-                tip?.EntryHash ?? AuditHashChain.GenesisHash);
+            var sample = auditMutations.First();
+            throw new InvalidOperationException(
+                $"ClinicAuditEntry is append-only (WORM). AuditEntry is append-only (WORM). {sample.State} operation on audit entry '{sample.Entity.Id}' is strictly prohibited by Philippine Data Privacy Act (RA 10173) and compliance policy.");
         }
-    }
-
-    private async Task PopulateAuditHashChainAsync(List<AuditEntry> pendingEntries, List<Guid> clinicIds, CancellationToken ct)
-    {
-        foreach (var clinicId in clinicIds)
-        {
-            var tip = await AuditEntries
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(e => e.ClinicId == clinicId && e.SequenceNumber != null && e.EntryHash != null)
-                .OrderByDescending(e => e.SequenceNumber)
-                .Select(e => new { e.SequenceNumber, e.EntryHash })
-                .FirstOrDefaultAsync(ct);
-
-            AssignHashChainForClinic(
-                pendingEntries.Where(e => e.ClinicId == clinicId),
-                tip?.SequenceNumber ?? 0,
-                tip?.EntryHash ?? AuditHashChain.GenesisHash);
-        }
-    }
-
-    private static void AssignHashChainForClinic(IEnumerable<AuditEntry> entries, long lastSeq, string prevHash)
-    {
-        var seq = lastSeq;
-        var currentPrev = prevHash;
-
-        foreach (var entry in entries.OrderBy(e => e.Timestamp).ThenBy(e => e.Id))
-        {
-            NormalizeAuditEntryFieldLimits(entry);
-            seq++;
-            entry.SequenceNumber = seq;
-            entry.PreviousHash = currentPrev;
-            entry.EntryHash = AuditHashChain.ComputeEntryHash(entry);
-            currentPrev = entry.EntryHash;
-        }
-    }
-
-    private static void NormalizeAuditEntryFieldLimits(AuditEntry entry)
-    {
-        entry.TenantId = AuditFieldLimits.TruncateRequired(entry.TenantId, AuditFieldLimits.TenantId, "tenant_default");
-        entry.Category = AuditFieldLimits.TruncateRequired(entry.Category, AuditFieldLimits.Category, "Operations");
-        entry.Severity = AuditFieldLimits.TruncateRequired(entry.Severity, AuditFieldLimits.Severity, "Routine");
-        entry.Action = AuditFieldLimits.TruncateRequired(entry.Action, AuditFieldLimits.Action, "unknown");
-        entry.ActorName = AuditFieldLimits.TruncateRequired(entry.ActorName, AuditFieldLimits.ActorName, "System");
-        entry.ActorRole = AuditFieldLimits.TruncateRequired(entry.ActorRole, AuditFieldLimits.ActorRole, "System");
-        entry.ClientIpAddress = AuditFieldLimits.Truncate(entry.ClientIpAddress, AuditFieldLimits.ClientIpAddress);
-        entry.UserAgent = AuditFieldLimits.Truncate(entry.UserAgent, AuditFieldLimits.UserAgent);
-        entry.TargetEntityType = AuditFieldLimits.TruncateRequired(entry.TargetEntityType, AuditFieldLimits.TargetEntityType, "Entity");
-        entry.TargetEntityId = AuditFieldLimits.Truncate(entry.TargetEntityId, AuditFieldLimits.TargetEntityId);
-        entry.PatientNameMasked = AuditFieldLimits.Truncate(entry.PatientNameMasked, AuditFieldLimits.PatientNameMasked);
-        entry.PatientPinMasked = AuditFieldLimits.Truncate(entry.PatientPinMasked, AuditFieldLimits.PatientPinMasked);
-        entry.Outcome = AuditFieldLimits.TruncateRequired(entry.Outcome, AuditFieldLimits.Outcome, "Success");
-        entry.Description = AuditFieldLimits.TruncateRequired(entry.Description, AuditFieldLimits.Description, "Audit event recorded");
-        entry.CorrelationId = AuditFieldLimits.Truncate(entry.CorrelationId, AuditFieldLimits.CorrelationId);
-        entry.TraceId = AuditFieldLimits.Truncate(entry.TraceId, AuditFieldLimits.TraceId);
     }
 
     private void EnforceInMemoryUniqueConstraints()

@@ -8,7 +8,6 @@ using ClinicEz.Clinic.Application.Features.Audit.DTOs;
 using ClinicEz.Clinic.Application.Features.Audit.Services;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
-using ClinicEz.Shared.Auditing;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -23,12 +22,7 @@ public sealed record ExportAuditLogsQuery(
     string? Search = null,
     DateTime? StartDate = null,
     DateTime? EndDate = null,
-    int Limit = 5000,
-    Guid? PatientId = null,
-    string? Outcome = null,
-    string? ClientIp = null,
-    string? TargetEntityType = null,
-    string? CorrelationId = null) : IRequest<AuditExportResultDto>;
+    int Limit = 5000) : IRequest<AuditExportResultDto>;
 
 public sealed class ExportAuditLogsQueryValidator : AbstractValidator<ExportAuditLogsQuery>
 {
@@ -66,21 +60,57 @@ public sealed class ExportAuditLogsQueryHandler : IRequestHandler<ExportAuditLog
 
     public async Task<AuditExportResultDto> Handle(ExportAuditLogsQuery request, CancellationToken cancellationToken)
     {
-        var query = GetAuditLogsQueryHandler.ApplyFilters(
-            _auditRepo.Query().AsNoTracking(),
-            request.Category,
-            request.Severity,
-            request.Action,
-            request.ActorId,
-            request.EntityId,
-            request.Search,
-            request.StartDate,
-            request.EndDate,
-            request.PatientId,
-            request.Outcome,
-            request.ClientIp,
-            request.TargetEntityType,
-            request.CorrelationId);
+        IQueryable<AuditEntry> query = _auditRepo.Query().AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(request.Category) && !string.Equals(request.Category, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(e => e.Category == request.Category.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Severity) && !string.Equals(request.Severity, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            query = query.Where(e => e.Severity == request.Severity.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Action))
+        {
+            query = query.Where(e => e.Action == request.Action.Trim());
+        }
+
+        if (request.ActorId.HasValue)
+        {
+            query = query.Where(e => e.ActorStaffId == request.ActorId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.EntityId))
+        {
+            query = query.Where(e => e.TargetEntityId == request.EntityId.Trim());
+        }
+
+        if (request.StartDate.HasValue)
+        {
+            var startUtc = DateTime.SpecifyKind(request.StartDate.Value, DateTimeKind.Utc);
+            query = query.Where(e => e.Timestamp >= startUtc);
+        }
+
+        if (request.EndDate.HasValue)
+        {
+            var endUtc = DateTime.SpecifyKind(request.EndDate.Value, DateTimeKind.Utc);
+            query = query.Where(e => e.Timestamp <= endUtc);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Search))
+        {
+            var term = request.Search.Trim().ToLower();
+            query = query.Where(e =>
+                e.ActorName.ToLower().Contains(term) ||
+                e.Action.ToLower().Contains(term) ||
+                e.Description.ToLower().Contains(term) ||
+                e.TargetEntityType.ToLower().Contains(term) ||
+                (e.TargetEntityId != null && e.TargetEntityId.ToLower().Contains(term)) ||
+                (e.PatientNameMasked != null && e.PatientNameMasked.ToLower().Contains(term)) ||
+                (e.PatientPinMasked != null && e.PatientPinMasked.ToLower().Contains(term)));
+        }
 
         var limit = Math.Clamp(request.Limit, 1, 10000);
 
@@ -103,8 +133,7 @@ public sealed class ExportAuditLogsQueryHandler : IRequestHandler<ExportAuditLog
                 ContentBytes: jsonBytes,
                 ContentType: "application/json; charset=utf-8",
                 FileName: $"audit-log-{shortClinicId}-{timestampStr}.json",
-                RowCount: dtos.Count,
-                ContentSha256: AuditHashChain.ComputePayloadSha256(jsonBytes));
+                RowCount: dtos.Count);
         }
 
         var csvBytes = AuditExportFormatter.FormatCsv(dtos);
@@ -112,7 +141,6 @@ public sealed class ExportAuditLogsQueryHandler : IRequestHandler<ExportAuditLog
             ContentBytes: csvBytes,
             ContentType: "text/csv; charset=utf-8",
             FileName: $"audit-log-{shortClinicId}-{timestampStr}.csv",
-            RowCount: dtos.Count,
-            ContentSha256: AuditHashChain.ComputePayloadSha256(csvBytes));
+            RowCount: dtos.Count);
     }
 }

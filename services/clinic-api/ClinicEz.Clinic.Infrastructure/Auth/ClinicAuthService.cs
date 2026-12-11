@@ -4,21 +4,16 @@ using System.Linq;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Helpers;
-using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Auth.DTOs;
 using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Enums;
 using ClinicEz.Clinic.Infrastructure.Context;
 using ClinicEz.Clinic.Infrastructure.Persistence;
-using ClinicEz.Shared.Auditing;
 using ClinicEz.Shared.Licensing;
 using ClinicEz.Shared.LocalAuth;
-using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
@@ -83,8 +78,6 @@ public sealed class ClinicAuthService : IClinicAuthService
     private readonly IFacilityPasswordHasher _hasher;
     private readonly IStaffAccessCache _accessCache;
     private readonly ILogger<ClinicAuthService> _logger;
-    private readonly IAuditLogQueue? _auditQueue;
-    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     public ClinicAuthService(
         ApplicationDbContext db,
@@ -93,9 +86,7 @@ public sealed class ClinicAuthService : IClinicAuthService
         IFacilityTokenService tokens,
         IFacilityPasswordHasher hasher,
         IStaffAccessCache accessCache,
-        ILogger<ClinicAuthService> logger,
-        IAuditLogQueue? auditQueue = null,
-        IHttpContextAccessor? httpContextAccessor = null)
+        ILogger<ClinicAuthService> logger)
     {
         _db = db;
         _workspaces = workspaces;
@@ -104,8 +95,6 @@ public sealed class ClinicAuthService : IClinicAuthService
         _hasher = hasher;
         _accessCache = accessCache;
         _logger = logger;
-        _auditQueue = auditQueue;
-        _httpContextAccessor = httpContextAccessor;
         _dummyHash = _hasher.Hash("dummy-password-for-timing-only-1");
     }
 
@@ -135,35 +124,15 @@ public sealed class ClinicAuthService : IClinicAuthService
     public async Task<AuthOutcome> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
         var email = NormalizeEmail(request.Email);
-        var maskedEmail = email is not null ? AuditRedactionEngine.MaskEmail(email) : null;
         if (email is null || string.IsNullOrEmpty(request.Password))
-        {
-            EnqueueAuthAudit("auth.login.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, "tenant_default", Guid.Empty, null, maskedEmail ?? "Unknown", "Unknown",
-                "Failed login attempt: invalid email or empty password.",
-                new { Workspace = request.Workspace, EmailMasked = maskedEmail, FailureCode = "INVALID_CREDENTIALS" });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "Invalid email or password.");
-        }
 
         var resolved = await _workspaces.ResolveAsync(request.Workspace, ct);
         if (resolved is null)
-        {
-            EnqueueAuthAudit("auth.login.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, "tenant_default", Guid.Empty, null, maskedEmail!, "Unknown",
-                $"Failed login attempt for '{maskedEmail}': workspace '{request.Workspace}' not found.",
-                new { Workspace = request.Workspace, EmailMasked = maskedEmail, FailureCode = "WORKSPACE_NOT_FOUND" });
             return AuthOutcome.Fail(AuthFailure.WorkspaceNotFound, "Workspace was not found or is not activated.");
-        }
 
         var gate = CheckLicense(resolved);
-        if (gate is not null)
-        {
-            EnqueueAuthAudit("auth.login.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, resolved.TenantId, resolved.ClinicId, null, maskedEmail!, "Unknown",
-                $"Blocked login attempt for '{maskedEmail}': {gate.Message}",
-                new { Workspace = request.Workspace, EmailMasked = maskedEmail, FailureCode = gate.Failure.ToString() });
-            return gate;
-        }
+        if (gate is not null) return gate;
 
         var matches = await _db.StaffMembers.IgnoreQueryFilters()
             .Include(s => s.ClinicRole)
@@ -175,55 +144,25 @@ public sealed class ClinicAuthService : IClinicAuthService
         if (staff is null || string.IsNullOrEmpty(staff.PasswordHash) || !staff.IsActive)
         {
             _hasher.Verify(_dummyHash, request.Password);
-            EnqueueAuthAudit("auth.login.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff?.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff?.Id,
-                staff != null ? $"{staff.FirstName} {staff.LastName}".Trim() : maskedEmail!,
-                staff?.Role.ToString() ?? "Unknown",
-                $"Failed login attempt for '{maskedEmail}' (unknown or inactive account).",
-                new { Workspace = request.Workspace, EmailMasked = maskedEmail, FailureCode = "INVALID_CREDENTIALS" });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "Invalid email or password.");
         }
 
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
         var now = DateTime.UtcNow;
         if (staff.LockoutEnd is { } lockoutEnd && lockoutEnd > now)
         {
-            EnqueueAuthAudit("auth.account.locked", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                $"Rejected login for locked account '{maskedEmail}' until {lockoutEnd:O}.",
-                new { EmailMasked = maskedEmail, LockoutUntilUtc = lockoutEnd, FailureCode = "ACCOUNT_LOCKED" });
             return AuthOutcome.Fail(AuthFailure.AccountLocked, "Account is temporarily locked. Try again later.");
         }
 
         if (!_hasher.Verify(staff.PasswordHash, request.Password))
         {
             staff.FailedLoginCount++;
-            var lockedOutNow = false;
             if (staff.FailedLoginCount >= Options.MaxFailedLoginAttempts)
             {
                 staff.LockoutEnd = now.AddMinutes(Options.LockoutMinutes);
                 staff.FailedLoginCount = 0;
-                lockedOutNow = true;
                 _logger.LogWarning("[Auth] Staff {StaffId} locked out after repeated failed logins.", staff.Id);
             }
             await _db.SaveChangesAsync(ct);
-
-            EnqueueAuthAudit(
-                lockedOutNow ? "auth.account.locked" : "auth.login.failed",
-                lockedOutNow ? ClinicAuditSeverities.Emergency : ClinicAuditSeverities.Urgent,
-                ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                lockedOutNow
-                    ? $"Account '{maskedEmail}' locked after reaching maximum failed login attempts."
-                    : $"Failed password attempt ({staff.FailedLoginCount}/{Options.MaxFailedLoginAttempts}) for '{maskedEmail}'.",
-                new
-                {
-                    EmailMasked = maskedEmail,
-                    FailedLoginCount = staff.FailedLoginCount,
-                    LockoutUntilUtc = staff.LockoutEnd,
-                    FailureCode = lockedOutNow ? "ACCOUNT_LOCKED" : "INVALID_CREDENTIALS"
-                });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "Invalid email or password.");
         }
 
@@ -232,66 +171,36 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.LastLoginAt = now;
 
         var tokens = await IssueTokensAsync(staff, resolved, Guid.NewGuid(), request.DeviceLabel, ct);
-        EnqueueAuthAudit("auth.login.succeeded", ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Staff member '{staffName}' signed in successfully.",
-            new { EmailMasked = maskedEmail, DeviceLabel = Truncate(request.DeviceLabel, 150), MustChangePassword = staff.MustChangePassword });
         return AuthOutcome.Success(tokens);
     }
 
     public async Task<AuthOutcome> RefreshAsync(string? refreshToken, CancellationToken ct = default)
     {
         var (context, error) = await ValidateRefreshTokenAsync(refreshToken, ct);
-        if (error is not null)
-        {
-            EnqueueAuthAudit("auth.token.refresh_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", null, "tenant_default", Guid.Empty, null, "Anonymous", "Unknown",
-                $"Session refresh failed: {error.Message}",
-                new { FailureCode = error.Failure.ToString() });
-            return error;
-        }
+        if (error is not null) return error;
 
         var (stored, staff, resolved, now) = context!;
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
         if (stored.LockedAtUtc is { } lockedAt)
         {
             var lockExpiresAt = GetLockExpiryUtc(lockedAt, resolved.Settings);
             if (now >= lockExpiresAt)
             {
                 await RevokeFamilyAsync(stored.FamilyId, now, ct);
-                EnqueueAuthAudit("auth.token.refresh_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                    "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                    "Locked session expired during refresh; session family revoked.",
-                    new { FamilyId = stored.FamilyId, FailureCode = "SESSION_EXPIRED" });
                 return AuthOutcome.Fail(AuthFailure.InvalidToken, "Your locked session has expired. Please sign in again.");
             }
             return AuthOutcome.Locked(BuildLockedSession(staff, resolved.Settings, lockedAt, lockExpiresAt));
         }
 
         var issued = await IssueTokensAsync(staff, resolved, stored.FamilyId, stored.DeviceLabel, ct, replacing: stored);
-        EnqueueAuthAudit("auth.token.refreshed", ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success,
-            "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Rotated refresh token for '{staffName}'.",
-            new { FamilyId = stored.FamilyId, DeviceLabel = stored.DeviceLabel });
         return AuthOutcome.Success(issued);
     }
 
     public async Task<AuthOutcome> LockSessionAsync(string? refreshToken, CancellationToken ct = default)
     {
         var (context, error) = await ValidateRefreshTokenAsync(refreshToken, ct);
-        if (error is not null)
-        {
-            EnqueueAuthAudit("auth.session.lock_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", null, "tenant_default", Guid.Empty, null, "Anonymous", "Unknown",
-                $"Workstation lock failed: {error.Message}",
-                new { FailureCode = error.Failure.ToString() });
-            return error;
-        }
+        if (error is not null) return error;
 
         var (stored, staff, resolved, now) = context!;
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
         if (stored.LockedAtUtc is null)
         {
             stored.LockedAtUtc = now;
@@ -303,62 +212,28 @@ public sealed class ClinicAuthService : IClinicAuthService
         if (now >= lockExpiresAt)
         {
             await RevokeFamilyAsync(stored.FamilyId, now, ct);
-            EnqueueAuthAudit("auth.session.lock_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                "Locked session expired during lock operation.",
-                new { FamilyId = stored.FamilyId, FailureCode = "SESSION_EXPIRED" });
             return AuthOutcome.Fail(AuthFailure.InvalidToken, "Your locked session has expired. Please sign in again.");
         }
 
-        EnqueueAuthAudit("auth.session.locked", ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success,
-            "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Workstation locked by '{staffName}'.",
-            new { FamilyId = stored.FamilyId, LockedAtUtc = lockedAt, LockExpiresAtUtc = lockExpiresAt });
         return AuthOutcome.Locked(BuildLockedSession(staff, resolved.Settings, lockedAt, lockExpiresAt));
     }
 
     public async Task<AuthOutcome> UnlockWithPinAsync(string? refreshToken, string? pin, CancellationToken ct = default)
     {
         var (context, error) = await ValidateRefreshTokenAsync(refreshToken, ct);
-        if (error is not null)
-        {
-            EnqueueAuthAudit("auth.pin.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", null, "tenant_default", Guid.Empty, null, "Anonymous", "Unknown",
-                $"Quick-unlock PIN failed: {error.Message}",
-                new { FailureCode = error.Failure.ToString() });
-            return error;
-        }
+        if (error is not null) return error;
 
         var (stored, staff, resolved, now) = context!;
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
-
         if (!resolved.Settings.AllowStaffPinUnlock)
-        {
-            EnqueueAuthAudit("auth.pin.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                "Quick-unlock PIN attempt rejected: feature disabled by clinic policy.",
-                new { FamilyId = stored.FamilyId, FailureCode = "PIN_UNLOCK_DISABLED" });
             return AuthOutcome.Fail(AuthFailure.InvalidRequest, "Quick-unlock PIN is disabled by your clinic administrator. Use your password.");
-        }
 
         if (string.IsNullOrEmpty(staff.QuickUnlockPinHash))
-        {
-            EnqueueAuthAudit("auth.pin.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                "Quick-unlock PIN attempt rejected: no PIN configured.",
-                new { FamilyId = stored.FamilyId, FailureCode = "PIN_NOT_SET" });
             return AuthOutcome.Fail(AuthFailure.InvalidRequest, "No quick-unlock PIN is set for this account. Use your password.");
-        }
 
         var lockAnchor = stored.LockedAtUtc ?? stored.CreatedAt;
         if (now >= GetLockExpiryUtc(lockAnchor, resolved.Settings))
         {
             await RevokeFamilyAsync(stored.FamilyId, now, ct);
-            EnqueueAuthAudit("auth.pin.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                "Quick-unlock PIN attempt rejected: locked session expired.",
-                new { FamilyId = stored.FamilyId, FailureCode = "SESSION_EXPIRED" });
             return AuthOutcome.Fail(AuthFailure.InvalidToken, "Your locked session has expired. Please sign in again.");
         }
 
@@ -371,18 +246,10 @@ public sealed class ClinicAuthService : IClinicAuthService
                 staff.FailedPinAttempts = 0;
                 await RevokeFamilyAsync(stored.FamilyId, now, ct);
                 _logger.LogWarning("[Auth] Refresh family revoked for staff {StaffId} after {Attempts} failed PIN attempts.", staff.Id, MaxFailedPinAttempts);
-                EnqueueAuthAudit("auth.pin.failed", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                    "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                    $"Revoked session family for '{staffName}' after {MaxFailedPinAttempts} failed quick-unlock PIN attempts.",
-                    new { FamilyId = stored.FamilyId, MaxAttemptsReached = true, FailureCode = "PIN_MAX_ATTEMPTS" });
                 return AuthOutcome.Fail(AuthFailure.InvalidToken, "Too many incorrect PIN attempts. Sign in with your password.");
             }
             await _db.SaveChangesAsync(ct);
             var remaining = MaxFailedPinAttempts - staff.FailedPinAttempts;
-            EnqueueAuthAudit("auth.pin.failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                $"Incorrect quick-unlock PIN for '{staffName}' ({remaining} attempt(s) remaining).",
-                new { FamilyId = stored.FamilyId, RemainingAttempts = remaining, FailureCode = "INVALID_PIN" });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, $"Incorrect PIN. {remaining} attempt{(remaining == 1 ? "" : "s")} left.");
         }
 
@@ -392,45 +259,20 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.LastLoginAt = now;
 
         var issued = await IssueTokensAsync(staff, resolved, stored.FamilyId, stored.DeviceLabel, ct, replacing: stored);
-        EnqueueAuthAudit("auth.pin.verified", ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success,
-            "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Workstation unlocked via quick-unlock PIN for '{staffName}'.",
-            new { FamilyId = stored.FamilyId, DeviceLabel = stored.DeviceLabel });
         return AuthOutcome.Success(issued);
     }
 
     public async Task<AuthOutcome> UnlockWithPasswordAsync(string? refreshToken, string? password, CancellationToken ct = default)
     {
         var (context, error) = await ValidateRefreshTokenAsync(refreshToken, ct);
-        if (error is not null)
-        {
-            EnqueueAuthAudit("auth.session.unlock_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", null, "tenant_default", Guid.Empty, null, "Anonymous", "Unknown",
-                $"Password unlock failed: {error.Message}",
-                new { FailureCode = error.Failure.ToString() });
-            return error;
-        }
+        if (error is not null) return error;
 
         var (stored, staff, resolved, now) = context!;
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
         if (string.IsNullOrEmpty(staff.PasswordHash) || string.IsNullOrEmpty(password))
-        {
-            EnqueueAuthAudit("auth.session.unlock_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                "Password unlock rejected: empty password.",
-                new { FamilyId = stored.FamilyId, FailureCode = "EMPTY_PASSWORD" });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "Enter your password.");
-        }
 
         if (staff.LockoutEnd is { } lockoutEnd && lockoutEnd > now)
-        {
-            EnqueueAuthAudit("auth.account.locked", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                $"Rejected password unlock for locked account '{staffName}'.",
-                new { FamilyId = stored.FamilyId, LockoutUntilUtc = lockoutEnd, FailureCode = "ACCOUNT_LOCKED" });
             return AuthOutcome.Fail(AuthFailure.AccountLocked, "Account is temporarily locked. Try again later.");
-        }
 
         if (!_hasher.Verify(staff.PasswordHash, password))
         {
@@ -441,17 +283,9 @@ public sealed class ClinicAuthService : IClinicAuthService
                 staff.FailedLoginCount = 0;
                 await RevokeFamilyAsync(stored.FamilyId, now, ct);
                 _logger.LogWarning("[Auth] Staff {StaffId} locked out after repeated failed unlock attempts.", staff.Id);
-                EnqueueAuthAudit("auth.account.locked", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                    "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                    $"Account '{staffName}' locked and session revoked after repeated failed password unlock attempts.",
-                    new { FamilyId = stored.FamilyId, LockoutUntilUtc = staff.LockoutEnd, FailureCode = "ACCOUNT_LOCKED" });
                 return AuthOutcome.Fail(AuthFailure.InvalidToken, "Too many incorrect password attempts. Please sign in again later.");
             }
             await _db.SaveChangesAsync(ct);
-            EnqueueAuthAudit("auth.session.unlock_failed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                $"Incorrect password during workstation unlock for '{staffName}'.",
-                new { FamilyId = stored.FamilyId, FailedLoginCount = staff.FailedLoginCount, FailureCode = "INVALID_CREDENTIALS" });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "Incorrect password.");
         }
 
@@ -461,10 +295,6 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.LastLoginAt = now;
 
         var issued = await IssueTokensAsync(staff, resolved, stored.FamilyId, stored.DeviceLabel, ct, replacing: stored);
-        EnqueueAuthAudit("auth.session.unlocked", ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success,
-            "StaffSession", stored.FamilyId.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Workstation unlocked with password for '{staffName}'.",
-            new { FamilyId = stored.FamilyId, DeviceLabel = stored.DeviceLabel });
         return AuthOutcome.Success(issued);
     }
 
@@ -477,58 +307,27 @@ public sealed class ClinicAuthService : IClinicAuthService
             .Include(s => s.ClinicRole)
             .FirstOrDefaultAsync(s => s.Id == staffId && !s.IsDeleted && s.IsActive, ct);
         if (staff is null || string.IsNullOrEmpty(staff.PasswordHash))
-        {
-            EnqueueAuthAudit("auth.pin.configured", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staffId.ToString("D"), "tenant_default", Guid.Empty, staffId, $"Staff:{staffId:N}", "Staff",
-                "Failed to configure quick-unlock PIN: account not found.",
-                new { FailureCode = "NOT_FOUND" });
             return (null, AuthFailure.NotFound, "Account not found.");
-        }
-
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
 
         if (string.IsNullOrEmpty(request.CurrentPassword) || !_hasher.Verify(staff.PasswordHash, request.CurrentPassword))
-        {
-            EnqueueAuthAudit("auth.pin.configured", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), staff.TenantId, staff.ClinicId, staff.Id, staffName, staffRole,
-                $"Failed to configure quick-unlock PIN for '{staffName}': incorrect current password.",
-                new { FailureCode = "INVALID_CREDENTIALS" });
             return (null, AuthFailure.InvalidCredentials, "Current password is incorrect.");
-        }
 
         var resolved = await ResolveByClinicAsync(staff.ClinicId, ct);
         if (resolved is null)
             return (null, AuthFailure.WorkspaceNotFound, "Workspace was not found or is not activated.");
 
         if (!resolved.Settings.AllowStaffPinUnlock)
-        {
-            EnqueueAuthAudit("auth.pin.configured", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                $"Failed to configure quick-unlock PIN for '{staffName}': disabled by clinic policy.",
-                new { FailureCode = "PIN_UNLOCK_DISABLED" });
             return (null, AuthFailure.InvalidRequest, "Quick-unlock PIN is disabled by your clinic administrator.");
-        }
 
         var pin = request.Pin?.Trim() ?? string.Empty;
         if (IsWeakOrInvalidPin(pin))
-        {
-            EnqueueAuthAudit("auth.pin.configured", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-                $"Rejected weak quick-unlock PIN configuration for '{staffName}'.",
-                new { FailureCode = "WEAK_PIN" });
             return (null, AuthFailure.WeakPassword, $"Choose a {PinLength}-digit PIN that is not a simple sequence or repeated digit.");
-        }
 
         staff.QuickUnlockPinHash = _hasher.Hash(pin);
         staff.QuickUnlockPinSetAtUtc = DateTime.UtcNow;
         staff.FailedPinAttempts = 0;
         await _db.SaveChangesAsync(ct);
 
-        EnqueueAuthAudit("auth.pin.configured", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Staff member '{staffName}' configured quick-unlock PIN.",
-            new { SetAtUtc = staff.QuickUnlockPinSetAtUtc });
         return (ToUser(staff, resolved.Settings), AuthFailure.None, null);
     }
 
@@ -543,17 +342,8 @@ public sealed class ClinicAuthService : IClinicAuthService
         if (staff is null || string.IsNullOrEmpty(staff.PasswordHash))
             return (null, AuthFailure.NotFound, "Account not found.");
 
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
-
         if (string.IsNullOrEmpty(request.CurrentPassword) || !_hasher.Verify(staff.PasswordHash, request.CurrentPassword))
-        {
-            EnqueueAuthAudit("auth.pin.removed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), staff.TenantId, staff.ClinicId, staff.Id, staffName, staffRole,
-                $"Failed to remove quick-unlock PIN for '{staffName}': incorrect current password.",
-                new { FailureCode = "INVALID_CREDENTIALS" });
             return (null, AuthFailure.InvalidCredentials, "Current password is incorrect.");
-        }
 
         var resolved = await ResolveByClinicAsync(staff.ClinicId, ct);
         if (resolved is null)
@@ -564,10 +354,6 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.FailedPinAttempts = 0;
         await _db.SaveChangesAsync(ct);
 
-        EnqueueAuthAudit("auth.pin.removed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Staff member '{staffName}' removed quick-unlock PIN.",
-            new { Removed = true });
         return (ToUser(staff, resolved.Settings), AuthFailure.None, null);
     }
 
@@ -646,60 +432,24 @@ public sealed class ClinicAuthService : IClinicAuthService
         var hash = _tokens.HashRefreshToken(refreshToken.Trim());
         var stored = await _db.RefreshTokens.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
         if (stored is null) return;
-
-        var staff = await _db.StaffMembers.IgnoreQueryFilters().AsNoTracking()
-            .Include(s => s.ClinicRole)
-            .FirstOrDefaultAsync(s => s.Id == stored.StaffMemberId, ct);
-
         await RevokeFamilyAsync(stored.FamilyId, DateTime.UtcNow, ct);
-
-        var staffName = staff != null ? $"{staff.FirstName} {staff.LastName}".Trim() : $"Staff:{stored.StaffMemberId:N}";
-        var staffRole = staff?.ClinicRole?.Name ?? staff?.Role.ToString() ?? "Staff";
-        EnqueueAuthAudit("auth.logout", ClinicAuditSeverities.Routine, ClinicAuditOutcomes.Success,
-            "StaffSession", stored.FamilyId.ToString("D"), stored.TenantId, stored.ClinicId, stored.StaffMemberId, staffName, staffRole,
-            $"Staff member '{staffName}' signed out.",
-            new { FamilyId = stored.FamilyId, DeviceLabel = stored.DeviceLabel });
     }
 
     public async Task<AuthOutcome> BootstrapAsync(BootstrapRequest request, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.LicenseToken))
-        {
-            EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, "tenant_default", Guid.Empty, null, "Bootstrap", "System",
-                "Facility admin bootstrap rejected: license key missing.",
-                new { Workspace = request.Workspace, FailureCode = "INVALID_REQUEST" });
             return AuthOutcome.Fail(AuthFailure.InvalidRequest, "License key is required.");
-        }
 
         var problems = _hasher.ValidateStrength(request.Password, Options.MinPasswordLength);
-        if (problems.Count > 0)
-        {
-            EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, "tenant_default", Guid.Empty, null, "Bootstrap", "System",
-                "Facility admin bootstrap rejected: weak password.",
-                new { Workspace = request.Workspace, FailureCode = "WEAK_PASSWORD" });
-            return AuthOutcome.Fail(AuthFailure.WeakPassword, problems[0], problems);
-        }
+        if (problems.Count > 0) return AuthOutcome.Fail(AuthFailure.WeakPassword, problems[0], problems);
 
         var presented = request.LicenseToken.Trim();
 
         // 1. Possession of a valid, untampered facility license token proves ownership (verified offline).
         var validation = _license.Validate(presented, Guid.Empty, null);
-        if (validation.IsMissing || validation.IsTampered || validation.IsExpired)
-        {
-            var code = validation.IsMissing ? AuthFailure.ActivationRequired
-                : validation.IsTampered ? AuthFailure.LicenseTampered
-                : AuthFailure.ActivationRequired;
-            var msg = validation.IsMissing ? "Facility activation required."
-                : validation.IsTampered ? "The facility license failed verification."
-                : "The facility license has expired.";
-            EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, "tenant_default", Guid.Empty, null, "Bootstrap", "System",
-                $"Facility admin bootstrap rejected: {msg}",
-                new { Workspace = request.Workspace, FailureCode = code.ToString() });
-            return AuthOutcome.Fail(code, msg);
-        }
+        if (validation.IsMissing) return AuthOutcome.Fail(AuthFailure.ActivationRequired, "Facility activation required.");
+        if (validation.IsTampered) return AuthOutcome.Fail(AuthFailure.LicenseTampered, "The facility license failed verification.");
+        if (validation.IsExpired) return AuthOutcome.Fail(AuthFailure.ActivationRequired, "The facility license has expired.");
 
         var payload = validation.Payload;
         var tokenClinicId = payload?.FacilityId ?? Guid.Empty;
@@ -718,10 +468,6 @@ public sealed class ClinicAuthService : IClinicAuthService
 
         if (resolved is null)
         {
-            EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, payload?.TenantId ?? "tenant_default", tokenClinicId, null, "Bootstrap", "System",
-                "Facility admin bootstrap rejected: workspace not found.",
-                new { Workspace = request.Workspace, FailureCode = "WORKSPACE_NOT_FOUND" });
             return AuthOutcome.Fail(AuthFailure.WorkspaceNotFound, "Workspace was not found. Activate the facility license first.");
         }
 
@@ -739,10 +485,6 @@ public sealed class ClinicAuthService : IClinicAuthService
             var installed = resolved.Settings.LicenseToken ?? string.Empty;
             if (!FixedTimeEquals(presented, installed))
             {
-                EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                    "StaffMember", null, resolved.TenantId, resolved.ClinicId, null, "Bootstrap", "System",
-                    "Facility admin bootstrap rejected: license key does not match facility.",
-                    new { Workspace = request.Workspace, FailureCode = "LICENSE_FACILITY_MISMATCH" });
                 return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "The license key does not match this facility.");
             }
         }
@@ -799,13 +541,7 @@ public sealed class ClinicAuthService : IClinicAuthService
         var alreadyBootstrapped = await _db.StaffMembers.IgnoreQueryFilters()
             .AnyAsync(s => s.ClinicId == resolved.ClinicId && !s.IsDeleted && s.PasswordHash != null, ct);
         if (alreadyBootstrapped)
-        {
-            EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, resolved.TenantId, resolved.ClinicId, null, "Bootstrap", "System",
-                "Facility admin bootstrap rejected: facility already bootstrapped.",
-                new { FailureCode = "ALREADY_BOOTSTRAPPED" });
             return AuthOutcome.Fail(AuthFailure.AlreadyBootstrapped, "This facility already has an administrator. Sign in instead.");
-        }
 
         var email = NormalizeEmail(request.Email) ?? NormalizeEmail(payload?.OwnerEmail);
         if (email is null)
@@ -856,12 +592,6 @@ public sealed class ClinicAuthService : IClinicAuthService
 
         _logger.LogInformation("[Auth] Facility {ClinicId} bootstrapped its first administrator.", resolved.ClinicId);
         var tokens = await IssueTokensAsync(staff, resolved, Guid.NewGuid(), "bootstrap", ct);
-
-        var adminName = $"{staff.FirstName} {staff.LastName}".Trim();
-        EnqueueAuthAudit("security.admin.bootstrapped", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, adminName, "Clinic Administrator",
-            $"Facility bootstrapped initial administrator '{adminName}'.",
-            new { EmailMasked = AuditRedactionEngine.MaskEmail(email), PlanTier = resolved.Settings.PlanTier });
         return AuthOutcome.Success(tokens);
     }
 
@@ -880,20 +610,9 @@ public sealed class ClinicAuthService : IClinicAuthService
 
         // 1. Possession of a valid, untampered facility license token proves ownership (verified offline).
         var validation = _license.Validate(presented, Guid.Empty, null);
-        if (validation.IsMissing || validation.IsTampered || validation.IsExpired)
-        {
-            var code = validation.IsMissing ? AuthFailure.ActivationRequired
-                : validation.IsTampered ? AuthFailure.LicenseTampered
-                : AuthFailure.ActivationRequired;
-            var msg = validation.IsMissing ? "Facility activation required."
-                : validation.IsTampered ? "The facility license failed verification."
-                : "The facility license has expired.";
-            EnqueueAuthAudit("security.admin.recovered", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, "tenant_default", Guid.Empty, null, "Recovery", "System",
-                $"Admin recovery rejected: {msg}",
-                new { Workspace = request.Workspace, FailureCode = code.ToString() });
-            return AuthOutcome.Fail(code, msg);
-        }
+        if (validation.IsMissing) return AuthOutcome.Fail(AuthFailure.ActivationRequired, "Facility activation required.");
+        if (validation.IsTampered) return AuthOutcome.Fail(AuthFailure.LicenseTampered, "The facility license failed verification.");
+        if (validation.IsExpired) return AuthOutcome.Fail(AuthFailure.ActivationRequired, "The facility license has expired.");
 
         var payload = validation.Payload;
         var tokenClinicId = payload?.FacilityId ?? Guid.Empty;
@@ -929,10 +648,6 @@ public sealed class ClinicAuthService : IClinicAuthService
             var installed = resolved.Settings.LicenseToken ?? string.Empty;
             if (!FixedTimeEquals(presented, installed))
             {
-                EnqueueAuthAudit("security.admin.recovered", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                    "StaffMember", null, resolved.TenantId, resolved.ClinicId, null, "Recovery", "System",
-                    "Admin recovery rejected: license key does not match facility.",
-                    new { FailureCode = "LICENSE_FACILITY_MISMATCH" });
                 return AuthOutcome.Fail(AuthFailure.InvalidRequest, "The license key does not match this facility.");
             }
         }
@@ -946,26 +661,14 @@ public sealed class ClinicAuthService : IClinicAuthService
             .FirstOrDefaultAsync(s => s.ClinicId == resolved.ClinicId && !s.IsDeleted && s.Email != null && s.Email.ToLower() == email, ct);
 
         if (staff is null)
-        {
-            EnqueueAuthAudit("security.admin.recovered", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", null, resolved.TenantId, resolved.ClinicId, null, AuditRedactionEngine.MaskEmail(email), "Unknown",
-                "Admin recovery rejected: staff member email not found.",
-                new { EmailMasked = AuditRedactionEngine.MaskEmail(email), FailureCode = "NOT_FOUND" });
             return AuthOutcome.Fail(AuthFailure.NotFound, "No staff member matching this email address was found in this facility.");
-        }
 
         bool isClinicAdmin = staff.Role == StaffRole.Admin ||
                              string.Equals(staff.ClinicRole?.Name, GovernanceSafetyChecker.SystemAdminRoleName, StringComparison.OrdinalIgnoreCase) ||
                              GovernanceSafetyChecker.IsSystemAdministrator(staff);
 
         if (!isClinicAdmin)
-        {
-            EnqueueAuthAudit("security.admin.recovered", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, $"{staff.FirstName} {staff.LastName}".Trim(), staff.Role.ToString(),
-                "Admin recovery rejected: target account is not a clinic administrator.",
-                new { FailureCode = "NON_ADMIN_TARGET" });
             return AuthOutcome.Fail(AuthFailure.InvalidRequest, "Only clinic administrator accounts can be recovered using the facility license key.");
-        }
 
         var now = DateTime.UtcNow;
         staff.PasswordHash = _hasher.Hash(request.NewPassword);
@@ -982,7 +685,7 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.UpdatedAt = now;
         staff.UpdatedBy = "System:AdminRecovery";
 
-        var revokedCount = await RevokeAllRefreshTokensAsync(staff.Id, now, ct, false);
+        await RevokeAllRefreshTokensAsync(staff.Id, now, ct, false);
         await _db.SaveChangesAsync(ct);
         _accessCache.Invalidate(staff.Id);
 
@@ -990,12 +693,6 @@ public sealed class ClinicAuthService : IClinicAuthService
             staff.Id, staff.Email, staff.ClinicId);
 
         var tokens = await IssueTokensAsync(staff, resolved, Guid.NewGuid(), request.DeviceLabel ?? "admin-recovery", ct);
-
-        var adminName = $"{staff.FirstName} {staff.LastName}".Trim();
-        EnqueueAuthAudit("security.admin.recovered", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, adminName, staff.ClinicRole?.Name ?? "Admin",
-            $"Administrator '{adminName}' recovered credentials via facility license key.",
-            new { EmailMasked = AuditRedactionEngine.MaskEmail(email), RevokedSessionCount = revokedCount });
         return AuthOutcome.Success(tokens);
     }
 
@@ -1007,36 +704,14 @@ public sealed class ClinicAuthService : IClinicAuthService
         if (staff is null || string.IsNullOrEmpty(staff.PasswordHash))
             return AuthOutcome.Fail(AuthFailure.NotFound, "Account not found.");
 
-        var staffName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var staffRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
-
         if (string.IsNullOrEmpty(request.CurrentPassword) || !_hasher.Verify(staff.PasswordHash, request.CurrentPassword))
-        {
-            EnqueueAuthAudit("auth.password.changed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), staff.TenantId, staff.ClinicId, staff.Id, staffName, staffRole,
-                $"Password change failed for '{staffName}': current password incorrect.",
-                new { FailureCode = "INVALID_CREDENTIALS" });
             return AuthOutcome.Fail(AuthFailure.InvalidCredentials, "Current password is incorrect.");
-        }
 
         var problems = _hasher.ValidateStrength(request.NewPassword, Options.MinPasswordLength);
-        if (problems.Count > 0)
-        {
-            EnqueueAuthAudit("auth.password.changed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), staff.TenantId, staff.ClinicId, staff.Id, staffName, staffRole,
-                $"Password change rejected for '{staffName}': weak password.",
-                new { FailureCode = "WEAK_PASSWORD" });
-            return AuthOutcome.Fail(AuthFailure.WeakPassword, problems[0], problems);
-        }
+        if (problems.Count > 0) return AuthOutcome.Fail(AuthFailure.WeakPassword, problems[0], problems);
 
         if (_hasher.Verify(staff.PasswordHash, request.NewPassword!))
-        {
-            EnqueueAuthAudit("auth.password.changed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Failure,
-                "StaffMember", staff.Id.ToString("D"), staff.TenantId, staff.ClinicId, staff.Id, staffName, staffRole,
-                $"Password change rejected for '{staffName}': new password matches current password.",
-                new { FailureCode = "PASSWORD_REUSE" });
             return AuthOutcome.Fail(AuthFailure.WeakPassword, "New password must be different from the current password.");
-        }
 
         var resolved = await ResolveByClinicAsync(staff.ClinicId, ct);
         if (resolved is null) return AuthOutcome.Fail(AuthFailure.WorkspaceNotFound, "Workspace was not found or is not activated.");
@@ -1045,37 +720,21 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.MustChangePassword = false;
         staff.FailedPinAttempts = 0;
         staff.TokenVersion++;
-        var revokedCount = await RevokeAllRefreshTokensAsync(staff.Id, DateTime.UtcNow, ct, save: false);
+        await RevokeAllRefreshTokensAsync(staff.Id, DateTime.UtcNow, ct, save: false);
         _accessCache.Invalidate(staff.Id);
 
         var tokens = await IssueTokensAsync(staff, resolved, Guid.NewGuid(), deviceLabel, ct);
-        EnqueueAuthAudit("auth.password.changed", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, staffName, staffRole,
-            $"Staff member '{staffName}' changed password; revoked {revokedCount} prior session(s).",
-            new { RevokedSessionCount = revokedCount, DeviceLabel = Truncate(deviceLabel, 150) });
         return AuthOutcome.Success(tokens);
     }
 
     public async Task<AuthOutcome> SetTemporaryPasswordAsync(Guid staffId, string? temporaryPassword, CancellationToken ct = default)
     {
         var problems = _hasher.ValidateStrength(temporaryPassword, Options.MinPasswordLength);
-        if (problems.Count > 0)
-        {
-            EnqueueAdminAuthAudit("security.staff_credentials.temporary_password_set", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                staffId, "tenant_default", Guid.Empty, "Temporary password rejected: weak password.",
-                new { FailureCode = "WEAK_PASSWORD" });
-            return AuthOutcome.Fail(AuthFailure.WeakPassword, problems[0], problems);
-        }
+        if (problems.Count > 0) return AuthOutcome.Fail(AuthFailure.WeakPassword, problems[0], problems);
 
         // Default query filters apply: an admin can only manage staff of their own clinic.
         var staff = await _db.StaffMembers.FirstOrDefaultAsync(s => s.Id == staffId, ct);
-        if (staff is null)
-        {
-            EnqueueAdminAuthAudit("security.staff_credentials.temporary_password_set", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                staffId, "tenant_default", Guid.Empty, "Temporary password failed: staff member not found.",
-                new { FailureCode = "NOT_FOUND" });
-            return AuthOutcome.Fail(AuthFailure.NotFound, "Staff member not found.");
-        }
+        if (staff is null) return AuthOutcome.Fail(AuthFailure.NotFound, "Staff member not found.");
 
         var email = NormalizeEmail(staff.Email);
         if (email is null)
@@ -1094,39 +753,21 @@ public sealed class ClinicAuthService : IClinicAuthService
         staff.QuickUnlockPinSetAtUtc = null;
         staff.LockoutEnd = null;
         staff.TokenVersion++;
-        var revokedCount = await RevokeAllRefreshTokensAsync(staff.Id, DateTime.UtcNow, ct, save: false);
+        await RevokeAllRefreshTokensAsync(staff.Id, DateTime.UtcNow, ct, save: false);
         await _db.SaveChangesAsync(ct);
         _accessCache.Invalidate(staff.Id);
-
-        var targetName = $"{staff.FirstName} {staff.LastName}".Trim();
-        EnqueueAdminAuthAudit("security.staff_credentials.temporary_password_set", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Success,
-            staff.Id, staff.TenantId, staff.ClinicId,
-            $"Administrator set temporary password for staff '{targetName}' and revoked {revokedCount} session(s).",
-            new { TargetStaffId = staff.Id, TargetEmailMasked = AuditRedactionEngine.MaskEmail(email), RevokedSessionCount = revokedCount, MustChangePassword = true });
         return new AuthOutcome(true, null, AuthFailure.None, null);
     }
 
     public async Task<bool> RevokeSessionsAsync(Guid staffId, CancellationToken ct = default)
     {
         var staff = await _db.StaffMembers.FirstOrDefaultAsync(s => s.Id == staffId, ct);
-        if (staff is null)
-        {
-            EnqueueAdminAuthAudit("security.staff_sessions.revoked", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Failure,
-                staffId, "tenant_default", Guid.Empty, "Session revocation failed: staff member not found.",
-                new { FailureCode = "NOT_FOUND" });
-            return false;
-        }
+        if (staff is null) return false;
 
         staff.TokenVersion++;
-        var revokedCount = await RevokeAllRefreshTokensAsync(staff.Id, DateTime.UtcNow, ct, save: false);
+        await RevokeAllRefreshTokensAsync(staff.Id, DateTime.UtcNow, ct, save: false);
         await _db.SaveChangesAsync(ct);
         _accessCache.Invalidate(staff.Id);
-
-        var targetName = $"{staff.FirstName} {staff.LastName}".Trim();
-        EnqueueAdminAuthAudit("security.staff_sessions.revoked", ClinicAuditSeverities.Emergency, ClinicAuditOutcomes.Success,
-            staff.Id, staff.TenantId, staff.ClinicId,
-            $"Administrator revoked all active sessions ({revokedCount}) for staff '{targetName}'.",
-            new { TargetStaffId = staff.Id, RevokedSessionCount = revokedCount, NewTokenVersion = staff.TokenVersion });
         return true;
     }
 
@@ -1243,13 +884,6 @@ public sealed class ClinicAuthService : IClinicAuthService
         _logger.LogInformation("[Auth] Staff member {StaffId} ({Email}) accepted invitation for clinic {ClinicId}.", staff.Id, staff.Email, staff.ClinicId);
 
         var tokens = await IssueTokensAsync(staff, resolved, Guid.NewGuid(), deviceLabel ?? "invite-accept", ct);
-
-        var acceptedName = $"{staff.FirstName} {staff.LastName}".Trim();
-        var acceptedRole = staff.ClinicRole?.Name ?? staff.Role.ToString();
-        EnqueueAuthAudit("security.staff_invitation.accepted", ClinicAuditSeverities.Urgent, ClinicAuditOutcomes.Success,
-            "StaffMember", staff.Id.ToString("D"), resolved.TenantId, resolved.ClinicId, staff.Id, acceptedName, acceptedRole,
-            $"Staff member '{acceptedName}' accepted workspace invitation and activated credentials.",
-            new { EmailMasked = email != null ? AuditRedactionEngine.MaskEmail(email) : null, DeviceLabel = Truncate(deviceLabel ?? "invite-accept", 150) });
         return AuthOutcome.Success(tokens);
     }
 
@@ -1352,114 +986,12 @@ public sealed class ClinicAuthService : IClinicAuthService
         await _db.SaveChangesAsync(ct);
     }
 
-    private async Task<int> RevokeAllRefreshTokensAsync(Guid staffId, DateTime now, CancellationToken ct, bool save)
+    private async Task RevokeAllRefreshTokensAsync(Guid staffId, DateTime now, CancellationToken ct, bool save)
     {
         var tokens = await _db.RefreshTokens.IgnoreQueryFilters()
             .Where(t => t.StaffMemberId == staffId && t.RevokedAt == null).ToListAsync(ct);
         foreach (var t in tokens) t.RevokedAt = now;
         if (save) await _db.SaveChangesAsync(ct);
-        return tokens.Count;
-    }
-
-    private void EnqueueAuthAudit(
-        string action,
-        string severity,
-        string outcome,
-        string targetEntityType,
-        string? targetEntityId,
-        string tenantId,
-        Guid clinicId,
-        Guid? actorStaffId,
-        string actorName,
-        string actorRole,
-        string description,
-        object? metadata)
-    {
-        if (_auditQueue == null) return;
-
-        var httpCtx = _httpContextAccessor?.HttpContext;
-        var resolvedHttp = AuditHttpContextResolver.Resolve(
-            httpCtx,
-            contextTenantId: tenantId,
-            contextFacilityId: clinicId,
-            contextActorId: actorStaffId,
-            contextActorName: actorName,
-            contextActorRole: actorRole,
-            defaultActorName: "System",
-            defaultActorRole: "System",
-            defaultUserAgent: "Internal/Auth");
-
-        var msg = new AuditLogMessage
-        {
-            Id = Guid.NewGuid(),
-            TenantId = resolvedHttp.TenantId,
-            ClinicId = clinicId != Guid.Empty ? clinicId : resolvedHttp.FacilityId,
-            Timestamp = DateTime.UtcNow,
-            Category = ClinicAuditCategories.Security,
-            Severity = severity,
-            Action = action,
-            ActorStaffId = actorStaffId ?? resolvedHttp.ActorId,
-            ActorName = resolvedHttp.ActorName,
-            ActorRole = resolvedHttp.ActorRole,
-            ClientIpAddress = resolvedHttp.ClientIpAddress,
-            UserAgent = resolvedHttp.UserAgent,
-            TargetEntityType = targetEntityType,
-            TargetEntityId = AuditFieldLimits.Truncate(targetEntityId, AuditFieldLimits.TargetEntityId),
-            Outcome = outcome,
-            Description = AuditFieldLimits.TruncateRequired(description, AuditFieldLimits.Description, action),
-            MetadataJson = metadata == null ? "{}" : JsonSerializer.Serialize(metadata),
-            CorrelationId = resolvedHttp.CorrelationId,
-            TraceId = resolvedHttp.TraceId
-        };
-
-        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, msg, _logger);
-    }
-
-    private void EnqueueAdminAuthAudit(
-        string action,
-        string severity,
-        string outcome,
-        Guid targetStaffId,
-        string tenantId,
-        Guid clinicId,
-        string description,
-        object? metadata)
-    {
-        if (_auditQueue == null) return;
-
-        var httpCtx = _httpContextAccessor?.HttpContext;
-        var adminCtx = AuditHttpContextResolver.Resolve(
-            httpCtx,
-            contextTenantId: tenantId,
-            contextFacilityId: clinicId,
-            defaultActorName: "Clinic Administrator",
-            defaultActorRole: "Admin",
-            defaultUserAgent: "Internal/Auth");
-
-        var msg = new AuditLogMessage
-        {
-            Id = Guid.NewGuid(),
-            TenantId = adminCtx.TenantId,
-            ClinicId = clinicId != Guid.Empty ? clinicId : adminCtx.FacilityId,
-            Timestamp = DateTime.UtcNow,
-            Category = ClinicAuditCategories.Security,
-            Severity = severity,
-            Action = action,
-            ActorStaffId = adminCtx.ActorId,
-            ActorName = adminCtx.ActorName,
-            ActorRole = adminCtx.ActorRole,
-            ClientIpAddress = adminCtx.ClientIpAddress,
-            UserAgent = adminCtx.UserAgent,
-            TargetEntityType = "StaffMember",
-            TargetEntityId = targetStaffId.ToString("D"),
-            Outcome = outcome,
-            Description = AuditFieldLimits.TruncateRequired(description, AuditFieldLimits.Description, action),
-            MetadataJson = metadata == null ? "{}" : JsonSerializer.Serialize(metadata),
-            CorrelationId = adminCtx.CorrelationId,
-            TraceId = adminCtx.TraceId
-        };
-
-        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, msg, _logger);
     }
 
     private static string? NormalizeEmail(string? email)

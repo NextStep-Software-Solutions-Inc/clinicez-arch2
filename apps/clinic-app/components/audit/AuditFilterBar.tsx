@@ -54,13 +54,6 @@ export const SEVERITY_OPTIONS = [
   { key: 'Routine', label: 'Routine' },
 ];
 
-export const OUTCOME_OPTIONS = [
-  { key: 'All', label: 'All Outcomes' },
-  { key: 'Success', label: 'Success' },
-  { key: 'Failure', label: 'Failure' },
-  { key: 'Warning', label: 'Warning' },
-];
-
 export function getSeverityChipTone(severityKey: string): ChipTone {
   switch (severityKey) {
     case 'Emergency':
@@ -85,8 +78,6 @@ export interface AuditFilterBarProps {
   onEndDateChange: (date: string) => void;
   severityFilter: string;
   onSeverityFilterChange: (sev: string) => void;
-  outcomeFilter?: string;
-  onOutcomeFilterChange?: (outcome: string) => void;
   datePreset?: AuditDatePreset;
   onDatePresetChange?: (preset: AuditDatePreset) => void;
   dateRangeError?: string | null;

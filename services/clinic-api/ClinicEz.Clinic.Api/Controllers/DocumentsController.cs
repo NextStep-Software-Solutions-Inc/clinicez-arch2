@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Features.Documents.Commands;
 using ClinicEz.Clinic.Application.Features.Documents.DTOs;
 using ClinicEz.Clinic.Application.Features.Documents.Queries;
@@ -33,8 +31,6 @@ public sealed class DocumentsController : ControllerBase
     private readonly IRepository<FacilitySettings> _settingsRepo;
     private readonly IRepository<Patient> _patientRepo;
     private readonly IUnitOfWork? _unitOfWork;
-    private readonly IClinicContext? _clinicContext;
-    private readonly IAuditLogQueue? _auditQueue;
 
     public DocumentsController(
         ISender sender,
@@ -44,9 +40,7 @@ public sealed class DocumentsController : ControllerBase
         IRepository<StaffMember> staffRepo,
         IRepository<FacilitySettings> settingsRepo,
         IRepository<Patient> patientRepo,
-        IUnitOfWork? unitOfWork = null,
-        IClinicContext? clinicContext = null,
-        IAuditLogQueue? auditQueue = null)
+        IUnitOfWork? unitOfWork = null)
     {
         _sender = sender;
         _pdfService = pdfService;
@@ -56,8 +50,6 @@ public sealed class DocumentsController : ControllerBase
         _settingsRepo = settingsRepo;
         _patientRepo = patientRepo;
         _unitOfWork = unitOfWork;
-        _clinicContext = clinicContext;
-        _auditQueue = auditQueue;
     }
 
     [HttpGet("medical-certificates/{id:guid}/pdf")]
@@ -92,22 +84,6 @@ public sealed class DocumentsController : ControllerBase
             _medCertRepo.Update(cert);
             await _unitOfWork.SaveChangesAsync(ct);
         }
-
-        EnqueueDocumentDownloadAudit(
-            action: "clinical.medical_certificate.downloaded",
-            entityType: "MedicalCertificate",
-            documentId: cert.Id,
-            tenantId: cert.TenantId,
-            clinicId: cert.ClinicId,
-            patientId: cert.PatientId,
-            patientName: patient != null ? $"{patient.FirstName} {patient.LastName}".Trim() : null,
-            description: $"Downloaded medical certificate PDF ({cert.CertificateNumber}).",
-            metadata: new
-            {
-                DocumentNumber = cert.CertificateNumber,
-                SignatureMode = signatureMode.ToString(),
-                AttestationPersisted = needsAttestationOrDigestSave && _unitOfWork != null
-            });
 
         return File(pdfBytes, "application/pdf", $"MedicalCertificate-{cert.CertificateNumber}.pdf");
     }
@@ -144,22 +120,6 @@ public sealed class DocumentsController : ControllerBase
             _referralRepo.Update(referral);
             await _unitOfWork.SaveChangesAsync(ct);
         }
-
-        EnqueueDocumentDownloadAudit(
-            action: "clinical.referral_letter.downloaded",
-            entityType: "ReferralLetter",
-            documentId: referral.Id,
-            tenantId: referral.TenantId,
-            clinicId: referral.ClinicId,
-            patientId: referral.PatientId,
-            patientName: patient != null ? $"{patient.FirstName} {patient.LastName}".Trim() : null,
-            description: $"Downloaded clinical referral letter PDF ({referral.ReferralNumber}).",
-            metadata: new
-            {
-                DocumentNumber = referral.ReferralNumber,
-                SignatureMode = signatureMode.ToString(),
-                AttestationPersisted = needsAttestationOrDigestSave && _unitOfWork != null
-            });
 
         return File(pdfBytes, "application/pdf", $"ReferralLetter-{referral.ReferralNumber}.pdf");
     }
@@ -243,52 +203,5 @@ public sealed class DocumentsController : ControllerBase
     {
         var result = await _sender.Send(new GetReferralLettersQuery(patientId, doctorId, includeUnsigned), ct);
         return Ok(ApiResponse<IReadOnlyList<ReferralLetterDto>>.Success(result));
-    }
-
-    private void EnqueueDocumentDownloadAudit(
-        string action,
-        string entityType,
-        Guid documentId,
-        string? tenantId,
-        Guid clinicId,
-        Guid patientId,
-        string? patientName,
-        string description,
-        object metadata)
-    {
-        if (_auditQueue == null) return;
-
-        var actor = ClinicAuditHelper.ResolveActorContext(
-            _clinicContext,
-            HttpContext,
-            defaultActorName: "Clinician",
-            defaultActorRole: "Staff",
-            defaultUserAgent: "Internal/Documents");
-
-        ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
-        {
-            TenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : actor.TenantId,
-            ClinicId = clinicId != Guid.Empty ? clinicId : actor.FacilityId,
-            Category = ClinicAuditCategories.Clinical,
-            Severity = ClinicAuditSeverities.Routine,
-            Action = action,
-            ActorStaffId = actor.ActorId,
-            ActorName = actor.ActorName,
-            ActorRole = actor.ActorRole,
-            ClientIpAddress = actor.ClientIpAddress,
-            UserAgent = actor.UserAgent,
-            TargetEntityType = entityType,
-            TargetEntityId = documentId.ToString("D"),
-            PatientId = patientId,
-            PatientName = patientName,
-            PatientNameMasked = !string.IsNullOrWhiteSpace(patientName)
-                ? ClinicEz.Shared.Auditing.AuditRedactionEngine.MaskPatientName(patientName)
-                : null,
-            Outcome = ClinicAuditOutcomes.Success,
-            Description = description,
-            MetadataJson = JsonSerializer.Serialize(metadata),
-            CorrelationId = actor.CorrelationId,
-            TraceId = actor.TraceId
-        });
     }
 }

@@ -13,7 +13,6 @@ import { notify } from '../utils/feedback';
 export interface UseAuditLogsOptions {
   initialCategory?: string;
   initialSeverity?: string;
-  initialOutcome?: string;
   initialSearch?: string;
   initialStartDate?: string;
   initialEndDate?: string;
@@ -25,7 +24,6 @@ export interface UseAuditLogsOptions {
 export function useAuditLogs({
   initialCategory = 'All',
   initialSeverity = 'All',
-  initialOutcome = 'All',
   initialSearch = '',
   initialStartDate,
   initialEndDate,
@@ -36,7 +34,6 @@ export function useAuditLogs({
   // ── Filters State ──────────────────────────────────────────────────────────
   const [category, setCategory] = useState<string>(initialCategory);
   const [severity, setSeverity] = useState<string>(initialSeverity);
-  const [outcome, setOutcome] = useState<string>(initialOutcome);
   const [search, setSearch] = useState<string>(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState<string>(initialSearch);
   const [datePreset, setDatePreset] = useState<AuditDatePreset>(initialDatePreset);
@@ -128,7 +125,6 @@ export function useAuditLogs({
       const params: AuditFilterParams = {
         category: apiCategory,
         severity: severity !== 'All' ? severity : undefined,
-        outcome: outcome !== 'All' ? outcome : undefined,
         search: debouncedSearch.trim() || undefined,
         startDate: startDate || undefined,
         endDate: endDate ? `${endDate}T23:59:59.999Z` : undefined,
@@ -167,7 +163,7 @@ export function useAuditLogs({
       if (appendMode) setLoadingEarlier(false);
       else setLoading(false);
     },
-    [canRead, category, severity, outcome, debouncedSearch, startDate, endDate, pageSize, validateDates],
+    [canRead, category, severity, debouncedSearch, startDate, endDate, pageSize, validateDates],
   );
 
   // ── Trigger Refresh on Filter Change (Reset Cursor to Top) ────────────────
@@ -176,7 +172,7 @@ export function useAuditLogs({
     setCursorHistory([]);
     setCurrentCursor(undefined);
     fetchLogs(undefined, false);
-  }, [canRead, category, severity, outcome, debouncedSearch, startDate, endDate, pageSize]);
+  }, [canRead, category, severity, debouncedSearch, startDate, endDate, pageSize]);
 
   // ── Debounce Free-Text Search (350ms; immediate when cleared) ─────────────
   useEffect(() => {
@@ -239,7 +235,6 @@ export function useAuditLogs({
   const resetFilters = useCallback(() => {
     setCategory('All');
     setSeverity('All');
-    setOutcome('All');
     setSearch('');
     setDebouncedSearch('');
     setDatePreset('7d');
@@ -304,7 +299,6 @@ export function useAuditLogs({
           format,
           category: apiCategory,
           severity: severity !== 'All' ? severity : undefined,
-          outcome: outcome !== 'All' ? outcome : undefined,
           search: search.trim() || undefined,
           startDate: startDate || undefined,
           endDate: endDate ? `${endDate}T23:59:59.999Z` : undefined,
@@ -343,7 +337,7 @@ export function useAuditLogs({
         setIsExporting(false);
       }
     },
-    [category, severity, outcome, search, startDate, endDate],
+    [category, severity, search, startDate, endDate],
   );
 
   return {
@@ -362,8 +356,6 @@ export function useAuditLogs({
     setCategory,
     severity,
     setSeverity,
-    outcome,
-    setOutcome,
     search,
     setSearch,
     datePreset,

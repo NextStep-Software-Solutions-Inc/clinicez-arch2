@@ -68,15 +68,6 @@ public sealed class AuditablePharmacyGamotGateway : IPharmacyGamotGateway
         {
             HandleDispenseAudit(jsonBody, result);
         }
-        // Intercept 3: GAMOT UPSC Validate / Generate
-        else if (isPost && normalizedPath.StartsWith("upsc/validate", StringComparison.OrdinalIgnoreCase))
-        {
-            HandleUpscAudit(PhilHealthAuditEvents.GamotUpscValidated, "Validated PhilHealth GAMOT UPSC", jsonBody, result);
-        }
-        else if (isPost && normalizedPath.StartsWith("upsc/generate", StringComparison.OrdinalIgnoreCase))
-        {
-            HandleUpscAudit(PhilHealthAuditEvents.GamotUpscGenerated, "Generated PhilHealth GAMOT UPSC", jsonBody, result);
-        }
 
         return result;
     }
@@ -204,71 +195,6 @@ public sealed class AuditablePharmacyGamotGateway : IPharmacyGamotGateway
         catch (Exception ex)
         {
             _logger.LogError(ex, "[AuditablePharmacyGamotGateway] Error logging GAMOT reversal audit.");
-        }
-    }
-
-    private void HandleUpscAudit(string action, string verbPhrase, string? jsonBody, GamotGatewayResult result)
-    {
-        try
-        {
-            var isSuccess = result.StatusCode >= 200 && result.StatusCode < 300;
-            string? rawPin = null;
-            string? upscCode = null;
-
-            if (!string.IsNullOrWhiteSpace(jsonBody))
-            {
-                var doc = JsonNode.Parse(jsonBody);
-                rawPin = doc?["pin"]?.ToString() ?? doc?["patientPin"]?.ToString();
-                upscCode = doc?["upsc"]?.ToString() ?? doc?["code"]?.ToString();
-            }
-
-            if (string.IsNullOrWhiteSpace(upscCode) && !string.IsNullOrWhiteSpace(result.Body))
-            {
-                var resDoc = JsonNode.Parse(result.Body);
-                upscCode = resDoc?["upsc"]?.ToString() ?? resDoc?["code"]?.ToString();
-            }
-
-            var maskedPin = _redactionService.MaskPhilHealthPin(rawPin);
-            var metadata = new
-            {
-                PatientPinMasked = maskedPin,
-                UpscCode = upscCode,
-                StatusCode = result.StatusCode
-            };
-
-            var (tenantId, clinicId, actorStaffId, actorName, actorRole, clientIp, userAgent) = ResolveContext();
-
-            var message = new AuditLogMessage
-            {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
-                ClinicId = clinicId,
-                Timestamp = DateTime.UtcNow,
-                Category = ClinicAuditCategories.PhilHealth,
-                Severity = isSuccess ? ClinicAuditSeverities.Routine : ClinicAuditSeverities.Urgent,
-                Action = action,
-                ActorStaffId = actorStaffId,
-                ActorName = actorName,
-                ActorRole = actorRole,
-                ClientIpAddress = clientIp,
-                UserAgent = userAgent,
-                TargetEntityType = "PhilHealthGamotDispensation",
-                TargetEntityId = upscCode ?? maskedPin,
-                PatientId = null,
-                PatientName = null,
-                PatientPin = rawPin,
-                Outcome = isSuccess ? ClinicAuditOutcomes.Success : ClinicAuditOutcomes.Failure,
-                Description = isSuccess
-                    ? $"{verbPhrase} for patient '{maskedPin}'."
-                    : $"{verbPhrase} failed: HTTP {result.StatusCode}",
-                MetadataJson = JsonSerializer.Serialize(metadata, JsonOptions)
-            };
-
-            _auditQueue.TryEnqueue(message);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[AuditablePharmacyGamotGateway] Error logging GAMOT UPSC audit for {Action}.", action);
         }
     }
 

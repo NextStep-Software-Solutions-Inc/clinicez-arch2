@@ -28,9 +28,4 @@ public sealed record ClinicAuditEntryDetailDto(
     string Description,
     string MetadataJson,
     IReadOnlyDictionary<string, string> ProseChecksums,
-    DateTime CreatedAt,
-    string? CorrelationId = null,
-    string? TraceId = null,
-    long? SequenceNumber = null,
-    string? PreviousHash = null,
-    string? EntryHash = null);
+    DateTime CreatedAt);

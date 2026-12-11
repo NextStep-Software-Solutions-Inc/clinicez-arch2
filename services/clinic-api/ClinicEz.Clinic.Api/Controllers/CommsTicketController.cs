@@ -1,11 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Security.Claims;
-using System.Text.Json;
-using ClinicEz.Clinic.Application.Common.Audit;
-using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Domain.Constants;
-using ClinicEz.Clinic.Domain.Entities;
 using ClinicEz.Clinic.Domain.Interfaces;
 using ClinicEz.Shared.Common;
 using ClinicEz.Shared.Interop;
@@ -27,18 +23,15 @@ public sealed class CommsTicketController : ControllerBase
     private readonly IOptions<InteropOptions> _interopOptions;
     private readonly IClinicContext _clinicContext;
     private readonly IConfiguration _configuration;
-    private readonly IAuditLogQueue? _auditQueue;
 
     public CommsTicketController(
         IOptions<InteropOptions> interopOptions,
         IClinicContext clinicContext,
-        IConfiguration configuration,
-        IAuditLogQueue? auditQueue = null)
+        IConfiguration configuration)
     {
         _interopOptions = interopOptions;
         _clinicContext = clinicContext;
         _configuration = configuration;
-        _auditQueue = auditQueue;
     }
 
     [HttpPost("ticket")]
@@ -96,41 +89,6 @@ public sealed class CommsTicketController : ControllerBase
             branchId: branchId,
             permissions: permissions,
             lifetime: TimeSpan.FromMinutes(5));
-
-        if (_auditQueue != null)
-        {
-            var actor = ClinicAuditHelper.ResolveActorContext(
-                _clinicContext,
-                HttpContext,
-                defaultActorName: staffName,
-                defaultActorRole: "Staff",
-                defaultUserAgent: "Internal/CommsTicket");
-
-            ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
-            {
-                TenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : actor.TenantId,
-                ClinicId = Guid.TryParse(clinicId, out var parsedCid) && parsedCid != Guid.Empty ? parsedCid : actor.FacilityId,
-                Category = ClinicAuditCategories.Security,
-                Severity = ClinicAuditSeverities.Routine,
-                Action = "security.comms_ticket.issued",
-                ActorStaffId = actor.ActorId,
-                ActorName = staffName,
-                ActorRole = actor.ActorRole,
-                ClientIpAddress = actor.ClientIpAddress,
-                UserAgent = actor.UserAgent,
-                TargetEntityType = "CommsTicket",
-                TargetEntityId = staffId,
-                Outcome = ClinicAuditOutcomes.Success,
-                Description = $"Issued short-lived comms ticket for '{staffName}'.",
-                MetadataJson = JsonSerializer.Serialize(new
-                {
-                    Permissions = permissions,
-                    ExpiresAtUtc = expiresAtUtc
-                }),
-                CorrelationId = actor.CorrelationId,
-                TraceId = actor.TraceId
-            });
-        }
 
         return Ok(ApiResponse<CommsTicketResponseDto>.Success(
             new CommsTicketResponseDto(ticket, expiresAtUtc)));

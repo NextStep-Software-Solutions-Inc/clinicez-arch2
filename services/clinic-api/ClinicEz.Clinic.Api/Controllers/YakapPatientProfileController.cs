@@ -5,7 +5,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClinicEz.Clinic.Api.Authorization;
-using ClinicEz.Clinic.Application.Common.Audit;
 using ClinicEz.Clinic.Application.Common.Interfaces;
 using ClinicEz.Clinic.Application.Features.Yakap.DTOs;
 using ClinicEz.Clinic.Domain.Constants;
@@ -40,7 +39,6 @@ public sealed class YakapPatientProfileController : ControllerBase
     private readonly IUnitOfWork _unitOfWork;
     private readonly IClinicContext _clinicContext;
     private readonly IPhilHealthCatalogLookup _catalogLookup;
-    private readonly IAuditLogQueue? _auditQueue;
 
     public YakapPatientProfileController(
         IRepository<Patient> patientRepo,
@@ -55,8 +53,7 @@ public sealed class YakapPatientProfileController : ControllerBase
         IClinicContext clinicContext,
         IPhilHealthCatalogLookup catalog,
         IRepository<PatientPhysicalExam>? physicalExamRepo = null,
-        IRepository<PatientPhilHealthMembership>? membershipRepo = null,
-        IAuditLogQueue? auditQueue = null)
+        IRepository<PatientPhilHealthMembership>? membershipRepo = null)
     {
         _catalogLookup = catalog;
         _patientRepo = patientRepo;
@@ -66,7 +63,6 @@ public sealed class YakapPatientProfileController : ControllerBase
         _immunizationRepo = immunizationRepo;
         _socialRepo = socialRepo;
         _reproductiveRepo = reproductiveRepo;
-        _auditQueue = auditQueue;
         _ncdRepo = ncdRepo;
         _physicalExamRepo = physicalExamRepo;
         _membershipRepo = membershipRepo;
@@ -811,47 +807,6 @@ public sealed class YakapPatientProfileController : ControllerBase
         }
 
         await _unitOfWork.SaveChangesAsync(ct);
-
-        if (_auditQueue != null)
-        {
-            var actor = ClinicAuditHelper.ResolveActorContext(_clinicContext, HttpContext, defaultActorName: "ClinicStaff", defaultActorRole: "Staff", defaultUserAgent: "Internal/YakapProfile");
-            var patientFullName = $"{patient.FirstName} {patient.LastName}".Trim();
-            var maskedName = ClinicEz.Shared.Auditing.AuditRedactionEngine.MaskPatientName(patientFullName);
-            ClinicAuditHelper.TryEnqueueNonBlocking(_auditQueue, new AuditLogMessage
-            {
-                TenantId = actor.TenantId,
-                ClinicId = clinicId != Guid.Empty ? clinicId : actor.FacilityId,
-                Category = ClinicAuditCategories.PhilHealth,
-                Severity = ClinicAuditSeverities.Routine,
-                Action = "philhealth.patient_profile.updated",
-                ActorStaffId = actor.ActorId,
-                ActorName = actor.ActorName,
-                ActorRole = actor.ActorRole,
-                ClientIpAddress = actor.ClientIpAddress,
-                UserAgent = actor.UserAgent,
-                TargetEntityType = "Patient",
-                TargetEntityId = patientId.ToString("D"),
-                PatientId = patientId,
-                PatientName = patientFullName,
-                PatientNameMasked = maskedName,
-                PatientPin = updatedProfile.Pin,
-                Outcome = ClinicAuditOutcomes.Success,
-                Description = $"Updated PhilHealth composite patient profile (Patient: {maskedName}).",
-                MetadataJson = JsonSerializer.Serialize(new
-                {
-                    PatientId = patientId,
-                    HasPin = !string.IsNullOrWhiteSpace(updatedProfile.Pin),
-                    MedicalHistoryCount = profile.MedicalHistories?.Count ?? 0,
-                    FamilyHistoryCount = profile.FamilyHistories?.Count ?? 0,
-                    SurgicalHistoryCount = profile.SurgicalHistories?.Count ?? 0,
-                    ImmunizationUpdateCount = (profile.ChildImmunizations?.Count ?? 0) + (profile.YoungWomanImmunizations?.Count ?? 0) + (profile.PregnantWomanImmunizations?.Count ?? 0) + (profile.ElderlyImmunizations?.Count ?? 0) + (profile.OtherImmunizations?.Count ?? 0),
-                    UpdatedSocialHistory = true,
-                    UpdatedReproductiveHistory = !string.IsNullOrWhiteSpace(profile.MenarcheAge) || !string.IsNullOrWhiteSpace(profile.LastMensPeriod) || profile.Gravida > 0 || profile.Para > 0
-                }),
-                CorrelationId = actor.CorrelationId,
-                TraceId = actor.TraceId
-            });
-        }
 
         return Ok(ApiResponse<PhilHealthPatientProfileDto>.Success(updatedProfile));
     }
